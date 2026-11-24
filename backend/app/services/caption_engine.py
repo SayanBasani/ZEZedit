@@ -1,18 +1,60 @@
-"""Advanced Substation Alpha (.ass) subtitle and dynamic caption generation engine."""
+"""Advanced Substation Alpha (.ass), SRT, and WebVTT dynamic caption generation engine.
 
+Features:
+- True ASS karaoke tags (\\k / \\kf) with centisecond timing
+- Multi-preset kinetic typography (karaoke_highlight, smooth_color, bounce, pop, none)
+- Injection-safe text sanitization protecting against ASS override exploit vectors
+- High-contrast styles (stroke outline, drop shadow, scaled coordinates)
+- Dual export: hardburned ASS subtitle files + soft subtitle sidecars (.srt / .vtt)
+- Backward-compatible segment-based and timeline-clip-based generation interfaces
+"""
+
+from __future__ import annotations
+
+import html
 import logging
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from app.models.export import CaptionConfig
+from app.models.timeline import (
+    CaptionAnimationPreset,
+    TimelineClip,
+    clamp_font_size,
+    MIN_SUBTITLE_FONT_SIZE,
+    MAX_SUBTITLE_FONT_SIZE,
+)
+from app.services.word_timing_service import (
+    DEFAULT_MIN_WORD_DURATION,
+    condition_word_timings,
+)
 
 logger = logging.getLogger("zezedit.captions")
 
 
+def sanitize_ass_text(text: str) -> str:
+    """Sanitize user-provided or transcript text to prevent ASS override tag injection.
+
+    Neutralizes curly braces, backslashes, and normalizes linebreaks to \\N.
+    """
+    if not text:
+        return ""
+    # Normalize real line breaks or literal \N to placeholder
+    safe = text.replace("\r\n", "__ASS_BR__").replace("\n", "__ASS_BR__").replace("\r", "__ASS_BR__")
+    safe = safe.replace(r"\N", "__ASS_BR__")
+    # Neutralize curly braces which delimit ASS override tags
+    safe = safe.replace("{", "｛").replace("}", "｝")
+    # Neutralize remaining backslashes which start override commands
+    safe = safe.replace("\\", "")
+    # Restore ASS line break tag
+    safe = safe.replace("__ASS_BR__", r"\N")
+    return safe.strip()
+
+
 def hex_to_ass_color(hex_str: str, alpha: int = 0) -> str:
     """Convert #RRGGBB or #RGB to ASS &HAABBGGRR color format."""
-    clean = hex_str.strip().lstrip("#")
+    clean = (hex_str or "").strip().lstrip("#")
     if len(clean) == 3:
         clean = "".join(c * 2 for c in clean)
     if len(clean) != 6:
@@ -38,8 +80,34 @@ def format_ass_timestamp(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
+def format_srt_timestamp(seconds: float) -> str:
+    """Convert seconds to SRT timestamp format: HH:MM:SS,mmm."""
+    if seconds < 0:
+        seconds = 0.0
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    ms = int(round((seconds % 1) * 1000))
+    if ms >= 1000:
+        ms = 999
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def format_vtt_timestamp(seconds: float) -> str:
+    """Convert seconds to WebVTT timestamp format: HH:MM:SS.mmm."""
+    if seconds < 0:
+        seconds = 0.0
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    ms = int(round((seconds % 1) * 1000))
+    if ms >= 1000:
+        ms = 999
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
 class CaptionEngine:
-    """Compiles transcript segments and word timestamps into styled .ass subtitle files."""
+    """Compiles transcript segments and word timestamps into styled .ass, .srt, and .vtt files."""
 
     def __init__(self, config: Optional[CaptionConfig] = None) -> None:
         self.config = config or CaptionConfig()
@@ -53,36 +121,32 @@ class CaptionEngine:
         canvas_width: int = 1080,
         canvas_height: int = 1920,
     ) -> Optional[Path]:
-        """Generate a valid ASS subtitle file for the specified clip window.
-
-        Returns output_file_path if captions are enabled and generated, or None if mode is 'none'.
-        """
+        """Generate a valid ASS subtitle file for the specified segment interval (legacy/Shorts)."""
         if self.config.mode == "none":
             return None
 
-        # Filter segments that intersect the clip interval
+        # Filter active segments
         active_segments = [
             s for s in transcript_segments
             if s.get("end_time", 0.0) > clip_start_time and s.get("start_time", 0.0) < clip_end_time
         ]
 
         if not active_segments:
-            logger.info("No transcript segments found within interval [%.2f, %.2f]", clip_start_time, clip_end_time)
+            logger.info("No transcript segments found within [%.2f, %.2f]", clip_start_time, clip_end_time)
             return None
 
         output_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Build styles
+        # Style colors
         primary_ass = hex_to_ass_color(self.config.text_color, alpha=0)
         highlight_ass = hex_to_ass_color(self.config.highlight_color, alpha=0)
         outline_ass = hex_to_ass_color(self.config.outline_color, alpha=0)
-        back_ass = hex_to_ass_color("#000000", alpha=120)  # Subtle shadow/box
+        back_ass = hex_to_ass_color("#000000", alpha=120)
 
         bold_val = -1 if self.config.bold else 0
-
-        # Scale font size appropriately if canvas is not 1080x1920
         scale_factor = canvas_height / 1920.0
-        effective_font_size = max(14, int(round(self.config.font_size * scale_factor)))
+        base_font_size = clamp_font_size(getattr(self.config, "font_size", 24), min_size=MIN_SUBTITLE_FONT_SIZE, max_size=MAX_SUBTITLE_FONT_SIZE, default=24)
+        effective_font_size = max(MIN_SUBTITLE_FONT_SIZE, min(MAX_SUBTITLE_FONT_SIZE, int(round(base_font_size * scale_factor))))
         effective_outline = round(self.config.outline_width * scale_factor, 1)
         effective_shadow = round(self.config.shadow_depth * scale_factor, 1)
         effective_margin_v = max(20, int(round(self.config.margin_v * scale_factor)))
@@ -104,20 +168,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
         events: List[str] = []
-
-        if self.config.mode == "word_highlight":
-            events = self._build_word_highlight_events(
+        if self.config.mode in ("word_highlight", "karaoke_highlight"):
+            events = self._build_true_karaoke_events(
                 active_segments, clip_start_time, clip_end_time, primary_ass, highlight_ass
             )
         elif self.config.mode == "phrase":
             events = self._build_phrase_events(active_segments, clip_start_time, clip_end_time)
-        elif self.config.mode == "sentence":
-            events = self._build_sentence_events(active_segments, clip_start_time, clip_end_time)
-        else:  # 'standard'
+        else:
             events = self._build_standard_events(active_segments, clip_start_time, clip_end_time)
 
         if not events:
-            logger.info("No caption events generated for interval [%.2f, %.2f]", clip_start_time, clip_end_time)
             return None
 
         content = header + "\n".join(events) + "\n"
@@ -125,7 +185,166 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         logger.info("Generated ASS captions (%d events) at %s", len(events), output_file_path.name)
         return output_file_path
 
-    def _build_word_highlight_events(
+    def generate_ass_file_from_timeline_clips(
+        self,
+        clips: List[TimelineClip],
+        output_file_path: Path,
+        canvas_width: int = 1080,
+        canvas_height: int = 1920,
+    ) -> Optional[Path]:
+        """Generate a valid ASS subtitle file directly from timeline caption/text clips."""
+        if not clips:
+            return None
+
+        output_file_path.parent.mkdir(parents=True, exist_ok=True)
+
+        scale_factor = canvas_height / 1920.0
+        events: List[str] = []
+        styles_map: Dict[str, str] = {}
+
+        for idx, cl in enumerate(clips):
+            props = cl.content_props
+            style_name = f"Style_{idx}"
+
+            font_family = getattr(props, "font_family", "Inter") or "Inter"
+            raw_size = getattr(props, "font_size", 48)
+            base_size = clamp_font_size(raw_size, min_size=MIN_SUBTITLE_FONT_SIZE, max_size=MAX_SUBTITLE_FONT_SIZE, default=48)
+            effective_font_size = max(MIN_SUBTITLE_FONT_SIZE, min(MAX_SUBTITLE_FONT_SIZE, int(round(base_size * scale_factor))))
+            outline_w = float(getattr(props, "outline_width", 2.0) or 2.0)
+            shadow_d = float(getattr(props, "shadow_depth", 1.5) or 1.5)
+            effective_outline = round(outline_w * scale_factor, 1)
+            effective_shadow = round(shadow_d * scale_factor, 1)
+            margin_v = int(getattr(props, "margin_v", 150) or 150)
+            effective_margin_v = max(20, int(round(margin_v * scale_factor)))
+
+            color = getattr(props, "color", "#FFFFFF") or "#FFFFFF"
+            highlight_color = getattr(props, "highlight_color", "#FFD700") or "#FFD700"
+            outline_color = getattr(props, "outline_color", "#000000") or "#000000"
+            shadow_color = getattr(props, "shadow_color", "#000000") or "#000000"
+
+            primary_ass = hex_to_ass_color(color, alpha=0)
+            secondary_ass = hex_to_ass_color(highlight_color, alpha=0)
+            outline_ass = hex_to_ass_color(outline_color, alpha=0)
+            back_ass = hex_to_ass_color(shadow_color, alpha=120)
+
+            anim_preset = getattr(props, "animation_preset", CaptionAnimationPreset.KARAOKE_HIGHLIGHT)
+            if hasattr(anim_preset, "value"):
+                anim_preset = anim_preset.value
+
+            align = getattr(props, "alignment", "center")
+            align_val = 2 if align == "center" else (1 if align == "left" else 3)
+
+            styles_map[style_name] = (
+                f"Style: {style_name},{font_family},{effective_font_size},{primary_ass},{secondary_ass},"
+                f"{outline_ass},{back_ass},-1,0,0,0,100,100,0,0,1,{effective_outline},{effective_shadow},"
+                f"{align_val},40,40,{effective_margin_v},1"
+            )
+
+            # Build event dialogue
+            c_start = cl.timeline_start
+            c_end = cl.timeline_end
+            start_str = format_ass_timestamp(c_start)
+            end_str = format_ass_timestamp(c_end)
+
+            words = getattr(props, "words", []) or []
+            mp = getattr(cl, "motion_props", None)
+
+            if mp and (mp.motion_graphics_preset_id or mp.title_text):
+                title = sanitize_ass_text(mp.title_text or props.text or cl.name)
+                subtitle = sanitize_ass_text(mp.subtitle_text or "")
+                pri_col = hex_to_ass_color(mp.primary_color or "#FFFFFF", alpha=0)
+                acc_col = hex_to_ass_color(mp.accent_color or "#3B82F6", alpha=0)
+                anim = (mp.animation_type or "slide").lower()
+                y_pos = int(canvas_height - 180 * scale_factor)
+
+                if anim == "slide":
+                    dialogue_body = f"{{\\move(40,{y_pos},80,{y_pos},0,400)\\fad(300,300)}}{{\\b1\\fs{int(38*scale_factor)}\\c{pri_col}}}{title}"
+                    if subtitle:
+                        dialogue_body += f"\\N{{\\b0\\fs{int(24*scale_factor)}\\c{acc_col}}}{subtitle}"
+                elif anim == "fade":
+                    dialogue_body = f"{{\\an2\\pos({canvas_width//2},{y_pos})\\fad(400,400)}}{{\\b1\\fs{int(46*scale_factor)}\\c{pri_col}}}{title}"
+                    if subtitle:
+                        dialogue_body += f"\\N{{\\b0\\fs{int(26*scale_factor)}\\c{acc_col}}}{subtitle}"
+                else:
+                    dialogue_body = f"{{\\an1\\pos(80,{y_pos})\\fad(200,200)}}{{\\b1\\fs{int(36*scale_factor)}\\c{pri_col}}}{title}"
+                    if subtitle:
+                        dialogue_body += f"\\N{{\\b0\\fs{int(22*scale_factor)}\\c{acc_col}}}{subtitle}"
+            elif words and anim_preset != "none":
+                dialogue_body = self._format_words_with_preset(words, c_start, c_end, anim_preset, primary_ass, secondary_ass)
+            else:
+                dialogue_body = sanitize_ass_text(props.text or cl.name)
+
+            events.append(f"Dialogue: 0,{start_str},{end_str},{style_name},,0,0,0,,{dialogue_body}")
+
+        if not events:
+            return None
+
+        header = f"""[Script Info]
+Title: ZezEdit Dynamic Karaoke Subtitles
+ScriptType: v4.00+
+PlayResX: {canvas_width}
+PlayResY: {canvas_height}
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+"""
+        header += "\n".join(styles_map.values()) + "\n\n"
+        header += "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+
+        content = header + "\n".join(events) + "\n"
+        output_file_path.write_text(content, encoding="utf-8")
+        logger.info("Generated ASS timeline captions (%d events) at %s", len(events), output_file_path.name)
+        return output_file_path
+
+    def _format_words_with_preset(
+        self,
+        words: List[Any],
+        clip_start: float,
+        clip_end: float,
+        preset: str,
+        base_color_ass: str,
+        highlight_color_ass: str,
+    ) -> str:
+        """Format a list of words using true ASS karaoke or transform tags."""
+        tokens: List[str] = []
+
+        # Condition words to ensure strictly positive centisecond durations
+        word_dicts: List[Dict[str, Any]] = []
+        for w in words:
+            if hasattr(w, "model_dump"):
+                word_dicts.append(w.model_dump())
+            elif isinstance(w, dict):
+                word_dicts.append(w)
+            else:
+                word_dicts.append({"word": getattr(w, "word", str(w)), "start": getattr(w, "start", 0.0), "end": getattr(w, "end", 0.0)})
+
+        cond_res = condition_word_timings(word_dicts, segment_start=clip_start, segment_end=clip_end)
+        cond_words = cond_res.words
+
+        for idx, cw in enumerate(cond_words):
+            raw_w = sanitize_ass_text(cw.word)
+            dur_seconds = max(DEFAULT_MIN_WORD_DURATION, cw.end - cw.start)
+            cs_dur = max(8, int(round(dur_seconds * 100)))  # At least 8 centiseconds (80ms)
+
+            if preset == "smooth_color":
+                tokens.append(f"{{\\kf{cs_dur}}}{raw_w}")
+            elif preset == "bounce":
+                # Scale bounce active word
+                mid_cs = max(4, cs_dur // 2)
+                tokens.append(f"{{\\t(0,{mid_cs * 10},\\fscx120\\fscy120)\\t({mid_cs * 10},{cs_dur * 10},\\fscx100\\fscy100)\\k{cs_dur}}}{raw_w}")
+            elif preset == "pop":
+                # Quick pop flare
+                flare_ms = min(100, cs_dur * 10)
+                tokens.append(f"{{\\t(0,{flare_ms},\\fscx135\\fscy135)\\t({flare_ms},{cs_dur * 10},\\fscx100\\fscy100)\\k{cs_dur}}}{raw_w}")
+            else:
+                # Default 'karaoke_highlight': instantaneous word jump
+                tokens.append(f"{{\\k{cs_dur}}}{raw_w}")
+
+        return " ".join(tokens)
+
+    def _build_true_karaoke_events(
         self,
         segments: List[Dict[str, Any]],
         clip_start: float,
@@ -133,11 +352,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text_color_ass: str,
         highlight_color_ass: str,
     ) -> List[str]:
-        """Group words into short phrases and highlight each word as it is spoken."""
+        """Group transcript words into small phrase lines with true ASS \\k tags."""
         events: List[str] = []
-
-        # Collect all words in the clip interval
         all_words: List[Dict[str, Any]] = []
+
         for s in segments:
             words = s.get("words", [])
             if not words and s.get("words_json"):
@@ -156,52 +374,49 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                             "word": w.get("word", "").strip(),
                             "start": w_start,
                             "end": w_end,
+                            "probability": float(w.get("probability", 1.0)),
                         })
             else:
-                # Fallback to segment-level timing if no word timestamps exist
                 seg_text = s.get("text", "").strip()
                 if seg_text:
                     s_words = seg_text.split()
                     seg_st = float(s.get("start_time", 0.0))
                     seg_et = float(s.get("end_time", seg_st + 1.0))
-                    dt_per_word = max(0.1, (seg_et - seg_st) / max(1, len(s_words)))
+                    dt = max(0.1, (seg_et - seg_st) / max(1, len(s_words)))
                     for idx, sw in enumerate(s_words):
-                        w_start = seg_st + (idx * dt_per_word)
-                        w_end = min(seg_et, w_start + dt_per_word)
-                        if w_end > clip_start and w_start < clip_end:
-                            all_words.append({"word": sw, "start": w_start, "end": w_end})
+                        w_st = seg_st + (idx * dt)
+                        w_et = min(seg_et, w_st + dt)
+                        if w_et > clip_start and w_st < clip_end:
+                            all_words.append({"word": sw, "start": w_st, "end": w_et, "probability": 1.0})
 
         if not all_words:
-            return self._build_sentence_events(segments, clip_start, clip_end)
+            return self._build_standard_events(segments, clip_start, clip_end)
 
-        # Chunk words into small punchy phrases (up to max_words_per_line)
+        # Condition word timings
+        cond_res = condition_word_timings(all_words, segment_start=clip_start, segment_end=clip_end)
+        cond_words = cond_res.words
+
         chunk_size = self.config.max_words_per_line
-        chunks = [all_words[i:i + chunk_size] for i in range(0, len(all_words), chunk_size)]
+        chunks = [cond_words[i:i + chunk_size] for i in range(0, len(cond_words), chunk_size)]
 
         for chunk in chunks:
             if not chunk:
                 continue
 
-            # Emit a sub-event for each active word in the chunk
-            for active_idx, target_word in enumerate(chunk):
-                w_rel_start = max(0.0, target_word["start"] - clip_start)
-                w_rel_end = max(w_rel_start + 0.1, target_word["end"] - clip_start)
+            rel_start = max(0.0, chunk[0].start - clip_start)
+            rel_end = max(rel_start + 0.3, chunk[-1].end - clip_start)
 
-                start_str = format_ass_timestamp(w_rel_start)
-                end_str = format_ass_timestamp(w_rel_end)
+            start_str = format_ass_timestamp(rel_start)
+            end_str = format_ass_timestamp(rel_end)
 
-                # Build line with active word highlighted
-                line_parts = []
-                for idx, w in enumerate(chunk):
-                    w_text = w["word"]
-                    if idx == active_idx:
-                        # Highlight active word
-                        line_parts.append(f"{{\\c{highlight_color_ass}&}}{w_text}{{\\c{text_color_ass}&}}")
-                    else:
-                        line_parts.append(w_text)
+            karaoke_body = []
+            for w in chunk:
+                clean_text = sanitize_ass_text(w.word)
+                cs = max(8, int(round((w.end - w.start) * 100)))
+                karaoke_body.append(f"{{\\k{cs}}}{clean_text}")
 
-                text = " ".join(line_parts)
-                events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{text}")
+            text = " ".join(karaoke_body)
+            events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{text}")
 
         return events
 
@@ -211,70 +426,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         clip_start: float,
         clip_end: float,
     ) -> List[str]:
-        """Group words into 3-5 word bursts without individual word color highlights."""
-        events: List[str] = []
-        all_words: List[Dict[str, Any]] = []
-
-        for s in segments:
-            words = s.get("words", [])
-            if not words and s.get("words_json"):
-                import json
-                try:
-                    words = json.loads(s["words_json"])
-                except Exception:
-                    words = []
-
-            for w in words:
-                w_start = float(w.get("start", 0.0))
-                w_end = float(w.get("end", 0.0))
-                if w_end > clip_start and w_start < clip_end:
-                    all_words.append({
-                        "word": w.get("word", "").strip(),
-                        "start": w_start,
-                        "end": w_end,
-                    })
-
-        if not all_words:
-            return self._build_sentence_events(segments, clip_start, clip_end)
-
-        chunk_size = self.config.max_words_per_line
-        for i in range(0, len(all_words), chunk_size):
-            chunk = all_words[i:i + chunk_size]
-            rel_start = max(0.0, chunk[0]["start"] - clip_start)
-            rel_end = max(rel_start + 0.2, chunk[-1]["end"] - clip_start)
-            text = " ".join(w["word"] for w in chunk)
-            events.append(
-                f"Dialogue: 0,{format_ass_timestamp(rel_start)},{format_ass_timestamp(rel_end)},Default,,0,0,0,,{text}"
-            )
-
-        return events
-
-    def _build_sentence_events(
-        self,
-        segments: List[Dict[str, Any]],
-        clip_start: float,
-        clip_end: float,
-    ) -> List[str]:
-        """Display full Whisper sentences or speech turns."""
         events: List[str] = []
         for s in segments:
             raw_text = s.get("text", "").strip()
             if not raw_text:
                 continue
-
             st = max(0.0, float(s.get("start_time", 0.0)) - clip_start)
             et = max(st + 0.3, float(s.get("end_time", 0.0)) - clip_start)
-
-            # Insert line break if sentence is very long
-            words = raw_text.split()
-            if len(words) > 8:
-                mid = len(words) // 2
-                text = " ".join(words[:mid]) + "\\N" + " ".join(words[mid:])
-            else:
-                text = raw_text
-
+            clean_text = sanitize_ass_text(raw_text)
             events.append(
-                f"Dialogue: 0,{format_ass_timestamp(st)},{format_ass_timestamp(et)},Default,,0,0,0,,{text}"
+                f"Dialogue: 0,{format_ass_timestamp(st)},{format_ass_timestamp(et)},Default,,0,0,0,,{clean_text}"
             )
         return events
 
@@ -284,5 +445,67 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         clip_start: float,
         clip_end: float,
     ) -> List[str]:
-        """Traditional 1-2 line subtitle layout."""
-        return self._build_sentence_events(segments, clip_start, clip_end)
+        return self._build_phrase_events(segments, clip_start, clip_end)
+
+    # -------------------------------------------------------------------------
+    # Soft Subtitle Sidecar Generators (SRT & WebVTT)
+    # -------------------------------------------------------------------------
+
+    def generate_srt_from_timeline_clips(self, clips: List[TimelineClip]) -> str:
+        """Generate a compliant SubRip (.srt) subtitle string from timeline clips."""
+        sorted_clips = sorted(clips, key=lambda c: c.timeline_start)
+        lines: List[str] = []
+        counter = 1
+
+        for cl in sorted_clips:
+            props = cl.content_props
+            raw_text = getattr(props, "text", "") or cl.name
+            clean_text = raw_text.replace("\r\n", " ").replace("\n", " ").strip()
+            if not clean_text:
+                continue
+
+            st_str = format_srt_timestamp(cl.timeline_start)
+            et_str = format_srt_timestamp(cl.timeline_end)
+
+            lines.append(str(counter))
+            lines.append(f"{st_str} --> {et_str}")
+            lines.append(clean_text)
+            lines.append("")
+            counter += 1
+
+        return "\n".join(lines).strip() + "\n"
+
+    def generate_webvtt_from_timeline_clips(
+        self,
+        clips: List[TimelineClip],
+        word_level: bool = True,
+    ) -> str:
+        """Generate a compliant WebVTT (.vtt) subtitle string from timeline clips with optional inline word timestamps."""
+        sorted_clips = sorted(clips, key=lambda c: c.timeline_start)
+        lines: List[str] = ["WEBVTT", ""]
+
+        for cl in sorted_clips:
+            props = cl.content_props
+            raw_text = getattr(props, "text", "") or cl.name
+            words = getattr(props, "words", []) or []
+
+            st_str = format_vtt_timestamp(cl.timeline_start)
+            et_str = format_vtt_timestamp(cl.timeline_end)
+
+            lines.append(f"{st_str} --> {et_str}")
+
+            if word_level and words:
+                word_tokens = []
+                for w in words:
+                    w_text = getattr(w, "word", "") if not isinstance(w, dict) else w.get("word", "")
+                    w_start = getattr(w, "start", 0.0) if not isinstance(w, dict) else w.get("start", 0.0)
+                    w_start_vtt = format_vtt_timestamp(w_start)
+                    word_tokens.append(f"<{w_start_vtt}>{html.escape(w_text)}")
+                lines.append(" ".join(word_tokens))
+            else:
+                clean_text = html.escape(raw_text.replace("\r\n", " ").replace("\n", " ").strip())
+                lines.append(clean_text)
+
+            lines.append("")
+
+        return "\n".join(lines).strip() + "\n"

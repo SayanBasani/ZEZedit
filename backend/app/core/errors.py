@@ -5,8 +5,10 @@ import uuid
 from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 logger = logging.getLogger("zezedit.errors")
 
@@ -183,12 +185,41 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None)
+        raw_errors = exc.errors()
+        clean_errors = []
+        for err in raw_errors:
+            clean_err = dict(err)
+            if "ctx" in clean_err and isinstance(clean_err["ctx"], dict):
+                clean_err["ctx"] = {
+                    k: str(v) if isinstance(v, Exception) else v
+                    for k, v in clean_err["ctx"].items()
+                }
+            clean_errors.append(clean_err)
+
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             content=_error_payload(
                 code="VALIDATION_ERROR",
                 message="Request payload failed schema validation.",
-                details={"errors": exc.errors()},
+                details={"errors": jsonable_encoder(clean_errors)},
+                request_id=request_id,
+            ),
+        )
+
+    @app.exception_handler(ClientDisconnect)
+    async def handle_client_disconnect(request: Request, exc: ClientDisconnect) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", None)
+        logger.info(
+            "Client disconnected during request (path=%s, request_id=%s)",
+            request.url.path,
+            request_id,
+        )
+        return JSONResponse(
+            status_code=499,
+            content=_error_payload(
+                code="CLIENT_DISCONNECTED",
+                message="Client disconnected before request completion.",
+                details=None,
                 request_id=request_id,
             ),
         )

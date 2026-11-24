@@ -1,0 +1,133 @@
+{
+  "browser_audit": {
+    "target_url": "http://127.0.0.1:8000",
+    "executed_at": "2026-11-20T15:15:48Z",
+    "overall_status": "PASSED",
+    "viewports_tested": [
+      {
+        "viewport": "Desktop (1440x900)",
+        "status": "PASSED",
+        "evidence_screenshot": "step_2_shot_1_step_1_dashboard.png",
+        "notes": "Hardware resource monitor dynamic, sidebar rendered, no horizontal scroll, clean console."
+      },
+      {
+        "viewport": "Laptop (1366x768)",
+        "status": "PASSED",
+        "evidence_screenshot": "step_14_shot_1_step_4a_videos_laptop_1366x768.png",
+        "notes": "Fluid flex layout, media cards adapt to 3-column grid without clipping."
+      },
+      {
+        "viewport": "Mobile (390x844)",
+        "status": "PASSED",
+        "evidence_screenshot": "step_14_shot_2_step_4b_videos_mobile_390x844.png",
+        "notes": "Sidebar transforms to top banner; accessible hamburger button (aria-label='Open mobile navigation'); drawer opens cleanly (step_18_shot_1_step_4c_mobile_drawer_open.png)."
+      }
+    ],
+    "routes_tested": [
+      {
+        "route": "/",
+        "name": "Dashboard Overview",
+        "status": "PASSED",
+        "screenshot": "step_2_shot_1_step_1_dashboard.png",
+        "elements_verified": [
+          "Hardware Resource Inspector",
+          "Quick Upload",
+          "Active Processes Summary",
+          "Storage Widget"
+        ]
+      },
+      {
+        "route": "/videos",
+        "name": "Short Video Generator Library",
+        "status": "PASSED",
+        "screenshot": "step_6_shot_1_step_3a_videos_view.png",
+        "elements_verified": [
+          "Upload Dropzone",
+          "Search Input",
+          "Filter Dropdowns",
+          "Media Grid",
+          "Technical Badges"
+        ]
+      },
+      {
+        "route": "/processes",
+        "name": "Central Process Manager",
+        "status": "PASSED",
+        "screenshot": "step_6_shot_2_step_3b_processes_view.png",
+        "elements_verified": [
+          "Status Summary Cards",
+          "Category Tabs",
+          "Active Worker Status",
+          "Clear History"
+        ]
+      },
+      {
+        "route": "/ai-providers",
+        "name": "AI Providers Manager",
+        "status": "PASSED",
+        "screenshot": "step_6_shot_3_step_3c_ai_providers_view.png",
+        "elements_verified": [
+          "Ollama qwen3-vl:4b-instruct",
+          "Faster-Whisper tiny-int8",
+          "Deterministic Heuristics Engine"
+        ]
+      },
+      {
+        "route": "/settings",
+        "name": "Settings & Storage Manager",
+        "status": "PASSED",
+        "screenshot": "step_8_shot_2_step_3e_settings_storage.png",
+        "elements_verified": [
+          "Storage Breakdown (12 categories)",
+          "Quota Utilization",
+          "Cleanup Preview",
+          "Auto-Prune Controls"
+        ]
+      },
+      {
+        "route": "/docs",
+        "name": "Documentation & Swagger API",
+        "status": "PASSED",
+        "screenshot": "step_28_shot_1_step_3g_swagger_docs_loaded.png",
+        "elements_verified": [
+          "Swagger UI",
+          "OpenAPI 3.1 Schema",
+          "All v1 Route Groups"
+        ]
+      },
+      {
+        "route": "/videos/med_e229ffcd0a54",
+        "name": "Video Edit Dashboard (Visionquest)",
+        "status": "PASSED",
+        "screenshot": "step_92_shot_1_step_9_video_dashboard_home_final.png",
+        "elements_verified": [
+          "Source Video Player",
+          "Generated Shorts Tab (step_84_shot_1_step_9_tab_generated_shorts.png)",
+          "Generated Videos Tab (step_84_shot_2_step_9_tab_generated_videos.png)",
+          "Voice & Transcript Analysis Tab (step_84_shot_3_step_9_tab_voice_transcript.png)",
+          "Analyzed Frames Tab (step_90_shot_1_step_9_tab_analyzed_frames.png)",
+          "Scene Analysis Tab (step_90_shot_2_step_9_tab_scene_analysis.png)",
+          "Clip Editor Studio (step_88_shot_1_step_9_clip_editor.png)",
+          "Generate Videos Modal (step_82_shot_1_step_9_generate_videos_click.png)"
+        ]
+      }
+    ]
+  },
+  "browser_upload_dropzone_test": {
+    "subagent_id": "4649fae3-88b2-4497-a7ec-561ff1dbadc9",
+    "target_url": "http://127.0.0.1:8000/videos",
+    "status": "VERIFIED",
+    "file_staged": "browser_test_clip.mp4 (38.2 KB)",
+    "input_element": "input[type=file]",
+    "progress_bar_observed": true,
+    "progress_metrics": "38.2 KB / 38.2 KB (100.0%)",
+    "state_transitions": [
+      "File attachment via setInputFiles",
+      "Live progress bar 100.0%",
+      "Processing video on server...",
+      "Server probe response handling",
+      "Upload retry mechanism and error banner presentation"
+    ],
+    "screenshot": "docs/reports/system_acceptance/screenshots/browser_upload_test/final_step_18.png"
+  }
+}

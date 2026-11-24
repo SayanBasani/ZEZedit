@@ -28,6 +28,7 @@ import { AIProviderManager } from '../features/providers/AIProviderManager';
 import { DocumentationView } from '../features/docs/DocumentationView';
 import { ShortVideoGeneratorLibrary } from '../features/videos/ShortVideoGeneratorLibrary';
 import { VideoEditDashboard } from '../features/videos/VideoEditDashboard';
+import { TimelineEditor } from '../features/timeline/TimelineEditor';
 import {
   fetchHealth,
   fetchJobs,
@@ -145,6 +146,7 @@ export const App: React.FC = () => {
         }
       }
       if (path === '/videos' || path === '/media') setActiveTab('videos');
+      else if (path === '/timeline') setActiveTab('timeline');
       else if (path === '/processes' || path === '/queue') setActiveTab('queue');
       else if (path === '/ai-providers') setActiveTab('ai-providers');
       else if (path === '/settings') setActiveTab('settings');
@@ -282,6 +284,18 @@ export const App: React.FC = () => {
             badge={projectMedia.length ? String(projectMedia.length) : undefined}
             onClick={() => {
               setActiveTab('videos');
+              setMobileMenuOpen(false);
+            }}
+          />
+
+          <SidebarNavButton
+            active={activeTab === 'timeline'}
+            collapsed={sidebarCollapsed}
+            icon={<Film className="w-4 h-4" />}
+            label="Timeline Editor"
+            onClick={() => {
+              setActiveTab('timeline');
+              window.history.pushState(null, '', '/timeline');
               setMobileMenuOpen(false);
             }}
           />
@@ -528,6 +542,23 @@ export const App: React.FC = () => {
                 }}
               />
             )
+          )}
+
+          {activeTab === 'timeline' && (
+            <div className="h-[calc(100vh-60px)] p-2">
+              <TimelineEditor
+                currentProject={
+                  projects.find((p) => p.id === (selectedProjectId === 'all' ? 'default' : selectedProjectId)) ||
+                  projects[0] || {
+                    id: 'default',
+                    name: 'Default Project',
+                    description: '',
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                  }
+                }
+              />
+            </div>
           )}
 
           {activeTab === 'queue' && (

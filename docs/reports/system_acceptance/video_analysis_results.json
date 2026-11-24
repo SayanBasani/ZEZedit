@@ -1,0 +1,112 @@
+{
+  "source_video": {
+    "filename": "Visionquest.mkv",
+    "path": "D:\\videos\\Visionquest.mkv",
+    "size_bytes": 1012731419,
+    "sha256": "3d8cd506f5dc15d05c4372fe510192c4c652c365a8a9749b9f1b833c8c5c828a",
+    "duration_seconds": 3248.341,
+    "width": 1920,
+    "height": 804,
+    "aspect_ratio": "160:67 (2.39:1)",
+    "fps": 24.0,
+    "video_codec": "hevc (Main 10 @ L4.0)",
+    "audio_streams": [
+      {
+        "index": 1,
+        "codec": "aac",
+        "channels": 6,
+        "layout": "5.1",
+        "sample_rate": 48000,
+        "language": "hin"
+      },
+      {
+        "index": 2,
+        "codec": "aac",
+        "channels": 6,
+        "layout": "5.1",
+        "sample_rate": 48000,
+        "language": "eng"
+      }
+    ],
+    "subtitles_count": 33
+  },
+  "analysis_run": {
+    "id": "run_a225f04d3475",
+    "status": "completed",
+    "progress_pct": 100.0,
+    "started_at": "2026-11-15T15:56:19.618970+00:00",
+    "completed_at": "2026-11-15T16:20:45.783399+00:00",
+    "execution_duration_seconds": 1466.16,
+    "stages_executed": [
+      {
+        "stage": "demux_audio",
+        "status": "completed",
+        "output": "6-channel 48kHz AAC extracted"
+      },
+      {
+        "stage": "speech_transcription",
+        "status": "completed",
+        "model": "Faster-Whisper int8 CPU",
+        "segments_count": 706,
+        "language": "hi"
+      },
+      {
+        "stage": "speaker_diarization",
+        "status": "completed",
+        "turns_count": 414
+      },
+      {
+        "stage": "scene_detection",
+        "status": "completed",
+        "detector": "PySceneDetect threshold=27.0",
+        "scenes_count": 371
+      },
+      {
+        "stage": "frame_sampling",
+        "status": "completed",
+        "sampled_frames_count": 50
+      },
+      {
+        "stage": "visual_observations",
+        "status": "completed",
+        "observations_count": 50,
+        "categories": [
+          "scene_setting",
+          "subjects"
+        ]
+      },
+      {
+        "stage": "audio_analysis",
+        "status": "completed",
+        "speech_density": 0.716,
+        "silence_intervals_count": 128
+      }
+    ],
+    "verification_findings": {
+      "transcription_accuracy": "Accurately captured spoken Hindi/English dialogue and character names ('Vijan Quest', 'Joseph and Garington', 'Markree's biotech'). Timestamps strictly synchronized with audio speech turns.",
+      "scene_cut_accuracy": "371 scenes detected with clear cut boundaries (e.g. Scene 0 [0.00s-1.19s], Scene 1 [1.19s-10.86s], Scene 2 [10.86s-12.73s]). Zero out-of-bounds timestamps.",
+      "visual_observations": "Accurately identified subject count (1, 2, 4 persons) and scene compositions across keyframes.",
+      "audio_activity": "Speech density 0.716 accurately reflects dialogue-rich movie with interspersed dramatic pauses."
+    }
+  },
+  "reconciled_identity": {
+    "analyzed_media_asset_id": "med_e229ffcd0a54",
+    "analyzed_physical_path": "D:\\ZezEdit\\storage\\media\\default_p\\a12053a4_Visionquest S01E06 {Hindi-English} 1080p (10bit) WEB-DL ESub [BollyFlix].mkv",
+    "analyzed_physical_size_bytes": 1012731419,
+    "analyzed_physical_sha256": "3d8cd506f5dc15d05c4372fe510192c4c652c365a8a9749b9f1b833c8c5c828a",
+    "sha256_matches_test_video": true,
+    "audit_upload_media_asset_id": "med_0bc0d706e548",
+    "audit_deduplicated_media_asset_id": "med_6229f5e57271",
+    "canonical_stored_file_id": "smf_3d8cd506f5dc15d0",
+    "deduplication_reference_count": 2
+  },
+  "audio_track_reconciliation": {
+    "source_stream_0_video": "hevc 10-bit 1920x804 24fps",
+    "source_stream_1_audio": "aac 6-channel 5.1 48000Hz (Language: hin)",
+    "source_stream_2_audio": "aac 6-channel 5.1 48000Hz (Language: eng)",
+    "pipeline_selected_stream": "0:a:0 (Stream 1, Hindi 5.1 AAC)",
+    "whisper_input_format": "16kHz mono 16-bit PCM WAV downmixed from 0:a:0",
+    "rendered_shorts_audio_format": "Stereo 2-channel AAC downmixed from 0:a:0",
+    "transcription_language": "Hindi (Romanized Hindi / Devanagari script representation)"
+  }
+}

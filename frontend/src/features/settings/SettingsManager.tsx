@@ -45,9 +45,11 @@ import {
   fetchRecoveryStatus,
   fetchStorageBreakdown,
   fetchStorageQuotas,
+  fetchUnifiedDiagnostics,
   fetchUserDataCleanupPreview,
   previewCacheCleanup,
   previewMaintenanceCleanup,
+  probeHardwareAcceleration,
   recoverStaleArtifacts,
   restoreBackup,
   updateAppSettings,
@@ -65,6 +67,7 @@ import {
   RecoveryStatus,
   StorageBreakdown,
   StorageQuotaStatus,
+  UnifiedDiagnosticsResponse,
 } from '../../types/system';
 
 type SettingsTab = 'general' | 'performance' | 'storage' | 'backups' | 'providers' | 'diagnostics';
@@ -98,6 +101,8 @@ export const SettingsManager: React.FC = () => {
   const [maxJobs, setMaxJobs] = useState(1);
   const [memoryLimitMb, setMemoryLimitMb] = useState(8192);
   const [defaultExportRes, setDefaultExportRes] = useState('1080x1920');
+  const [accelerationMode, setAccelerationMode] = useState<string>('cpu');
+  const [probingHw, setProbingHw] = useState<boolean>(false);
 
   // Storage Cleanup states
   const [cleanupPreview, setCleanupPreview] = useState<CleanupPreview | null>(null);
@@ -139,19 +144,36 @@ export const SettingsManager: React.FC = () => {
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [restoringFilename, setRestoringFilename] = useState<string | null>(null);
 
-  const loadData = async () => {
+  // P2.8 Unified System Diagnostics state
+  const [unifiedDiag, setUnifiedDiag] = useState<UnifiedDiagnosticsResponse | null>(null);
+  const [loadingDiag, setLoadingDiag] = useState<boolean>(false);
+
+  const handleRefreshUnifiedDiag = async () => {
+    setLoadingDiag(true);
+    try {
+      const diag = await fetchUnifiedDiagnostics();
+      setUnifiedDiag(diag);
+    } catch {
+      // Ignored
+    } finally {
+      setLoadingDiag(false);
+    }
+  };
+
+  const loadData = async (forceRefresh = false) => {
     setLoading(true);
     setErrorToast(null);
     try {
-      const [s, h, st, bk, rec, dbi, q, hist] = await Promise.all([
+      const [s, h, st, bk, rec, dbi, q, hist, udiag] = await Promise.all([
         fetchAppSettings(),
         fetchHealth().catch(() => null),
-        fetchStorageBreakdown().catch(() => null),
+        fetchStorageBreakdown(forceRefresh).catch(() => null),
         fetchBackups().catch(() => []),
         fetchRecoveryStatus().catch(() => null),
         fetchDbIntegrity().catch(() => null),
         fetchStorageQuotas().catch(() => null),
         fetchCleanupHistory(20).catch(() => []),
+        fetchUnifiedDiagnostics().catch(() => null),
       ]);
       setSettings(s);
       setHealth(h);
@@ -159,6 +181,7 @@ export const SettingsManager: React.FC = () => {
       setBackups(bk);
       setRecoveryStatus(rec);
       setDbIntegrity(dbi);
+      setUnifiedDiag(udiag);
       if (q && q.quota_settings) {
         setQuotaStatus(q);
         const qs = q.quota_settings;
@@ -178,6 +201,7 @@ export const SettingsManager: React.FC = () => {
       setMaxJobs(s.cpu_processing_limits?.max_concurrent_jobs || 1);
       setMemoryLimitMb(s.memory_limits_mb || 8192);
       setDefaultExportRes(s.default_export_preferences?.resolution || '1080x1920');
+      setAccelerationMode(s.default_export_preferences?.acceleration_mode || 'cpu');
     } catch (err) {
       setErrorToast(err instanceof Error ? err.message : 'Failed to load settings');
     } finally {
@@ -205,6 +229,7 @@ export const SettingsManager: React.FC = () => {
         default_export_preferences: {
           resolution: defaultExportRes,
           codec: 'libx264',
+          acceleration_mode: accelerationMode,
         },
       });
       setSettings(updated);
@@ -214,6 +239,23 @@ export const SettingsManager: React.FC = () => {
       setErrorToast(err instanceof Error ? err.message : 'Failed to save settings');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleProbeHardware = async () => {
+    if (probingHw) return;
+    setProbingHw(true);
+    setErrorToast(null);
+    setSuccessToast(null);
+    try {
+      const res = await probeHardwareAcceleration();
+      const gpuName = res.gpus?.[0]?.name || 'Encoders probed';
+      setSuccessToast(`Hardware probe complete: ${gpuName}`);
+      await handleRefreshUnifiedDiag();
+    } catch (err) {
+      setErrorToast(err instanceof Error ? err.message : 'Hardware probe failed');
+    } finally {
+      setProbingHw(false);
     }
   };
 
@@ -439,7 +481,7 @@ export const SettingsManager: React.FC = () => {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => void loadData()}
+          onClick={() => void loadData(true)}
           disabled={loading}
           leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
         >
@@ -693,6 +735,119 @@ export const SettingsManager: React.FC = () => {
               <p className="text-[11px] text-text-muted pt-1">
                 Resource Pressure Guard: Automatically halts dispatch of new heavy tasks if CPU usage exceeds 95% or RAM usage exceeds 92%.
               </p>
+            </div>
+          </Card>
+
+          {/* Hardware Acceleration & Video Encoding Card */}
+          <Card className="space-y-4">
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-purple-400" />
+                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                  Hardware Acceleration &amp; Video Encoding
+                </h2>
+              </div>
+              <Badge
+                variant={accelerationMode === 'cpu' ? 'default' : 'purple'}
+                className="font-mono text-[10px] uppercase"
+              >
+                {accelerationMode === 'cpu' ? 'Software (CPU)' : `${accelerationMode} Mode`}
+              </Badge>
+            </div>
+
+            <div className="text-xs text-text-secondary space-y-3">
+              <p className="text-[11px] text-text-muted">
+                Configure primary video export transcoding pipeline. Unsupported hardware modes are automatically detected and disabled to guarantee bitstream integrity and prevent export failures.
+              </p>
+
+              <div className="space-y-2">
+                {(() => {
+                  const isFamilyVerified = (fam: string) => {
+                    if (!unifiedDiag?.hardware_acceleration) return false;
+                    return (unifiedDiag.hardware_acceleration.probes || []).some(
+                      (p) => p.family.toLowerCase() === fam.toLowerCase() && p.status === 'verified'
+                    );
+                  };
+
+                  const modes = [
+                    {
+                      id: 'cpu',
+                      label: 'CPU (Default)',
+                      desc: 'Pure software encoding via libx264/libx265. Maximum bitstream determinism and 100% universal compatibility.',
+                      supported: true,
+                      badge: 'Universal',
+                    },
+                    {
+                      id: 'auto',
+                      label: 'Auto (Recommended)',
+                      desc: 'Automatically dispatches to the fastest verified hardware encoder (falls back to CPU if unavailable or busy).',
+                      supported: true,
+                      badge: 'Adaptive',
+                    },
+                    {
+                      id: 'qsv',
+                      label: 'Intel Quick Sync (QSV)',
+                      desc: 'Intel integrated/discrete GPU hardware ASIC (h264_qsv, hevc_qsv). Ultra-fast encoding with low CPU load.',
+                      supported: isFamilyVerified('qsv'),
+                      badge: 'Intel GPU',
+                    },
+                    {
+                      id: 'nvenc',
+                      label: 'NVIDIA (NVENC)',
+                      desc: 'NVIDIA NVENC dedicated hardware encoder (h264_nvenc, hevc_nvenc).',
+                      supported: isFamilyVerified('nvenc'),
+                      badge: 'NVIDIA GPU',
+                    },
+                    {
+                      id: 'amf',
+                      label: 'AMD (AMF)',
+                      desc: 'AMD Advanced Media Framework hardware encoder (h264_amf, hevc_amf).',
+                      supported: isFamilyVerified('amf'),
+                      badge: 'AMD GPU',
+                    },
+                  ];
+
+                  return modes.map((mode) => (
+                    <label
+                      key={mode.id}
+                      className={`flex items-start gap-3 p-3 rounded-lg border transition cursor-pointer ${
+                        accelerationMode === mode.id
+                          ? 'bg-brand/10 border-brand/50 text-text-primary'
+                          : mode.supported
+                          ? 'bg-canvas-subtle border-border hover:bg-surface-hover text-text-secondary'
+                          : 'bg-canvas-subtle/50 border-border/40 opacity-60 cursor-not-allowed text-text-muted'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="accelerationMode"
+                        value={mode.id}
+                        disabled={!mode.supported}
+                        checked={accelerationMode === mode.id}
+                        onChange={(e) => setAccelerationMode(e.target.value)}
+                        className="mt-0.5 text-brand focus:ring-brand"
+                      />
+                      <div className="flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-text-primary flex items-center gap-1.5">
+                            {mode.label}
+                            {mode.supported ? (
+                              <Badge variant="default" className="text-[9px] py-0">
+                                {mode.badge}
+                              </Badge>
+                            ) : (
+                              <Badge variant="danger" className="text-[9px] py-0">
+                                Unsupported Hardware
+                              </Badge>
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-text-muted">{mode.desc}</p>
+                      </div>
+                    </label>
+                  ));
+                })()}
+              </div>
             </div>
           </Card>
 
@@ -1654,74 +1809,464 @@ export const SettingsManager: React.FC = () => {
       {/* TAB CONTENT 6: DIAGNOSTICS */}
       {activeTab === 'diagnostics' && (
         <div className="space-y-6">
+          {/* Top Status & Controls */}
+          <Card className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <h2 className="text-sm font-semibold text-text-primary">
+                    Unified System Diagnostics &amp; Environment Verification
+                  </h2>
+                  <Badge
+                    variant={
+                      unifiedDiag?.overall_status === 'healthy'
+                        ? 'success'
+                        : unifiedDiag?.overall_status === 'degraded'
+                        ? 'warning'
+                        : 'danger'
+                    }
+                    className="capitalize text-[10px]"
+                  >
+                    {unifiedDiag?.overall_status || 'checking...'}
+                  </Badge>
+                </div>
+                <p className="text-xs text-text-muted mt-0.5">
+                  Consolidated read-only inspection of host hardware, FFmpeg/FFprobe binaries, 11 storage buckets, SQLite PRAGMAs, and background jobs.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    await handleRefreshIntegrity();
+                    await handleRefreshUnifiedDiag();
+                  }}
+                  disabled={loadingDiag}
+                  leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${loadingDiag ? 'animate-spin' : ''}`} />}
+                >
+                  {loadingDiag ? 'Inspecting...' : 'Refresh Diagnostics'}
+                </Button>
+              </div>
+            </div>
+
+            {unifiedDiag?.timestamp && (
+              <span className="text-[11px] font-mono text-text-muted flex items-center gap-1">
+                <Clock className="w-3 h-3" />
+                <span>Last verified: {new Date(unifiedDiag.timestamp).toLocaleTimeString()}</span>
+              </span>
+            )}
+          </Card>
+
+          {/* 1. Host Hardware Diagnostics Card */}
+          <Card className="space-y-4">
+            <div className="flex items-center gap-2 border-b border-border pb-2.5">
+              <Cpu className="w-4 h-4 text-indigo-400" />
+              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                Host Hardware &amp; System Resources
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
+                <span className="text-[10px] text-text-muted uppercase block">CPU Architecture</span>
+                <span className="text-xs font-semibold text-text-primary block truncate font-mono">
+                  {unifiedDiag?.hardware.cpu_model || 'Detecting...'}
+                </span>
+                <span className="text-[11px] text-text-muted block">
+                  {unifiedDiag?.hardware.cpu_logical_cores} logical / {unifiedDiag?.hardware.cpu_physical_cores || 1} physical cores
+                  {unifiedDiag?.hardware.cpu_usage_pct !== null && ` (${unifiedDiag?.hardware.cpu_usage_pct}% used)`}
+                </span>
+              </div>
+
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
+                <span className="text-[10px] text-text-muted uppercase block">System RAM</span>
+                <span className="text-xs font-semibold text-text-primary block font-mono">
+                  {unifiedDiag ? `${formatBytes(unifiedDiag.hardware.ram_total_bytes - unifiedDiag.hardware.ram_available_bytes)} / ${formatBytes(unifiedDiag.hardware.ram_total_bytes)}` : 'Detecting...'}
+                </span>
+                <div className="w-full bg-border rounded-full h-1.5 overflow-hidden mt-1">
+                  <div
+                    className={`h-1.5 rounded-full ${
+                      (unifiedDiag?.hardware.ram_used_pct || 0) > 85 ? 'bg-red-500' : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${unifiedDiag?.hardware.ram_used_pct || 0}%` }}
+                  />
+                </div>
+                <span className="text-[10px] text-text-muted block">
+                  {unifiedDiag?.hardware.ram_used_pct}% utilized ({unifiedDiag ? formatBytes(unifiedDiag.hardware.ram_available_bytes) : ''} free)
+                </span>
+              </div>
+
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
+                <span className="text-[10px] text-text-muted uppercase block">Operating System &amp; Runtime</span>
+                <span className="text-xs font-semibold text-text-primary block truncate font-mono">
+                  {unifiedDiag?.hardware.os_platform} ({unifiedDiag?.hardware.os_version})
+                </span>
+                <span className="text-[11px] text-text-muted block font-mono">
+                  Python {unifiedDiag?.hardware.python_version} • App v{unifiedDiag?.hardware.app_version}
+                </span>
+              </div>
+            </div>
+          </Card>
+
+          {/* 2. Media Tooling Diagnostics Card */}
+          <Card className="space-y-4">
+            <div className="flex items-center gap-2 border-b border-border pb-2.5">
+              <Zap className="w-4 h-4 text-amber-400" />
+              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                Media Processing Tooling (FFmpeg / FFprobe)
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-text-primary">FFmpeg Video Encoder</span>
+                  <Badge variant={unifiedDiag?.tooling.ffmpeg_available ? 'success' : 'danger'}>
+                    {unifiedDiag?.tooling.ffmpeg_available ? 'Available' : 'Missing'}
+                  </Badge>
+                </div>
+                <p className="text-[11px] font-mono text-text-muted truncate">
+                  Path: {unifiedDiag?.tooling.ffmpeg_path || 'Not detected in PATH'}
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {unifiedDiag?.tooling.ffmpeg_acceleration_flags.map((flag) => (
+                    <span key={flag} className="px-1.5 py-0.5 rounded bg-surface border border-border text-[10px] font-mono text-text-secondary">
+                      {flag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-text-primary">FFprobe Stream Prober</span>
+                  <Badge variant={unifiedDiag?.tooling.ffprobe_available ? 'success' : 'danger'}>
+                    {unifiedDiag?.tooling.ffprobe_available ? 'Available' : 'Missing'}
+                  </Badge>
+                </div>
+                <p className="text-[11px] font-mono text-text-muted truncate">
+                  Path: {unifiedDiag?.tooling.ffprobe_path || 'Not detected in PATH'}
+                </p>
+                <span className="text-[10px] text-text-muted block">
+                  Version: {unifiedDiag?.tooling.ffprobe_version || 'Ready'}
+                </span>
+              </div>
+            </div>
+          </Card>
+
+          {/* Hardware Acceleration & GPU Encoders Diagnostics Card */}
+          <Card className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-2.5">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-purple-400" />
+                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                  Hardware Acceleration &amp; GPU Encoders
+                </h2>
+                <Badge
+                  variant={
+                    (unifiedDiag?.hardware_acceleration?.probes || []).some((p) => p.status === 'verified')
+                      ? 'success'
+                      : 'default'
+                  }
+                  className="capitalize text-[10px]"
+                >
+                  {(unifiedDiag?.hardware_acceleration?.probes || []).filter((p) => p.status === 'verified').length > 0
+                    ? `${(unifiedDiag?.hardware_acceleration?.probes || []).filter((p) => p.status === 'verified').length} Verified`
+                    : 'CPU Software Mode'}
+                </Badge>
+              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleProbeHardware}
+                disabled={probingHw}
+                leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${probingHw ? 'animate-spin' : ''}`} />}
+              >
+                {probingHw ? 'Probing Encoders...' : 'Re-Probe Encoders'}
+              </Button>
+            </div>
+
+            {(() => {
+              const primaryGpu = unifiedDiag?.hardware_acceleration?.gpus?.[0];
+              const verifiedEncoders = (unifiedDiag?.hardware_acceleration?.probes || []).filter(
+                (p) => p.status === 'verified'
+              );
+              const unsupportedEncoders = (unifiedDiag?.hardware_acceleration?.probes || []).filter(
+                (p) => p.status !== 'verified'
+              );
+
+              return (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
+                      <span className="text-[10px] text-text-muted uppercase block">Detected GPU</span>
+                      <span className="text-xs font-semibold text-text-primary block truncate font-mono">
+                        {primaryGpu?.name || 'No Dedicated GPU Detected'}
+                      </span>
+                      <span className="text-[11px] text-text-muted block">
+                        Vendor: {primaryGpu?.vendor?.toUpperCase() || 'N/A'} • {primaryGpu ? 'GPU Device' : 'Software Only'}
+                      </span>
+                    </div>
+
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
+                      <span className="text-[10px] text-text-muted uppercase block">Driver &amp; Tooling</span>
+                      <span className="text-xs font-semibold text-text-primary block font-mono truncate">
+                        Driver: {primaryGpu?.driver_version || 'Inbox / OS Default'}
+                      </span>
+                      <span className="text-[11px] text-text-muted block font-mono">
+                        FFmpeg: {unifiedDiag?.tooling.ffmpeg_version || 'Active'}
+                      </span>
+                    </div>
+
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
+                      <span className="text-[10px] text-text-muted uppercase block">Acceleration Status</span>
+                      <span className="text-xs font-semibold text-text-primary block font-mono">
+                        Preference: <span className="uppercase text-brand">{accelerationMode}</span>
+                      </span>
+                      <span className="text-[10px] text-text-muted block">
+                        Last checked:{' '}
+                        {unifiedDiag?.hardware_acceleration?.last_probe_timestamp
+                          ? new Date(unifiedDiag.hardware_acceleration.last_probe_timestamp).toLocaleTimeString()
+                          : 'At startup'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Verified and Unsupported Encoders Breakdown */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-text-primary flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                          Verified Hardware Encoders
+                        </span>
+                        <Badge variant="success" className="text-[10px]">
+                          {verifiedEncoders.length} Operational
+                        </Badge>
+                      </div>
+                      {verifiedEncoders.length > 0 ? (
+                        <div className="space-y-1.5 font-mono text-[11px]">
+                          {verifiedEncoders.map((enc) => (
+                            <div
+                              key={enc.encoder_name}
+                              className="flex items-center justify-between p-1.5 rounded bg-surface border border-border/50"
+                            >
+                              <span className="text-emerald-400 font-semibold">{enc.encoder_name}</span>
+                              <span className="text-text-muted text-[10px]">
+                                {enc.family.toUpperCase()} • {enc.codec.toUpperCase()}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-text-muted italic">
+                          No hardware-accelerated encoders currently verified. Software fallback (libx264) is active.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-text-primary flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                          Unsupported Encoders
+                        </span>
+                        <Badge variant="default" className="text-[10px]">
+                          {unsupportedEncoders.length} Skipped
+                        </Badge>
+                      </div>
+                      {unsupportedEncoders.length > 0 ? (
+                        <div className="space-y-1.5 font-mono text-[11px]">
+                          {unsupportedEncoders.map((enc) => (
+                            <div
+                              key={enc.encoder_name}
+                              className="flex items-center justify-between p-1.5 rounded bg-surface border border-border/50"
+                            >
+                              <span className="text-text-secondary">{enc.encoder_name}</span>
+                              <span
+                                className="text-amber-400/80 text-[10px] truncate max-w-[140px]"
+                                title={enc.diagnostic_reason || enc.status}
+                              >
+                                {enc.diagnostic_reason || enc.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-text-muted italic">
+                          All probed encoder families are supported.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </Card>
+
+          {/* 3. Managed Storage Directories (11 Categories) */}
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <HardDrive className="w-4 h-4 text-emerald-400" />
+                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                  Managed Storage Subdirectories (11 Categories)
+                </h2>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-mono text-text-muted">
+                <span>Managed: <strong className="text-text-primary">{formatBytes(unifiedDiag?.total_managed_storage_bytes || 0)}</strong></span>
+                <span>Free Disk: <strong className="text-text-primary">{formatBytes(unifiedDiag?.free_disk_space_bytes || 0)}</strong></span>
+              </div>
+            </div>
+
+            <div className="border border-border rounded-xl overflow-hidden text-xs">
+              <table className="w-full text-left">
+                <thead className="bg-canvas-subtle border-b border-border text-[10px] uppercase text-text-muted">
+                  <tr>
+                    <th className="py-2.5 px-3 font-semibold">Category</th>
+                    <th className="py-2.5 px-3 font-semibold">Logical Purpose</th>
+                    <th className="py-2.5 px-3 font-semibold">Files</th>
+                    <th className="py-2.5 px-3 font-semibold">Used Size</th>
+                    <th className="py-2.5 px-3 text-right font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border font-mono text-[11px]">
+                  {unifiedDiag?.storage_directories && unifiedDiag.storage_directories.length > 0 ? (
+                    unifiedDiag.storage_directories.map((dir) => (
+                      <tr key={dir.category} className="hover:bg-surface-hover/50 transition">
+                        <td className="py-2 px-3 font-semibold text-text-primary capitalize">{dir.category}</td>
+                        <td className="py-2 px-3 text-text-secondary font-sans">{dir.logical_name}</td>
+                        <td className="py-2 px-3 text-text-secondary">{dir.file_count}</td>
+                        <td className="py-2 px-3 text-text-muted">{formatBytes(dir.size_bytes)}</td>
+                        <td className="py-2 px-3 text-right">
+                          <Badge variant={dir.is_writable ? 'success' : dir.exists ? 'warning' : 'danger'} className="text-[10px]">
+                            {dir.scan_error ? 'Scan Error' : dir.is_writable ? 'Writable' : dir.exists ? 'Read-only' : 'Missing'}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-center text-text-muted font-sans">
+                        Scanning storage categories...
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          {/* 4. SQLite Database PRAGMA & File Diagnostics */}
+          <Card className="space-y-4">
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <div className="flex items-center gap-2">
+                <Database className="w-4 h-4 text-indigo-400" />
                 <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
                   Database Diagnostics &amp; PRAGMA Verification
                 </h2>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleRefreshIntegrity}
-                leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-              >
-                Re-check
-              </Button>
+              <div className="flex items-center gap-2 text-xs font-mono text-text-muted">
+                <span>DB: {formatBytes(unifiedDiag?.database.db_size_bytes || 0)}</span>
+                {unifiedDiag?.database.wal_size_bytes ? (
+                  <span>WAL: {formatBytes(unifiedDiag.database.wal_size_bytes)}</span>
+                ) : null}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
                 <span className="text-[10px] text-text-muted uppercase block">Integrity Check</span>
-                <Badge variant={dbIntegrity?.integrity_check === 'ok' ? 'success' : 'danger'}>
-                  PRAGMA: {dbIntegrity?.integrity_check || 'checking...'}
+                <Badge variant={unifiedDiag?.database.integrity_check === 'ok' ? 'success' : 'danger'}>
+                  PRAGMA: {unifiedDiag?.database.integrity_check || dbIntegrity?.integrity_check || 'checking...'}
                 </Badge>
               </div>
 
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
                 <span className="text-[10px] text-text-muted uppercase block">Foreign Key Integrity</span>
-                <Badge variant={dbIntegrity?.foreign_key_check === 'ok' ? 'success' : 'danger'}>
-                  {dbIntegrity?.foreign_key_check === 'ok' ? 'FK Valid (0 violations)' : 'FK Violations'}
+                <Badge variant={(unifiedDiag?.database.foreign_key_check === 'ok' || dbIntegrity?.foreign_key_check === 'ok') ? 'success' : 'danger'}>
+                  {(unifiedDiag?.database.foreign_key_check === 'ok' || dbIntegrity?.foreign_key_check === 'ok') ? 'FK Valid (0 violations)' : (unifiedDiag?.database.foreign_key_check || dbIntegrity?.foreign_key_check || 'FK Checking...')}
                 </Badge>
               </div>
 
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
                 <span className="text-[10px] text-text-muted uppercase block">Journal Mode</span>
                 <Badge variant="default">
-                  {dbIntegrity?.journal_mode || 'WAL'}
+                  {unifiedDiag?.database.journal_mode || dbIntegrity?.journal_mode || 'WAL'}
                 </Badge>
               </div>
             </div>
 
-            {dbIntegrity?.issues && dbIntegrity.issues.length > 0 && (
+            {unifiedDiag?.database.issues && unifiedDiag.database.issues.length > 0 && (
               <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl space-y-1">
                 <span className="text-xs font-semibold text-red-400 block">Issues Detected:</span>
-                {dbIntegrity.issues.map((iss, idx) => (
+                {unifiedDiag.database.issues.map((iss, idx) => (
                   <p key={idx} className="text-xs text-red-300 font-mono">• {iss}</p>
                 ))}
               </div>
             )}
+
+            {/* Table Row Counts */}
+            <div className="pt-2">
+              <span className="text-[10px] font-semibold text-text-muted uppercase block mb-2">Database Table Row Counts</span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {unifiedDiag?.database.tables ? (
+                  Object.entries(unifiedDiag.database.tables).map(([tbl, cnt]) => (
+                    <div key={tbl} className="p-2.5 bg-canvas-subtle rounded-lg border border-border">
+                      <span className="text-[10px] text-text-muted block truncate font-mono">{tbl}</span>
+                      <span className="text-sm font-semibold font-mono text-text-primary">{cnt}</span>
+                    </div>
+                  ))
+                ) : dbIntegrity?.table_counts ? (
+                  Object.entries(dbIntegrity.table_counts).map(([tbl, cnt]) => (
+                    <div key={tbl} className="p-2.5 bg-canvas-subtle rounded-lg border border-border">
+                      <span className="text-[10px] text-text-muted block truncate font-mono">{tbl}</span>
+                      <span className="text-sm font-semibold font-mono text-text-primary">{cnt}</span>
+                    </div>
+                  ))
+                ) : null}
+              </div>
+            </div>
           </Card>
 
-          {/* Database Table Row Counts */}
+          {/* 5. Background Job Queue Diagnostics */}
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <Database className="w-4 h-4 text-indigo-400" />
+              <Clock className="w-4 h-4 text-purple-400" />
               <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
-                Database Table Row Counts
+                Background Job Queue Telemetry
               </h2>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              {dbIntegrity?.table_counts &&
-                Object.entries(dbIntegrity.table_counts).map(([tbl, cnt]) => (
-                  <div key={tbl} className="p-2.5 bg-canvas-subtle rounded-lg border border-border">
-                    <span className="text-[10px] text-text-muted block truncate font-mono">{tbl}</span>
-                    <span className="text-sm font-semibold font-mono text-text-primary">{cnt}</span>
-                  </div>
-                ))}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs font-mono">
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
+                <span className="text-[10px] text-text-muted uppercase font-sans block">Total Jobs</span>
+                <span className="text-lg font-bold text-text-primary">{unifiedDiag?.job_queue.total_jobs || 0}</span>
+              </div>
+
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
+                <span className="text-[10px] text-text-muted uppercase font-sans block">Running</span>
+                <span className="text-lg font-bold text-indigo-400">{unifiedDiag?.job_queue.active_jobs || 0}</span>
+              </div>
+
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
+                <span className="text-[10px] text-text-muted uppercase font-sans block">Queued</span>
+                <span className="text-lg font-bold text-amber-400">{unifiedDiag?.job_queue.queued_jobs || 0}</span>
+              </div>
+
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
+                <span className="text-[10px] text-text-muted uppercase font-sans block">Failed</span>
+                <span className="text-lg font-bold text-red-400">{unifiedDiag?.job_queue.failed_jobs || 0}</span>
+              </div>
+
+              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
+                <span className="text-[10px] text-text-muted uppercase font-sans block">Model Pulls</span>
+                <span className="text-lg font-bold text-emerald-400">{unifiedDiag?.job_queue.model_pull_jobs || 0}</span>
+              </div>
             </div>
           </Card>
         </div>

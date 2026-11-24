@@ -131,7 +131,7 @@ def test_caption_engine_ass_generation(tmp_path: Path):
     assert "PlayResX: 1080" in content
     assert "PlayResY: 1920" in content
     assert "Dialogue:" in content
-    assert "\\c&H" in content  # Contains color highlight override tags
+    assert "\\c&H" in content or "\\k" in content  # Contains color highlight or karaoke override tags
 
     # 2. Mode: none
     cfg_none = CaptionConfig(mode="none")

@@ -1,0 +1,62 @@
+{
+  "render_1_cpu": {
+    "duration_sec": 5.211,
+    "encode_fps": 34.54,
+    "size_bytes": 2592333,
+    "codec": "h264",
+    "pix_fmt": "yuv420p",
+    "width": 1080,
+    "height": 1920,
+    "bitrate": "3456444",
+    "null_sink_clean": true
+  },
+  "render_2_qsv": {
+    "duration_sec": 3.4,
+    "encode_fps": 52.95,
+    "speedup_vs_cpu": 1.53,
+    "size_bytes": 3045866,
+    "codec": "h264",
+    "pix_fmt": "yuv420p",
+    "width": 1080,
+    "height": 1920,
+    "bitrate": "4061154",
+    "ssim": 0.989733,
+    "psnr_db": 47.036106,
+    "null_sink_clean": true
+  },
+  "render_3_transitions_grading": {
+    "duration_sec": 10.376,
+    "sequence_duration": 9.0,
+    "encode_fps": 26.02,
+    "size_bytes": 4711257,
+    "codec": "h264",
+    "pix_fmt": "yuv420p",
+    "null_sink_clean": true
+  },
+  "render_4_karaoke": {
+    "duration_sec": 3.287,
+    "encode_fps": 54.76,
+    "size_bytes": 3177082,
+    "codec": "h264",
+    "pix_fmt": "yuv420p",
+    "null_sink_clean": true
+  },
+  "render_5_hevc_10bit": {
+    "duration_sec": 4.219,
+    "encode_fps": 42.66,
+    "size_bytes": 1896258,
+    "codec": "hevc",
+    "pix_fmt": "yuv420p10le",
+    "profile": "Main 10",
+    "null_sink_clean": true
+  },
+  "render_6_fallback": {
+    "duration_sec": 5.752,
+    "encode_fps": 31.29,
+    "size_bytes": 2592333,
+    "encoder_requested": "h264_qsv",
+    "encoder_used": "libx264",
+    "telemetry_verified": true,
+    "null_sink_clean": true
+  }
+}

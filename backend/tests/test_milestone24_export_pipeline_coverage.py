@@ -106,7 +106,7 @@ def test_standard_presets_catalog_aspect_ratios():
         assert preset.target_width > 0 and preset.target_height > 0
         assert preset.fps in (24.0, 25.0, 30.0, 60.0)
         assert preset.crf >= 15 and preset.crf <= 30
-        assert preset.video_codec in ("libx264", "h264")
+        assert preset.video_codec in ("libx264", "h264", "libx265", "hevc")
 
 
 def test_hex_to_ass_color_conversion_variations():

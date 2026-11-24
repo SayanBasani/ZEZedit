@@ -1,0 +1,236 @@
+[
+  {
+    "id": "exp_13a5542f5c08",
+    "title": "My God",
+    "path": "D:\\ZezEdit\\storage\\exports\\default\\My_God_9x16_2f5c08.mp4",
+    "decode_ok": true,
+    "audio": {
+      "codec": "aac",
+      "channels": 2,
+      "layout": "stereo",
+      "sample_rate": "48000",
+      "bit_rate": "129180"
+    },
+    "frames": {
+      "start": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\exp_13a5542f5c08_start.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\source_match_start.jpg",
+        "short_time": 0.5,
+        "source_time": 342.59
+      },
+      "pct33": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\exp_13a5542f5c08_pct33.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\source_match_pct33.jpg",
+        "short_time": 11.659999890000002,
+        "source_time": 353.74999988999997
+      },
+      "pct66": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\exp_13a5542f5c08_pct66.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\source_match_pct66.jpg",
+        "short_time": 23.319999780000003,
+        "source_time": 365.40999977999996
+      },
+      "end": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\exp_13a5542f5c08_end.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_13a5542f5c08\\source_match_end.jpg",
+        "short_time": 34.833333,
+        "source_time": 376.92333299999996
+      }
+    }
+  },
+  {
+    "id": "exp_5b4639148f64",
+    "title": "Kappna Najripoom, Iorga",
+    "path": "D:\\ZezEdit\\storage\\exports\\default\\Kappna_Najripoom__Iorga_9x16_148f64.mp4",
+    "decode_ok": true,
+    "audio": {
+      "codec": "aac",
+      "channels": 2,
+      "layout": "stereo",
+      "sample_rate": "48000",
+      "bit_rate": "129409"
+    },
+    "frames": {
+      "start": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\exp_5b4639148f64_start.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\source_match_start.jpg",
+        "short_time": 0.5,
+        "source_time": 592.01
+      },
+      "pct33": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\exp_5b4639148f64_pct33.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\source_match_pct33.jpg",
+        "short_time": 19.8,
+        "source_time": 611.31
+      },
+      "pct66": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\exp_5b4639148f64_pct66.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\source_match_pct66.jpg",
+        "short_time": 39.6,
+        "source_time": 631.11
+      },
+      "end": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\exp_5b4639148f64_end.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_5b4639148f64\\source_match_end.jpg",
+        "short_time": 59.5,
+        "source_time": 651.01
+      }
+    }
+  },
+  {
+    "id": "exp_74c7d79d1f27",
+    "title": "Action & Motion Highlight (32:02)",
+    "path": "D:\\ZezEdit\\storage\\exports\\default\\Action___Motion_Highlight__32_02__9x16_9d1f27.mp4",
+    "decode_ok": true,
+    "audio": {
+      "codec": "aac",
+      "channels": 2,
+      "layout": "stereo",
+      "sample_rate": "48000",
+      "bit_rate": "129273"
+    },
+    "frames": {
+      "start": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\exp_74c7d79d1f27_start.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\source_match_start.jpg",
+        "short_time": 0.5,
+        "source_time": 1922.98
+      },
+      "pct33": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\exp_74c7d79d1f27_pct33.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\source_match_pct33.jpg",
+        "short_time": 18.67249989,
+        "source_time": 1941.15249989
+      },
+      "pct66": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\exp_74c7d79d1f27_pct66.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\source_match_pct66.jpg",
+        "short_time": 37.34499978,
+        "source_time": 1959.82499978
+      },
+      "end": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\exp_74c7d79d1f27_end.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_74c7d79d1f27\\source_match_end.jpg",
+        "short_time": 56.083333,
+        "source_time": 1978.563333
+      }
+    }
+  },
+  {
+    "id": "exp_9e95ada5a177",
+    "title": "My house is in my house",
+    "path": "D:\\ZezEdit\\storage\\exports\\default\\My_house_is_in_my_house_9x16_a5a177.mp4",
+    "decode_ok": true,
+    "audio": {
+      "codec": "aac",
+      "channels": 2,
+      "layout": "stereo",
+      "sample_rate": "48000",
+      "bit_rate": "129647"
+    },
+    "frames": {
+      "start": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\exp_9e95ada5a177_start.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\source_match_start.jpg",
+        "short_time": 0.5,
+        "source_time": 986.89
+      },
+      "pct33": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\exp_9e95ada5a177_pct33.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\source_match_pct33.jpg",
+        "short_time": 13.626250109999999,
+        "source_time": 1000.01625011
+      },
+      "pct66": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\exp_9e95ada5a177_pct66.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\source_match_pct66.jpg",
+        "short_time": 27.252500219999998,
+        "source_time": 1013.64250022
+      },
+      "end": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\exp_9e95ada5a177_end.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_9e95ada5a177\\source_match_end.jpg",
+        "short_time": 40.791667,
+        "source_time": 1027.181667
+      }
+    }
+  },
+  {
+    "id": "exp_a971bd63d342",
+    "title": "Dramatic Highlight (16:56)",
+    "path": "D:\\ZezEdit\\storage\\exports\\default\\Dramatic_Highlight__16_56__9x16_63d342.mp4",
+    "decode_ok": true,
+    "audio": {
+      "codec": "aac",
+      "channels": 2,
+      "layout": "stereo",
+      "sample_rate": "48000",
+      "bit_rate": "129403"
+    },
+    "frames": {
+      "start": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\exp_a971bd63d342_start.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\source_match_start.jpg",
+        "short_time": 0.5,
+        "source_time": 1016.93
+      },
+      "pct33": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\exp_a971bd63d342_pct33.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\source_match_pct33.jpg",
+        "short_time": 8.19499989,
+        "source_time": 1024.62499989
+      },
+      "pct66": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\exp_a971bd63d342_pct66.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\source_match_pct66.jpg",
+        "short_time": 16.38999978,
+        "source_time": 1032.81999978
+      },
+      "end": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\exp_a971bd63d342_end.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_exp_a971bd63d342\\source_match_end.jpg",
+        "short_time": 24.333333,
+        "source_time": 1040.7633329999999
+      }
+    }
+  },
+  {
+    "id": "ref_93fc86b39022_rev2",
+    "title": "Reframing Revision 2",
+    "path": "D:\\ZezEdit\\storage\\shorts\\default\\ref_93fc86b39022_rev2.mp4",
+    "decode_ok": true,
+    "audio": {
+      "codec": "aac",
+      "channels": 2,
+      "layout": "stereo",
+      "sample_rate": "44100",
+      "bit_rate": "128310"
+    },
+    "frames": {
+      "start": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\ref_93fc86b39022_rev2_start.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\source_match_start.jpg",
+        "short_time": 0.5,
+        "source_time": 342.5
+      },
+      "pct33": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\ref_93fc86b39022_rev2_pct33.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\source_match_pct33.jpg",
+        "short_time": 6.613750110000001,
+        "source_time": 348.61375011
+      },
+      "pct66": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\ref_93fc86b39022_rev2_pct66.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\source_match_pct66.jpg",
+        "short_time": 13.227500220000001,
+        "source_time": 355.22750022
+      },
+      "end": {
+        "short_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\ref_93fc86b39022_rev2_end.jpg",
+        "source_frame": "D:\\ZezEdit\\docs\\reports\\system_acceptance\\screenshots\\frames_ref_93fc86b39022_rev2\\source_match_end.jpg",
+        "short_time": 19.541667,
+        "source_time": 361.541667
+      }
+    }
+  }
+]

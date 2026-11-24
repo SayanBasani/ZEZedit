@@ -45,12 +45,78 @@ def _format_bytes(bytes_count: int) -> str:
     return f"{b:.2f} PB"
 
 
+class StorageScanCache:
+    """Thread-safe TTL cache and in-flight debounce barrier for heavy filesystem scans."""
+
+    _lock = threading.RLock()
+    _inspect_cache: Optional[Dict[str, Any]] = None
+    _inspect_cache_time: float = 0.0
+    _inspect_cache_root: Optional[str] = None
+    _breakdown_cache: Optional[Dict[str, Any]] = None
+    _breakdown_cache_time: float = 0.0
+    _breakdown_cache_root: Optional[str] = None
+    _inspect_in_progress: bool = False
+    _breakdown_in_progress: bool = False
+    _inspect_cv = threading.Condition(_lock)
+    _breakdown_cv = threading.Condition(_lock)
+
+    @classmethod
+    def invalidate(cls) -> None:
+        """Clear cached storage scan payloads."""
+        with cls._lock:
+            cls._inspect_cache = None
+            cls._inspect_cache_time = 0.0
+            cls._inspect_cache_root = None
+            cls._breakdown_cache = None
+            cls._breakdown_cache_time = 0.0
+            cls._breakdown_cache_root = None
+
+    @classmethod
+    def get_breakdown(cls, root_path: Optional[str] = None, ttl: float = 5.0) -> Optional[Dict[str, Any]]:
+        with cls._lock:
+            if root_path is not None and cls._breakdown_cache_root != str(root_path):
+                return None
+            now = time.monotonic()
+            if cls._breakdown_cache is not None and (now - cls._breakdown_cache_time) < ttl:
+                return dict(cls._breakdown_cache)
+            return None
+
+    @classmethod
+    def set_breakdown(cls, data: Dict[str, Any], root_path: Optional[str] = None) -> None:
+        with cls._lock:
+            cls._breakdown_cache = dict(data)
+            cls._breakdown_cache_time = time.monotonic()
+            cls._breakdown_cache_root = str(root_path) if root_path else None
+
+    @classmethod
+    def get_inspect(cls, root_path: Optional[str] = None, ttl: float = 5.0) -> Optional[Dict[str, Any]]:
+        with cls._lock:
+            if root_path is not None and cls._inspect_cache_root != str(root_path):
+                return None
+            now = time.monotonic()
+            if cls._inspect_cache is not None and (now - cls._inspect_cache_time) < ttl:
+                return dict(cls._inspect_cache)
+            return None
+
+    @classmethod
+    def set_inspect(cls, data: Dict[str, Any], root_path: Optional[str] = None) -> None:
+        with cls._lock:
+            cls._inspect_cache = dict(data)
+            cls._inspect_cache_time = time.monotonic()
+            cls._inspect_cache_root = str(root_path) if root_path else None
+
+
 class StorageService:
     """Manages files, disk space, directory validation, and boundary safety."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.layout = StorageLayout.from_root(settings.storage_root)
+
+    @classmethod
+    def invalidate_cache(cls) -> None:
+        """Invalidate the in-memory storage scan and breakdown caches."""
+        StorageScanCache.invalidate()
 
     def format_bytes(self, bytes_count: int) -> str:
         return _format_bytes(bytes_count)
@@ -62,8 +128,42 @@ class StorageService:
         except Exception:
             return None
 
-    def inspect_storage(self) -> Dict[str, Any]:
-        """Inspect directory accessibility, total/free disk space, and category sizes."""
+    def inspect_storage(self, force: bool = False, ttl: float = 5.0) -> Dict[str, Any]:
+        """Inspect directory accessibility, total/free disk space, and category sizes.
+        Debounces rapid requests with a short-lived TTL cache unless force=True.
+        """
+        root_str = str(self.layout.root)
+        if not force:
+            cached = StorageScanCache.get_inspect(root_path=root_str, ttl=ttl)
+            if cached is not None:
+                return cached
+
+        with StorageScanCache._lock:
+            if not force:
+                cached = StorageScanCache.get_inspect(root_path=root_str, ttl=ttl)
+                if cached is not None:
+                    return cached
+
+            while StorageScanCache._inspect_in_progress:
+                StorageScanCache._inspect_cv.wait(timeout=5.0)
+                if not force:
+                    cached = StorageScanCache.get_inspect(root_path=root_str, ttl=ttl)
+                    if cached is not None:
+                        return cached
+
+            StorageScanCache._inspect_in_progress = True
+
+        try:
+            result = self._compute_inspect_storage()
+            StorageScanCache.set_inspect(result, root_path=root_str)
+            return dict(result)
+        finally:
+            with StorageScanCache._lock:
+                StorageScanCache._inspect_in_progress = False
+                StorageScanCache._inspect_cv.notify_all()
+
+    def _compute_inspect_storage(self) -> Dict[str, Any]:
+        """Internal computation of directory accessibility, disk space, and category sizes."""
         root = self.layout.root
         accessible = root.exists() and os.access(root, os.R_OK)
         writable = accessible and os.access(root, os.W_OK)
@@ -126,9 +226,101 @@ class StorageService:
             "category_sizes_bytes": category_sizes,
         }
 
-    def get_storage_breakdown(self) -> Dict[str, Any]:
-        """Return structured breakdown separating source media, canonical shared media, intermediate caches, DB, and exports."""
-        stats = self.inspect_storage()
+    def get_storage_directories_diagnostic(self) -> List[Dict[str, Any]]:
+        """Return comprehensive diagnostics for all managed storage directories (P2.8)."""
+        managed_folder_map = {
+            "media": ("Source Media Assets", self.layout.media),
+            "proxies": ("Editing Video Proxies", self.layout.proxies),
+            "thumbnails": ("Asset Video Thumbnails", self.layout.thumbnails),
+            "analysis": ("Audio & Visual Analysis Cache", self.layout.analysis),
+            "characters": ("Extracted Character Avatars", self.layout.root / "characters"),
+            "timelines": ("Saved Timeline Snapshots", self.layout.timelines),
+            "shorts": ("Discovered Shorts Candidates", self.layout.shorts),
+            "exports": ("Rendered Video Exports", self.layout.exports),
+            "temp": ("Temporary Processing Scratch", self.layout.temp),
+            "backups": ("Database Snapshots & Backups", self.layout.backups),
+            "logs": ("Application Process Logs", self.layout.logs),
+            "db": ("SQLite Database & WAL Store", self.layout.db),
+        }
+
+        free_bytes = None
+        try:
+            free_bytes = shutil.disk_usage(self.layout.root).free
+        except OSError:
+            pass
+
+        results: List[Dict[str, Any]] = []
+        for cat_key, (label, folder_path) in managed_folder_map.items():
+            contained = self.resolve_contained_path(folder_path)
+            exists = folder_path.exists()
+            file_count = 0
+            size_bytes = 0
+            is_writable = False
+            scan_err = None
+
+            if not contained:
+                scan_err = "Path containment violation: path outside storage root."
+            elif exists:
+                is_writable = os.access(folder_path, os.W_OK)
+                try:
+                    for f in folder_path.rglob("*"):
+                        if f.is_file() and not f.is_symlink():
+                            file_count += 1
+                            size_bytes += f.stat().st_size
+                except Exception as exc:
+                    scan_err = str(exc)
+
+            results.append({
+                "category": cat_key,
+                "logical_name": label,
+                "path": str(folder_path),
+                "exists": exists,
+                "file_count": file_count,
+                "size_bytes": size_bytes,
+                "available_bytes": free_bytes,
+                "is_writable": is_writable,
+                "scan_error": scan_err,
+            })
+
+        return results
+
+    def get_storage_breakdown(self, force: bool = False, ttl: float = 5.0) -> Dict[str, Any]:
+        """Return structured breakdown separating source media, canonical shared media, intermediate caches, DB, and exports.
+        Debounces rapid requests with a short-lived TTL cache unless force=True.
+        """
+        root_str = str(self.layout.root)
+        if not force:
+            cached = StorageScanCache.get_breakdown(root_path=root_str, ttl=ttl)
+            if cached is not None:
+                return cached
+
+        with StorageScanCache._lock:
+            if not force:
+                cached = StorageScanCache.get_breakdown(root_path=root_str, ttl=ttl)
+                if cached is not None:
+                    return cached
+
+            while StorageScanCache._breakdown_in_progress:
+                StorageScanCache._breakdown_cv.wait(timeout=5.0)
+                if not force:
+                    cached = StorageScanCache.get_breakdown(root_path=root_str, ttl=ttl)
+                    if cached is not None:
+                        return cached
+
+            StorageScanCache._breakdown_in_progress = True
+
+        try:
+            result = self._compute_storage_breakdown(force=force)
+            StorageScanCache.set_breakdown(result, root_path=root_str)
+            return dict(result)
+        finally:
+            with StorageScanCache._lock:
+                StorageScanCache._breakdown_in_progress = False
+                StorageScanCache._breakdown_cv.notify_all()
+
+    def _compute_storage_breakdown(self, force: bool = False) -> Dict[str, Any]:
+        """Internal computation of structured breakdown separating source media, caches, DB, and exports."""
+        stats = self._compute_inspect_storage()
         cat = stats["category_sizes_bytes"]
         free_bytes = stats["free_space_bytes"]
 
@@ -868,6 +1060,7 @@ class StorageService:
                 len(skipped_items),
                 len(failed_items),
             )
+            self.invalidate_cache()
 
             return {
                 "status": "success",
@@ -979,6 +1172,9 @@ class StorageService:
                             missing_media_count += 1
             except Exception:
                 pass
+
+        if recovered_files_count > 0:
+            self.invalidate_cache()
 
         return {
             "status": "success",
@@ -1339,6 +1535,7 @@ class StorageService:
                 len(truncated_tables),
             )
 
+            self.invalidate_cache()
             return {
                 "status": "success",
                 "message": "All managed user data has been permanently cleared and disk space reclaimed.",
@@ -1440,6 +1637,7 @@ class StorageService:
                     logger.warning("Failed to remove cache file '%s': %s", item, err)
 
         logger.info("Executed cache cleanup: deleted %d files, freed %d bytes", deleted_count, freed_bytes)
+        self.invalidate_cache()
         return {
             "status": "success",
             "deleted_files_count": deleted_count,

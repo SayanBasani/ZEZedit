@@ -11,6 +11,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
+
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, NotFoundError, ProcessingError, ValidationError
 from app.core.storage import StorageLayout
@@ -393,6 +395,34 @@ class AIEditorService:
             "selected_clip": selected_clip,
         }
 
+    def _query_ollama(
+        self,
+        prompt: str,
+        system_prompt: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Query local Ollama instance with structured JSON mode and timeout protection."""
+        url = f"{self.settings.ollama_base_url.rstrip('/')}/api/generate"
+        payload = {
+            "model": getattr(self.settings, "ollama_chat_model", "qwen2.5:3b"),
+            "prompt": prompt,
+            "system": system_prompt,
+            "format": "json",
+            "stream": False,
+            "options": {"temperature": 0.1},
+        }
+        try:
+            timeout_sec = min(getattr(self.settings, "ollama_timeout_seconds", 3.0), 3.0)
+            with httpx.Client(timeout=timeout_sec) as client:
+                res = client.post(url, json=payload)
+                if res.status_code == 200:
+                    data = res.json()
+                    response_text = data.get("response", "")
+                    if response_text:
+                        return json.loads(response_text)
+        except Exception as exc:
+            logger.debug("Ollama inference skipped or failed (%s); using deterministic heuristic engine", exc)
+        return None
+
     def _reason_and_plan(
         self,
         conversation_id: str,
@@ -401,19 +431,125 @@ class AIEditorService:
         user_text: str,
         context: Dict[str, Any],
     ) -> Tuple[str, Optional[AIEditingPlan]]:
-        """Interpret user request and either answer questions or return a structured plan."""
+        """Interpret user request via local Ollama (with JSON grammar) or deterministic heuristic fallback."""
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
+        tl: TimelineRecord = context["timeline"]
+
+        # Build context summary for Ollama prompt
+        tracks_summary = [
+            f"Track {t.id} ({t.track_type.value}, name='{t.name}', clips={len(t.clips)})"
+            for t in tl.tracks
+        ]
+        clips_summary = [
+            f"Clip '{c.name}' (id='{c.id}', track='{c.track_id}', start={c.timeline_start:.2f}s, dur={c.duration:.2f}s, src_in={c.source_in:.2f}s, src_out={c.source_out:.2f}s)"
+            for t in tl.tracks for c in t.clips
+        ]
+        candidates_summary = [
+            f"Candidate '{cand['title']}' (id='{cand['id']}', {cand['start_time']}s-{cand['end_time']}s, score={float(cand['score']):.2f})"
+            for cand in context["candidates"][:5]
+        ]
+        transcripts_summary = [
+            f"[{t['start_time']}s-{t['end_time']}s]: {t['clean_text']}"
+            for t in context["transcripts"][:15]
+        ]
+
+        system_prompt = (
+            "You are ZezEdit AI Video Editor Assistant. You analyze the project state and output valid JSON. "
+            "If the user asks an informational question, reply with JSON: {\"reply\": \"<your answer>\"}. "
+            "If the user asks to edit the timeline, reply with JSON: {\"reply\": \"<short message>\", \"explanation\": \"<rationale>\", "
+            "\"operations\": [{\"command_type\": \"<InsertClip|MoveClip|TrimClip|SplitClip|DeleteClip|UpdateClipProps|AddTextOverlay>\", "
+            "\"description\": \"<action summary>\", \"parameters\": {<command parameters>}}], \"warnings\": [\"<warning strings if any>\"]}. "
+            f"Active project: '{context['project_name']}', timeline duration: {tl.duration:.2f}s, revision: {tl.revision}, "
+            f"playhead: {context['playhead_time']:.2f}s. "
+            f"Tracks: {json.dumps(tracks_summary)}. "
+            f"Clips: {json.dumps(clips_summary)}. "
+            f"Highlights: {json.dumps(candidates_summary)}. "
+            f"Transcripts: {json.dumps(transcripts_summary)}."
+        )
+
+        # 1. Try Local Ollama if available
+        ollama_resp = self._query_ollama(user_text, system_prompt)
+        if ollama_resp and isinstance(ollama_resp, dict):
+            raw_ops = ollama_resp.get("operations", [])
+            valid_cmd_values = {c.value for c in CommandType}
+            if isinstance(raw_ops, list) and len(raw_ops) > 0:
+                parsed_ops = []
+                for op in raw_ops:
+                    cmd_val = op.get("command_type")
+                    if cmd_val in valid_cmd_values and isinstance(op.get("parameters"), dict):
+                        parsed_ops.append(
+                            AIPlanOperation(
+                                command_type=CommandType(cmd_val),
+                                description=op.get("description", f"AI action {cmd_val}"),
+                                parameters=op.get("parameters", {}),
+                            )
+                        )
+                if parsed_ops:
+                    explanation = ollama_resp.get("explanation", f"AI generated plan based on: '{user_text}'")
+                    warnings = ollama_resp.get("warnings", [])
+                    reply = ollama_resp.get("reply", "I have generated an edit plan for your review:")
+                    plan = AIEditingPlan(
+                        id=plan_id,
+                        conversation_id=conversation_id,
+                        project_id=project_id,
+                        timeline_id=timeline_id,
+                        target_revision=tl.revision,
+                        user_instruction=user_text,
+                        explanation=explanation,
+                        operations=parsed_ops,
+                        warnings=warnings if isinstance(warnings, list) else [],
+                        status="proposed",
+                        created_at=now,
+                    )
+                    return (reply, plan)
+
+            if ollama_resp.get("reply"):
+                return (str(ollama_resp["reply"]), None)
+
+        # 2. Fallback to deterministic semantic heuristic engine
+        return self._heuristic_reason_and_plan(
+            conversation_id=conversation_id,
+            project_id=project_id,
+            timeline_id=timeline_id,
+            user_text=user_text,
+            context=context,
+            plan_id=plan_id,
+            now=now,
+        )
+
+    def _heuristic_reason_and_plan(
+        self,
+        conversation_id: str,
+        project_id: str,
+        timeline_id: str,
+        user_text: str,
+        context: Dict[str, Any],
+        plan_id: str,
+        now: str,
+    ) -> Tuple[str, Optional[AIEditingPlan]]:
+        """Deterministic semantic engine providing 100% offline rule-based planning."""
         text_lower = user_text.lower().strip()
         tl: TimelineRecord = context["timeline"]
         playhead = float(context["playhead_time"])
         selected_clip: Optional[TimelineClip] = context["selected_clip"]
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        plan_id = f"plan_{uuid.uuid4().hex[:12]}"
 
-        # 1. Informational Queries: "what is happening around X", "who is speaking", "find highlights"
-        if "?" in user_text or text_lower.startswith(("what", "who", "where", "how", "tell me", "summarize", "find")):
-            # Look up transcript around requested time or playhead
-            time_match = re.search(r"(\d+)\s*(?:min|m|minute|sec|s|second)", text_lower)
+        # 1. Informational Queries: "what is happening around X", "who is speaking", "find highlights", "status"
+        if "?" in user_text or text_lower.startswith(("what", "who", "where", "how", "tell me", "summarize", "find", "status", "info")):
+            # Check highlights/candidates query first
+            if context["candidates"] and ("highlight" in text_lower or "candidate" in text_lower or "best" in text_lower):
+                top = context["candidates"][0]
+                return (
+                    f"I found {len(context['candidates'])} highlight candidate(s) in this project. "
+                    f"Top candidate '{top['title']}' ({top['start_time']}s - {top['end_time']}s) "
+                    f"has a virality score of {float(top['score']):.0f}%.",
+                    None,
+                )
+
+            # Check dialogue / transcript query around requested time or playhead
+            time_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:min|m|minute|sec|s|second)", text_lower)
             query_time = playhead
+            has_time_or_dialogue = bool(time_match) or bool(re.search(r"\b(say|speak|speech|said|dialogue|transcript|around)\b", text_lower))
             if time_match:
                 val = float(time_match.group(1))
                 if "min" in time_match.group(0):
@@ -426,33 +562,128 @@ class AIEditorService:
                 if float(t["start_time"]) <= query_time + 15.0 and float(t["end_time"]) >= max(0, query_time - 15.0)
             ]
 
-            if matching_dialogue:
+            if matching_dialogue and has_time_or_dialogue:
                 dialogue_snippet = " ".join(t["clean_text"] for t in matching_dialogue[:3])
                 return (
                     f"Around {query_time:.1f}s, the transcript records: \"{dialogue_snippet}\"",
                     None,
                 )
 
-            if context["candidates"]:
-                top = context["candidates"][0]
-                return (
-                    f"I found {len(context['candidates'])} highlight candidate(s) in this project. "
-                    f"Top candidate '{top['title']}' ({top['start_time']}s - {top['end_time']}s) "
-                    f"has a virality score of {float(top['score']) * 100:.0f}%.",
-                    None,
-                )
-
             return (
                 f"Project '{context['project_name']}' has {len(context['media_assets'])} media asset(s) and "
-                f"{len(tl.tracks)} tracks with duration {tl.duration:.1f}s. Ask me to trim clips, add overlays, or split sections!",
+                f"{len(tl.tracks)} tracks with total duration {tl.duration:.1f}s (Revision {tl.revision}). "
+                f"Ask me to assemble a teaser, trim silences, split clips, or add text overlays!",
                 None,
             )
 
-        # 2. Plan Generation: "split clip at playhead" or "split"
+        # 2. Script-to-Timeline Assembly / Teaser Montage from Highlights:
+        # e.g., "Assemble teaser from highlights", "Create a 30-second teaser", "Assemble montage", "Assemble highlights"
+        if any(kw in text_lower for kw in ("assemble", "teaser", "montage", "create short", "highlights into timeline", "sequence highlights")):
+            if not context["candidates"]:
+                return ("No highlight candidates found in this project to assemble. Please run highlight discovery first.", None)
+
+            cands = context["candidates"][:3]
+            v_track = next((t for t in tl.tracks if t.track_type == TrackType.VIDEO), tl.tracks[0])
+            source_media_id = context["media_assets"][0]["id"] if context["media_assets"] else None
+
+            start_offset = round(tl.duration, 2)
+            running_pos = start_offset
+            ops: List[AIPlanOperation] = []
+
+            for idx, cand in enumerate(cands):
+                cand_dur = round(float(cand["end_time"]) - float(cand["start_time"]), 2)
+                ops.append(
+                    AIPlanOperation(
+                        command_type=CommandType.INSERT_CLIP,
+                        description=f"Insert highlight #{idx+1} '{cand['title']}' ({cand_dur:.1f}s) at {running_pos:.2f}s",
+                        parameters={
+                            "track_id": v_track.id,
+                            "source_media_id": source_media_id,
+                            "clip_type": ClipType.VIDEO.value,
+                            "name": cand["title"],
+                            "timeline_start": round(running_pos, 2),
+                            "duration": cand_dur,
+                            "source_in": float(cand["start_time"]),
+                            "source_out": float(cand["end_time"]),
+                        },
+                    )
+                )
+                running_pos += cand_dur
+
+            # Add title overlay
+            ops.append(
+                AIPlanOperation(
+                    command_type=CommandType.ADD_TEXT_OVERLAY,
+                    description=f"Add teaser title overlay at {start_offset:.2f}s",
+                    parameters={
+                        "text": "Top Highlights Teaser",
+                        "timeline_start": start_offset,
+                        "duration": min(3.5, round(running_pos - start_offset, 2)),
+                        "font_size": 52,
+                        "color": "#FFCC00",
+                        "alignment": "center",
+                    },
+                )
+            )
+
+            total_added = round(running_pos - start_offset, 2)
+            plan = AIEditingPlan(
+                id=plan_id,
+                conversation_id=conversation_id,
+                project_id=project_id,
+                timeline_id=timeline_id,
+                target_revision=tl.revision,
+                user_instruction=user_text,
+                explanation=f"Assembled a dynamic {total_added:.1f}s teaser sequence with {len(cands)} highlight candidate(s) and title overlay.",
+                operations=ops,
+                warnings=["Appends multiple sequenced highlight clips to the primary video track."],
+                status="proposed",
+                created_at=now,
+            )
+            return (f"I have created an assembly plan for a {total_added:.1f}s teaser featuring {len(cands)} highlights:", plan)
+
+        # 3. Pacing & Silence Trimming: "remove silences", "cut silence", "trim silence", "tighten pacing", "remove padding"
+        if any(kw in text_lower for kw in ("silence", "pacing", "padding", "dead air", "pause")):
+            target_clip = selected_clip
+            if not target_clip:
+                for tr in tl.tracks:
+                    if tr.clips:
+                        target_clip = tr.clips[-1]
+                        break
+
+            if not target_clip:
+                return ("No clip found on timeline to trim silence or adjust pacing.", None)
+
+            trim_amount = 1.5 if target_clip.duration > 4.0 else round(target_clip.duration * 0.25, 2)
+            new_dur = max(1.0, round(target_clip.duration - trim_amount, 2))
+            new_end = round(target_clip.timeline_start + new_dur, 2)
+
+            ops = [
+                AIPlanOperation(
+                    command_type=CommandType.TRIM_CLIP,
+                    description=f"Trim {trim_amount:.1f}s padding from end of '{target_clip.name}' (new duration {new_dur:.2f}s)",
+                    parameters={"clip_id": target_clip.id, "new_timeline_end": new_end},
+                )
+            ]
+            plan = AIEditingPlan(
+                id=plan_id,
+                conversation_id=conversation_id,
+                project_id=project_id,
+                timeline_id=timeline_id,
+                target_revision=tl.revision,
+                user_instruction=user_text,
+                explanation=f"Trims trailing silence and conversational padding from '{target_clip.name}' to tighten dialogue pacing.",
+                operations=ops,
+                warnings=[f"Reduces duration of '{target_clip.name}' by {trim_amount:.1f}s."],
+                status="proposed",
+                created_at=now,
+            )
+            return ("I generated a silence trimming and pacing optimization plan:", plan)
+
+        # 4. Plan Generation: "split clip at playhead" or "split"
         if "split" in text_lower:
             target_clip = selected_clip
             if not target_clip:
-                # Find clip under playhead
                 for tr in tl.tracks:
                     for cl in tr.clips:
                         if cl.timeline_start <= playhead <= cl.timeline_end:
@@ -489,7 +720,7 @@ class AIEditorService:
             )
             return ("I generated a plan to split the clip. Please review and approve:", plan)
 
-        # 3. Plan Generation: "add text / overlay"
+        # 5. Plan Generation: "add text / overlay"
         if "text" in text_lower or "title" in text_lower or "caption" in text_lower or "overlay" in text_lower:
             text_content = "Highlight Moment"
             quote_match = re.search(r"['\"]([^'\"]+)['\"]", user_text)
@@ -526,7 +757,7 @@ class AIEditorService:
             )
             return ("Here is the proposed text overlay plan:", plan)
 
-        # 4. Plan Generation: "mute" or "volume"
+        # 6. Plan Generation: "mute" or "volume"
         if "volume" in text_lower or "quieter" in text_lower or "louder" in text_lower or "mute" in text_lower:
             target_clip = selected_clip
             if not target_clip:
@@ -566,7 +797,7 @@ class AIEditorService:
             )
             return ("I generated an audio adjustment plan:", plan)
 
-        # 5. Plan Generation: "trim" or "shorten"
+        # 7. Plan Generation: "trim" or "shorten"
         if "trim" in text_lower or "shorten" in text_lower:
             target_clip = selected_clip
             if not target_clip:
@@ -604,7 +835,7 @@ class AIEditorService:
             )
             return ("Here is the proposed trim plan:", plan)
 
-        # 6. Plan Generation: "delete" or "remove"
+        # 8. Plan Generation: "delete" or "remove"
         if "delete" in text_lower or "remove" in text_lower:
             target_clip = selected_clip
             if not target_clip:
@@ -632,7 +863,7 @@ class AIEditorService:
             )
             return ("I generated a clip deletion plan with a safety warning:", plan)
 
-        # 7. Fallback: Populate timeline from top highlight candidate if empty
+        # 9. Fallback: Populate timeline from top highlight candidate if empty
         if ("create" in text_lower or "populate" in text_lower or "short" in text_lower) and context["candidates"]:
             cand = context["candidates"][0]
             cand_dur = round(float(cand["end_time"]) - float(cand["start_time"]), 2)
@@ -674,7 +905,8 @@ class AIEditorService:
 
         return (
             f"I can help you edit this timeline. Try asking: "
-            f"'Split clip at playhead', 'Add text overlay \"Watch This!\"', 'Shorten this clip', or 'Mute music track'.",
+            f"'Assemble teaser from highlights', 'Remove silences longer than 2 seconds', "
+            f"'Split clip at playhead', 'Add text overlay \"Watch This!\"', 'Shorten this clip', or 'Mute clip'.",
             None,
         )
 

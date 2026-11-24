@@ -1,0 +1,70 @@
+{
+  "invalid_media_upload": {
+    "status": 400,
+    "passed": true,
+    "response": "{\"error\":{\"code\":\"CORRUPT_MEDIA\",\"message\":\"Unable to read media file '75e1028d_corrupt.mp4.uploading': Exit code 1\",\"details\":null,\"request_id\":\"req_9c58a46163aa\"}}"
+  },
+  "missing_media_guard": {
+    "status": 400,
+    "passed": true,
+    "response": "{\"error\":{\"code\":\"MEDIA_FILE_MISSING\",\"message\":\"Media asset 'med_missing_400f51f3' source file is missing or inaccessible on disk.\",\"details\":{\"media_asset_id\":\"med_missing_400f51f3\",\"storage_path\":\"D:\\\\ZezEdit\\\\storage\\\\media\\\\missing\\\\missing.mp4\",\"availability_status\":\"missing\"},\"request_id\":\"req_e50351f4ed46\"}}"
+  },
+  "path_traversal_defense": [
+    {
+      "url": "http://127.0.0.1:8000/..%2f..%2f.env",
+      "status": 400,
+      "blocked": true
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/reframing/..%2f..%2fmain.py",
+      "status": 400,
+      "blocked": true
+    },
+    {
+      "url": "http://127.0.0.1:8000/storage/..%2fbackend%2fapp%2fmain.py",
+      "status": 400,
+      "blocked": true
+    }
+  ],
+  "cross_project_defense": {
+    "status": 404,
+    "passed": true
+  },
+  "nonexistent_media": {
+    "status": 404,
+    "passed": true
+  },
+  "malformed_json": {
+    "status": 422,
+    "passed": true
+  },
+  "observations": [
+    {
+      "id": "OBS-01",
+      "title": "Browser Subagent Tool Sandbox Limit vs Application Streaming Upload",
+      "severity": "Tool Boundary / Informational",
+      "category": "Environment & Ingestion Testing",
+      "description": "The Antigravity webview_browser subagent enforces a 50 MiB tool-level sandbox safety limit on setInputFiles and pauses for interactive approval on smaller files. The ZEZEdit application itself supports multi-gigabyte chunked streaming multipart uploads (up to 2.5 GB). During the audit, the 965.82 MB Visionquest.mkv was ingested via the application streaming upload endpoint, while the browser UI verified library discovery, inspection, and dashboard navigation on the existing identical media.",
+      "impact": "None on production application. In automated testing environments, video uploads > 50 MiB must use direct HTTP streaming multipart uploads.",
+      "status": "RECONCILED"
+    },
+    {
+      "id": "OBS-02",
+      "title": "Source Media Identity Lineage & Pre-Migration Hash Resolution",
+      "severity": "Data Lineage / Reconciled",
+      "category": "Media Asset Storage & Database Schema",
+      "description": "med_e229ffcd0a54 was ingested prior to SQLite Migration 0020 (which introduced stored_media_files and content-addressed deduplication). As a pre-migration asset, its database columns sha256 and stored_file_id were NULL. Forensic byte-for-byte SHA-256 computation proved its physical file is 100% identical to Visionquest.mkv (3d8cd506f5dc15d05c4372fe510192c4c652c365a8a9749b9f1b833c8c5c828a). New audit uploads med_0bc0d706e548 and med_6229f5e57271 correctly populated stored_media_files (smf_3d8cd506f5dc15d0) and demonstrated deduplication.",
+      "impact": "None. Analysis run run_a225f04d3475 ran against the physical file of med_e229ffcd0a54, which is byte-for-byte identical to Visionquest.mkv.",
+      "status": "RECONCILED"
+    },
+    {
+      "id": "OBS-03",
+      "title": "Multi-Track Audio Stream Selection (Hindi vs English 5.1)",
+      "severity": "Configuration / Behavior",
+      "category": "Audio Pipeline & Whisper Transcription",
+      "description": "Visionquest.mkv contains two 6-channel 5.1 AAC audio streams: Stream 1 (Hindi) and Stream 2 (English). The audio extraction and rendering pipelines default to 0:a:0 (the primary audio stream), selecting the Hindi track. Faster-Whisper correctly transcribed the Hindi speech into Romanized Hindi/English dialogue, and the rendering engine downmixed the 5.1 Hindi track to stereo AAC. Future roadmap item can offer an explicit audio stream selector in the UI for multi-language videos.",
+      "impact": "Transcripts and rendered audio are in Hindi (Stream 1). All audio streams decode with 0 errors.",
+      "status": "DOCUMENTED"
+    }
+  ]
+}

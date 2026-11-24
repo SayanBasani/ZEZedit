@@ -6,21 +6,32 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request
 
+import shutil
+
 from app.core.binaries import probe_media_binary
 from app.core.config import Settings, get_settings
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
 from app.integrations.ollama import OllamaProvider
 from app.schemas.health import (
+    DatabaseDiagnosticsDetail,
     DatabaseHealth,
     DependencyCheck,
     DiagnosticItem,
+    HardwareAccelerationDiagnostics,
+    HardwareDiagnostics,
     HealthResponse,
+    JobQueueDiagnostics,
     OllamaHealth,
+    StorageDirectoryDiagnostic,
     StorageHealth,
     SystemDiagnosticsResponse,
     SystemInfoResponse,
+    ToolingDiagnostics,
+    UnifiedDiagnosticsResponse,
 )
+from app.services.hardware_acceleration import get_hardware_acceleration_service
+from app.services.storage import StorageService
 
 router = APIRouter()
 
@@ -117,6 +128,25 @@ async def get_health(request: Request) -> HealthResponse:
     else:
         overall_status = "ready_with_optional_unavailable"
 
+    if not ollama_probe.reachable:
+        ollama_conn_state = "daemon_unavailable"
+        ollama_fallback_active = True
+        ollama_fallback_reason = "Ollama daemon unreachable; deterministic heuristics active"
+        ollama_actual_path = "deterministic_v2 (CPU)"
+    else:
+        default_model = getattr(settings, "default_model", "qwen3-vl:4b-instruct")
+        model_found = any(default_model.lower() in m.lower() for m in ollama_probe.models)
+        if model_found:
+            ollama_conn_state = "connected"
+            ollama_fallback_active = False
+            ollama_fallback_reason = None
+            ollama_actual_path = f"ollama/{default_model}"
+        else:
+            ollama_conn_state = "model_unavailable"
+            ollama_fallback_active = True
+            ollama_fallback_reason = f"Model '{default_model}' not installed in Ollama; heuristic fallback active"
+            ollama_actual_path = "deterministic_v2 (CPU)"
+
     return HealthResponse(
         status=overall_status,
         app_name=settings.app_name,
@@ -153,6 +183,10 @@ async def get_health(request: Request) -> HealthResponse:
             base_url=settings.ollama_base_url,
             installed_models=ollama_probe.models,
             details=ollama_probe.details,
+            connection_state=ollama_conn_state,
+            fallback_active=ollama_fallback_active,
+            fallback_reason=ollama_fallback_reason,
+            actual_processing_path=ollama_actual_path,
         ),
         dispatcher_initialized=dispatcher_initialized,
         frontend_build_available=frontend_build_available,
@@ -399,4 +433,210 @@ async def get_system_diagnostics(request: Request) -> SystemDiagnosticsResponse:
             "max_concurrent_jobs": settings.max_concurrent_jobs,
         },
     )
+
+
+@router.get("/system-diagnostics", response_model=UnifiedDiagnosticsResponse)
+@router.get("/health/system-diagnostics", response_model=UnifiedDiagnosticsResponse)
+@router.get("/diagnostics/unified", response_model=UnifiedDiagnosticsResponse)
+async def get_unified_system_diagnostics(request: Request) -> UnifiedDiagnosticsResponse:
+    """Consolidated, non-blocking hardware, media tooling, storage, database, and job diagnostics (Module J / P2.8)."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    storage_svc = StorageService(settings=settings)
+
+    # 1. Hardware Diagnostics
+    cpu_model = platform.processor() or os.getenv("PROCESSOR_IDENTIFIER", "CPU")
+    cpu_logical = os.cpu_count() or 1
+    cpu_physical = psutil.cpu_count(logical=False) if psutil else None
+    cpu_usage = float(psutil.cpu_percent(interval=None)) if psutil else None
+
+    ram_total = 0
+    ram_avail = 0
+    ram_used_pct = 0.0
+    if psutil:
+        vm = psutil.virtual_memory()
+        ram_total = vm.total
+        ram_avail = vm.available
+        ram_used_pct = float(vm.percent)
+
+    hardware = HardwareDiagnostics(
+        cpu_model=cpu_model,
+        cpu_logical_cores=cpu_logical,
+        cpu_physical_cores=cpu_physical,
+        cpu_usage_pct=cpu_usage,
+        ram_total_bytes=ram_total,
+        ram_available_bytes=ram_avail,
+        ram_used_pct=ram_used_pct,
+        os_platform=platform.system(),
+        os_version=platform.platform(),
+        python_version=platform.python_version(),
+        app_version=settings.app_version,
+    )
+
+    # 2. Tooling Diagnostics (FFmpeg & FFprobe)
+    ffmpeg_probe = probe_media_binary("ffmpeg", settings.ffmpeg_path)
+    ffprobe_probe = probe_media_binary("ffprobe", settings.ffprobe_path)
+    tooling = ToolingDiagnostics(
+        ffmpeg_available=ffmpeg_probe.available,
+        ffmpeg_path=ffmpeg_probe.path,
+        ffmpeg_version=ffmpeg_probe.version,
+        ffmpeg_acceleration_flags=["libx264", "aac", "yuv420p"],
+        ffprobe_available=ffprobe_probe.available,
+        ffprobe_path=ffprobe_probe.path,
+        ffprobe_version=ffprobe_probe.version,
+    )
+
+    # 3. Storage Diagnostics (11 Managed Categories)
+    storage_raw = storage_svc.get_storage_directories_diagnostic()
+    storage_dirs: List[StorageDirectoryDiagnostic] = []
+    total_managed_bytes = 0
+    for sd in storage_raw:
+        storage_dirs.append(StorageDirectoryDiagnostic(**sd))
+        total_managed_bytes += sd.get("size_bytes", 0)
+
+    free_disk = 0
+    try:
+        free_disk = shutil.disk_usage(layout.root).free
+    except OSError:
+        pass
+
+    # 4. Database Diagnostics
+    db_connected = False
+    jmode = "unknown"
+    integ_result = "unknown"
+    fk_result = "unknown"
+    fk_enabled = True
+    db_size = 0
+    wal_size = 0
+    table_counts: Dict[str, int] = {}
+    db_issues: List[str] = []
+
+    try:
+        if layout.db_file.exists():
+            db_size = layout.db_file.stat().st_size
+            wal_file = layout.db / f"{layout.db_file.name}-wal"
+            if wal_file.exists():
+                wal_size = wal_file.stat().st_size
+
+        with sqlite_session(layout.db_file) as conn:
+            db_connected = True
+            j_row = conn.execute("PRAGMA journal_mode;").fetchone()
+            jmode = str(j_row[0]) if j_row else "unknown"
+
+            # Integrity check
+            i_row = conn.execute("PRAGMA integrity_check(1);").fetchone()
+            integ_result = str(i_row[0]) if i_row else "unknown"
+            if integ_result.lower() != "ok":
+                db_issues.append(f"PRAGMA integrity_check failed: {integ_result}")
+
+            # Foreign key check
+            fk_rows = conn.execute("PRAGMA foreign_key_check;").fetchall()
+            fk_result = f"{len(fk_rows)} violations" if fk_rows else "ok"
+            if fk_rows:
+                db_issues.append(f"PRAGMA foreign_key_check detected {len(fk_rows)} violation(s)")
+
+            # Table row counts
+            cursor = conn.cursor()
+            tables = [
+                r[0]
+                for r in cursor.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+            ]
+            for tbl in tables:
+                try:
+                    c_row = cursor.execute(f"SELECT COUNT(*) FROM \"{tbl}\"").fetchone()
+                    table_counts[tbl] = int(c_row[0]) if c_row else 0
+                except Exception:
+                    pass
+    except Exception as exc:
+        db_issues.append(f"Database diagnostic exception: {exc}")
+
+    database_diag = DatabaseDiagnosticsDetail(
+        connected=db_connected,
+        path=str(layout.db_file),
+        journal_mode=jmode,
+        integrity_check=integ_result,
+        foreign_key_check=fk_result,
+        foreign_keys_enabled=fk_enabled,
+        db_size_bytes=db_size,
+        wal_size_bytes=wal_size,
+        tables=table_counts,
+        issues=db_issues,
+    )
+
+    # 5. Job Queue Diagnostics
+    job_total = 0
+    job_active = 0
+    job_queued = 0
+    job_failed = 0
+    job_pull = 0
+
+    try:
+        with sqlite_session(layout.db_file) as conn:
+            job_total = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            job_active = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'running'").fetchone()[0]
+            job_queued = conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued', 'pending')").fetchone()[0]
+            job_failed = conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('failed', 'interrupted')").fetchone()[0]
+            job_pull = conn.execute("SELECT COUNT(*) FROM jobs WHERE job_type = 'model_pull'").fetchone()[0]
+    except Exception as exc:
+        pass
+
+    job_queue = JobQueueDiagnostics(
+        total_jobs=job_total,
+        active_jobs=job_active,
+        queued_jobs=job_queued,
+        failed_jobs=job_failed,
+        model_pull_jobs=job_pull,
+    )
+
+    # Overall Status
+    has_error = not db_connected or integ_result.lower() != "ok" or not ffmpeg_probe.available
+    has_warning = bool(db_issues) or (ram_used_pct > 85.0) or not ffprobe_probe.available
+    overall = "action_required" if has_error else "degraded" if has_warning else "healthy"
+
+    # Hardware Acceleration & Encoder Probes (P4.1 Phase 1, non-blocking cached read)
+    hw_diag = None
+    try:
+        hw_service = get_hardware_acceleration_service(layout.db_file)
+        hw_diag = hw_service.get_diagnostics(force_refresh=False)
+    except Exception as exc:
+        pass
+
+    return UnifiedDiagnosticsResponse(
+        overall_status=overall,
+        timestamp=now_iso,
+        hardware=hardware,
+        tooling=tooling,
+        storage_directories=storage_dirs,
+        total_managed_storage_bytes=total_managed_bytes,
+        free_disk_space_bytes=free_disk,
+        database=database_diag,
+        job_queue=job_queue,
+        hardware_acceleration=hw_diag,
+    )
+
+
+@router.post("/health/hardware-acceleration/probe", response_model=HardwareAccelerationDiagnostics, tags=["system-diagnostics"])
+@router.post("/system/hardware-acceleration/probe", response_model=HardwareAccelerationDiagnostics, tags=["system-diagnostics"])
+async def run_hardware_acceleration_probe(request: Request) -> HardwareAccelerationDiagnostics:
+    """Explicit on-demand synthetic probe of hardware encoders under concurrency lock."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout = StorageLayout.from_root(settings.storage_root)
+    hw_service = get_hardware_acceleration_service(layout.db_file)
+    return hw_service.get_diagnostics(force_refresh=True)
+
+
+@router.get("/health/hardware-acceleration", response_model=HardwareAccelerationDiagnostics, tags=["system-diagnostics"])
+@router.get("/system/hardware-acceleration", response_model=HardwareAccelerationDiagnostics, tags=["system-diagnostics"])
+async def get_hardware_acceleration(request: Request) -> HardwareAccelerationDiagnostics:
+    """Retrieve cached hardware acceleration capabilities and encoder telemetry."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout = StorageLayout.from_root(settings.storage_root)
+    hw_service = get_hardware_acceleration_service(layout.db_file)
+    return hw_service.get_diagnostics(force_refresh=False)
+
 

@@ -59,6 +59,10 @@ export interface AIProvider {
   latency_ms: number | null;
   last_health_check: string | null;
   details: string | null;
+  connection_state?: 'connected' | 'daemon_unavailable' | 'model_unavailable' | 'request_failed' | 'heuristic_fallback';
+  fallback_active?: boolean;
+  fallback_reason?: string | null;
+  actual_processing_path?: string | null;
 }
 
 export interface AIProviderTestResult {
@@ -67,6 +71,9 @@ export interface AIProviderTestResult {
   latency_ms: number | null;
   available_models: string[];
   error: string | null;
+  connection_state?: 'connected' | 'daemon_unavailable' | 'model_unavailable' | 'request_failed';
+  fallback_active?: boolean;
+  fallback_reason?: string | null;
 }
 
 export interface DocCategory {
@@ -380,4 +387,144 @@ export interface MediaIntegrityResult {
   issues: string[];
   checked_at: string;
 }
+
+// ==================== P2.8 OLLAMA INVENTORY & MODEL PULL ====================
+
+export interface OllamaModelDetail {
+  name: string;
+  tag: string;
+  size_bytes: number;
+  digest: string | null;
+  modified_at: string | null;
+  family: string | null;
+  parameter_size: string | null;
+  quantization_level: string | null;
+}
+
+export interface OllamaInventoryResponse {
+  status: 'connected' | 'daemon_unavailable' | 'timeout' | 'invalid_response';
+  reachable: boolean;
+  source: 'live' | 'cached' | 'none';
+  is_stale: boolean;
+  latency_ms: number | null;
+  models: OllamaModelDetail[];
+  model_names: string[];
+  last_synced_at: string | null;
+  cache_age_seconds: number | null;
+  details: string | null;
+}
+
+export interface ModelPullProgress {
+  job_id: string;
+  model_name: string;
+  status: 'queued' | 'downloading' | 'verifying' | 'completed' | 'failed' | 'cancelled';
+  current_layer: string | null;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  progress_pct: number | null;
+  started_at: string;
+  updated_at: string;
+  error_message: string | null;
+}
+
+// ==================== P2.8 UNIFIED DIAGNOSTICS ====================
+
+export interface StorageDirectoryDiagnostic {
+  category: string;
+  logical_name: string;
+  path: string;
+  exists: boolean;
+  file_count: number;
+  size_bytes: number;
+  available_bytes: number | null;
+  is_writable: boolean;
+  scan_error: string | null;
+}
+
+export interface HardwareDiagnostics {
+  cpu_model: string;
+  cpu_logical_cores: number;
+  cpu_physical_cores: number | null;
+  cpu_usage_pct: number | null;
+  ram_total_bytes: number;
+  ram_available_bytes: number;
+  ram_used_pct: number;
+  os_platform: string;
+  os_version: string;
+  python_version: string;
+  app_version: string;
+}
+
+export interface ToolingDiagnostics {
+  ffmpeg_available: boolean;
+  ffmpeg_path: string | null;
+  ffmpeg_version: string | null;
+  ffmpeg_acceleration_flags: string[];
+  ffprobe_available: boolean;
+  ffprobe_path: string | null;
+  ffprobe_version: string | null;
+}
+
+export interface DatabaseDiagnosticsDetail {
+  connected: boolean;
+  path: string;
+  journal_mode: string;
+  integrity_check: string;
+  foreign_key_check: string;
+  foreign_keys_enabled: boolean;
+  db_size_bytes: number;
+  wal_size_bytes: number;
+  tables: Record<string, number>;
+  issues: string[];
+}
+
+export interface JobQueueDiagnostics {
+  total_jobs: number;
+  active_jobs: number;
+  queued_jobs: number;
+  failed_jobs: number;
+  model_pull_jobs: number;
+}
+
+export interface UnifiedDiagnosticsResponse {
+  overall_status: 'healthy' | 'degraded' | 'action_required';
+  timestamp: string;
+  hardware: HardwareDiagnostics;
+  tooling: ToolingDiagnostics;
+  storage_directories: StorageDirectoryDiagnostic[];
+  total_managed_storage_bytes: number;
+  free_disk_space_bytes: number;
+  database: DatabaseDiagnosticsDetail;
+  job_queue: JobQueueDiagnostics;
+  hardware_acceleration?: HardwareAccelerationDiagnostics | null;
+}
+
+// ==================== P4.1 HARDWARE ACCELERATION ====================
+
+export interface EncoderProbeResult {
+  encoder_name: string;
+  codec: string;
+  family: string;
+  status: 'verified' | 'failed' | 'unsupported' | 'not_tested';
+  probe_duration_seconds?: number | null;
+  diagnostic_reason?: string | null;
+  last_checked_at?: string | null;
+}
+
+export interface GPUInfo {
+  name: string;
+  vendor: string;
+  driver_version?: string | null;
+  pnp_device_id?: string | null;
+}
+
+export interface HardwareAccelerationDiagnostics {
+  gpu_detected: boolean;
+  gpus: GPUInfo[];
+  active_hardware_family?: string | null;
+  probes: EncoderProbeResult[];
+  last_probe_timestamp?: string | null;
+  telemetry_summary: Record<string, any>;
+}
+
 

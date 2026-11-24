@@ -23,11 +23,16 @@ from app.models.timeline import (
     TimelineClip,
     TimelineRecord,
     TimelineTrack,
+    TimelineTransition,
     TrackSubtype,
     TrackType,
     TransformProps,
+    TransitionAlignment,
+    TransitionType,
     UpdateTimelineSettingsRequest,
     UpdateTrackRequest,
+    VideoProps,
+    MotionProps,
 )
 
 logger = logging.getLogger("zezedit.timeline.service")
@@ -214,15 +219,26 @@ class TimelineService:
             )
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
+            vol = request.volume if request.volume is not None else 1.0
+            pan = request.pan if request.pan is not None else 0.0
+            solo = 1 if request.is_solo else 0
+            duck = 1 if request.ducking_enabled else 0
+            duck_db = request.ducking_target_db if request.ducking_target_db is not None else -12.0
+            duck_src = request.ducking_source_track_id
+
             conn.execute(
                 """
                 INSERT INTO timeline_tracks (
                     id, timeline_id, name, track_type, track_subtype,
                     track_order, is_visible, is_muted, is_locked, height,
+                    volume, pan, is_solo, ducking_enabled, ducking_target_db, ducking_source_track_id,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, 64, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, 64, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (track_id, timeline_id, request.name, request.track_type.value, subtype.value, order, now, now),
+                (
+                    track_id, timeline_id, request.name, request.track_type.value, subtype.value, order,
+                    vol, pan, solo, duck, duck_db, duck_src, now, now
+                ),
             )
             conn.commit()
 
@@ -236,6 +252,23 @@ class TimelineService:
             track = conn.execute("SELECT * FROM timeline_tracks WHERE id = ?", (track_id,)).fetchone()
             if not track:
                 raise NotFoundError(f"Track '{track_id}' not found.")
+
+            # Defensive Ducking Validation
+            if request.ducking_enabled:
+                source_id = request.ducking_source_track_id or track["ducking_source_track_id"]
+                if not source_id:
+                    raise ValidationError("ducking_source_track_id is required when ducking is enabled.")
+                if source_id == track_id:
+                    raise ValidationError("A track cannot duck against itself (ducking_source_track_id cannot equal track_id).")
+                src_tr = conn.execute(
+                    "SELECT id, timeline_id, ducking_enabled, ducking_source_track_id FROM timeline_tracks WHERE id = ?",
+                    (source_id,),
+                ).fetchone()
+                if not src_tr or src_tr["timeline_id"] != track["timeline_id"]:
+                    raise ValidationError(f"Ducking source track '{source_id}' does not exist in this timeline.")
+                # Check for direct cycle
+                if bool(src_tr["ducking_enabled"]) and src_tr["ducking_source_track_id"] == track_id:
+                    raise ValidationError(f"Cyclic ducking detected: Track '{source_id}' already ducks against '{track_id}'.")
 
             updates = []
             params = []
@@ -257,6 +290,24 @@ class TimelineService:
             if request.height is not None:
                 updates.append("height = ?")
                 params.append(max(32, request.height))
+            if request.volume is not None:
+                updates.append("volume = ?")
+                params.append(max(0.0, min(2.0, float(request.volume))))
+            if request.pan is not None:
+                updates.append("pan = ?")
+                params.append(max(-1.0, min(1.0, float(request.pan))))
+            if request.is_solo is not None:
+                updates.append("is_solo = ?")
+                params.append(1 if request.is_solo else 0)
+            if request.ducking_enabled is not None:
+                updates.append("ducking_enabled = ?")
+                params.append(1 if request.ducking_enabled else 0)
+            if request.ducking_target_db is not None:
+                updates.append("ducking_target_db = ?")
+                params.append(max(-48.0, min(0.0, float(request.ducking_target_db))))
+            if request.ducking_source_track_id is not None:
+                updates.append("ducking_source_track_id = ?")
+                params.append(request.ducking_source_track_id if request.ducking_source_track_id != "" else None)
 
             if updates:
                 updates.append("updated_at = ?")
@@ -317,6 +368,13 @@ class TimelineService:
             for tr in track_rows
         ]
 
+        # Fetch transitions
+        trans_rows = conn.execute(
+            "SELECT * FROM timeline_transitions WHERE timeline_id = ? ORDER BY created_at ASC",
+            (timeline_id,),
+        ).fetchall()
+        transitions = [self._row_to_transition(tr) for tr in trans_rows]
+
         # Auto-update duration if changed
         recorded_duration = float(tl_row["duration"])
         if abs(recorded_duration - max_end) > 0.001:
@@ -341,9 +399,11 @@ class TimelineService:
             created_at=tl_row["created_at"],
             updated_at=tl_row["updated_at"],
             tracks=tracks,
+            transitions=transitions,
         )
 
     def _row_to_track(self, row: sqlite3.Row, clips: List[TimelineClip]) -> TimelineTrack:
+        keys = row.keys() if hasattr(row, "keys") else []
         return TimelineTrack(
             id=row["id"],
             timeline_id=row["timeline_id"],
@@ -355,21 +415,33 @@ class TimelineService:
             is_muted=bool(row["is_muted"]),
             is_locked=bool(row["is_locked"]),
             height=int(row["height"]),
+            volume=float(row["volume"]) if "volume" in keys and row["volume"] is not None else 1.0,
+            pan=float(row["pan"]) if "pan" in keys and row["pan"] is not None else 0.0,
+            is_solo=bool(row["is_solo"]) if "is_solo" in keys and row["is_solo"] is not None else False,
+            ducking_enabled=bool(row["ducking_enabled"]) if "ducking_enabled" in keys and row["ducking_enabled"] is not None else False,
+            ducking_target_db=float(row["ducking_target_db"]) if "ducking_target_db" in keys and row["ducking_target_db"] is not None else -12.0,
+            ducking_source_track_id=row["ducking_source_track_id"] if "ducking_source_track_id" in keys else None,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             clips=clips,
         )
 
     def _row_to_clip(self, row: sqlite3.Row) -> TimelineClip:
+        keys = row.keys() if hasattr(row, "keys") else []
         transform_dict = json.loads(row["transform_props"] or "{}")
         content_dict = json.loads(row["content_props"] or "{}")
         audio_dict = json.loads(row["audio_props"] or "{}")
+        video_dict = json.loads(row["video_props"] or "{}") if "video_props" in keys else {}
+        motion_dict = json.loads(row["motion_props"] or "{}") if "motion_props" in keys else {}
 
         return TimelineClip(
             id=row["id"],
             timeline_id=row["timeline_id"],
             track_id=row["track_id"],
             source_media_id=row["source_media_id"],
+            candidate_id=row["candidate_id"] if "candidate_id" in keys else None,
+            linked_clip_id=row["linked_clip_id"] if "linked_clip_id" in keys else None,
+            audio_stream_index=int(row["audio_stream_index"]) if "audio_stream_index" in keys and row["audio_stream_index"] is not None else 0,
             clip_type=ClipType(row["clip_type"]),
             name=row["name"],
             timeline_start=round(float(row["timeline_start"]), 4),
@@ -382,9 +454,35 @@ class TimelineService:
             transform_props=TransformProps(**transform_dict),
             content_props=ContentProps(**content_dict),
             audio_props=AudioProps(**audio_dict),
+            video_props=VideoProps(**video_dict),
+            motion_props=MotionProps(**motion_dict),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
+
+    def _row_to_transition(self, row: sqlite3.Row) -> TimelineTransition:
+        return TimelineTransition(
+            id=row["id"],
+            timeline_id=row["timeline_id"],
+            track_id=row["track_id"],
+            from_clip_id=row["from_clip_id"],
+            to_clip_id=row["to_clip_id"],
+            transition_type=TransitionType(row["transition_type"]),
+            duration_seconds=float(row["duration_seconds"]),
+            alignment=TransitionAlignment(row["alignment"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def get_transitions(self, timeline_id: str) -> List[TimelineTransition]:
+        """Fetch all transitions for a given timeline."""
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT * FROM timeline_transitions WHERE timeline_id = ? ORDER BY created_at ASC",
+                (timeline_id,),
+            ).fetchall()
+            return [self._row_to_transition(r) for r in rows]
 
     def _recalculate_timeline_duration(self, conn: sqlite3.Connection, timeline_id: str) -> float:
         row = conn.execute(

@@ -3,7 +3,8 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from app.models.timeline import clamp_font_size, MIN_SUBTITLE_FONT_SIZE, MAX_SUBTITLE_FONT_SIZE
 
 
 class CaptionConfig(BaseModel):
@@ -26,6 +27,11 @@ class CaptionConfig(BaseModel):
     max_words_per_line: int = Field(default=5, ge=2, le=12, description="Maximum words displayed per phrase/burst")
     max_lines: int = Field(default=2, ge=1, le=4, description="Maximum concurrent lines")
     burn_in: bool = Field(default=True, description="Hardcode/burn captions into exported video")
+
+    @field_validator("font_size", mode="before")
+    @classmethod
+    def validate_font_size(cls, v: Any) -> int:
+        return clamp_font_size(v, min_size=MIN_SUBTITLE_FONT_SIZE, max_size=MAX_SUBTITLE_FONT_SIZE, default=24)
 
 
 class AudioConfig(BaseModel):
@@ -55,6 +61,7 @@ class ExportPreset(BaseModel):
     crf: int = 22
     video_bitrate: Optional[str] = None
     audio_bitrate: str = "128k"
+    acceleration_mode: Optional[str] = None  # None / 'auto' / 'cpu' / 'qsv' / 'nvenc' / 'amf'
 
 
 STANDARD_EXPORT_PRESETS: Dict[str, ExportPreset] = {
@@ -124,6 +131,32 @@ STANDARD_EXPORT_PRESETS: Dict[str, ExportPreset] = {
         audio_bitrate="128k",
         fps=30.0,
     ),
+    "hevc_master_16_9": ExportPreset(
+        preset_id="hevc_master_16_9",
+        name="HEVC Master (16:9)",
+        description="High-efficiency 1920x1080 HEVC/H.265 video with 10-bit color retention.",
+        target_aspect_ratio="16:9",
+        target_width=1920,
+        target_height=1080,
+        video_codec="libx265",
+        pixel_fmt="yuv420p10le",
+        crf=24,
+        audio_bitrate="192k",
+        fps=30.0,
+    ),
+    "hevc_shorts_9_16": ExportPreset(
+        preset_id="hevc_shorts_9_16",
+        name="HEVC Shorts / Reels (9:16)",
+        description="Vertical portrait 1080x1920 HEVC/H.265 high-efficiency video.",
+        target_aspect_ratio="9:16",
+        target_width=1080,
+        target_height=1920,
+        video_codec="libx265",
+        pixel_fmt="yuv420p10le",
+        crf=24,
+        audio_bitrate="128k",
+        fps=30.0,
+    ),
 }
 
 
@@ -139,6 +172,7 @@ class RenderExportRequest(BaseModel):
     audio_config: Optional[AudioConfig] = Field(default=None, description="Audio levels and normalization")
     crf: Optional[int] = Field(default=None, ge=14, le=35, description="Optional custom CRF quality override")
     is_preview: bool = Field(default=False, description="Generate fast 480p preview rather than full 1080p")
+    acceleration_mode: Optional[str] = Field(default=None, description="Hardware acceleration mode: 'auto', 'cpu', 'qsv', 'nvenc', 'amf'")
 
 
 class ValidationDetails(BaseModel):
@@ -153,7 +187,65 @@ class ValidationDetails(BaseModel):
     pixel_fmt: str = ""
     file_size_bytes: int = 0
     playable: bool = False
+    even_dimensions: bool = True
+    aspect_ratio_accuracy: bool = True
+    full_decode_success: bool = False
+    stream_topology: Optional[Dict[str, Any]] = None
     errors: List[str] = Field(default_factory=list)
+
+
+class MultiTargetExportRequest(BaseModel):
+    """Request to export an editing sequence (candidate or timeline) into multiple aspect ratios."""
+
+    candidate_id: Optional[str] = Field(default=None, description="Shorts candidate ID to export")
+    timeline_id: Optional[str] = Field(default=None, description="Timeline sequence ID to export")
+    target_aspect_ratios: List[str] = Field(
+        default_factory=lambda: ["9:16", "16:9", "1:1", "4:5"],
+        min_length=1,
+        description="List of target aspect ratios to render: '9:16', '16:9', '1:1', '4:5'",
+    )
+    title: Optional[str] = Field(default=None, description="Base title for the exports")
+    caption_config: Optional[CaptionConfig] = Field(default=None, description="Caption styling and mode settings")
+    audio_config: Optional[AudioConfig] = Field(default=None, description="Audio levels and normalization")
+    crf: Optional[int] = Field(default=None, ge=14, le=35, description="CRF quality override")
+    is_preview: bool = Field(default=False, description="Generate fast 480p preview renders")
+    acceleration_mode: Optional[str] = Field(default=None, description="Hardware acceleration mode: 'auto', 'cpu', 'qsv', 'nvenc', 'amf'")
+
+
+class ExportBatchItem(BaseModel):
+    """Summary of an individual export item inside a multi-target batch."""
+
+    export_id: str
+    target_aspect_ratio: str
+    preset_id: str
+    status: str
+    progress_pct: float = 0.0
+    output_filename: str
+    file_size_bytes: int = 0
+    validation_status: str = "unvalidated"
+    error_message: Optional[str] = None
+
+
+class ExportBatchRecord(BaseModel):
+    """Complete record of an export batch across multiple targets."""
+
+    id: str
+    project_id: str
+    timeline_id: Optional[str] = None
+    candidate_id: Optional[str] = None
+    source_revision: Optional[int] = None
+    title: str
+    requested_targets: List[str]
+    total_targets: int
+    completed_targets: int
+    failed_targets: int
+    status: str
+    progress_pct: float
+    error_message: Optional[str] = None
+    created_at: str
+    updated_at: str
+    completed_at: Optional[str] = None
+    items: List[ExportBatchItem] = Field(default_factory=list)
 
 
 @dataclass
@@ -191,3 +283,10 @@ class ExportRecord:
     error_message: Optional[str]
     created_at: str
     completed_at: Optional[str]
+    timeline_id: Optional[str] = None
+    batch_id: Optional[str] = None
+    stream_topology: Optional[Dict[str, Any]] = None
+    encoder_requested: Optional[str] = None
+    encoder_used: Optional[str] = None
+    encode_fps: Optional[float] = None
+    acceleration_mode: Optional[str] = None

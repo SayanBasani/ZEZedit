@@ -4,6 +4,579 @@ This checklist tracks concrete verification criteria per milestone. Items may on
 
 ---
 
+## Priority 4 (P4.1 Phase 4) — Performance Optimization & Hardware Acceleration: System-Wide Verification & Final Production Acceptance (Module I & Module J)
+- [x] Authoritative Requirements Verification Matrix Completed:
+  - All 24 core capabilities across P0, P1, P2, P3, and P4.1 evaluated and classified as Implemented and Verified with concrete code and test references.
+- [x] Full Backend Verification Across All Milestones:
+  - Priority 4.1 Backend Suite: **42/42 passed in 20.38s** (18 capability detection, 18 hybrid renderer, 6 settings & diagnostics).
+  - Priority 3 Backend Suite: **41/41 passed in 6.48s** (audio mixing, captions, word timing, transitions, motion & speed).
+  - Priority 2 Backend Suite: **86/86 passed in 92.70s** (video analysis, highlights, reframing, timeline, AI editor, character studio, export batching, settings).
+  - Priority 1 Backend Suite: **88 passed, 1 skipped in 56.06s** (upload streaming, retry, integrity, media library, relinking, deduplication, storage quotas).
+  - Total Backend Suite: **257 passed, 1 skipped in 175.62s**, 0 failures.
+- [x] Database Integrity & Foreign Key Verification:
+  - SQLite `PRAGMA integrity_check` = `ok`.
+  - SQLite `PRAGMA foreign_key_check` = `[]` (0 violations).
+  - All 32 sequential migrations verified.
+- [x] Full Frontend Regression Suite:
+  - **229/229 passed in 26.94s** across 45 test files in Vitest.
+  - Production build: **1603/1603 modules transformed cleanly in 17.75s** with 0 TypeScript errors.
+- [x] Real-Host Acceptance Benchmarking on `Visionquest.mkv`:
+  - 6/6 live exports succeeded on Intel UHD Graphics QSV with bitstream null-sink 0 errors.
+  - Speedup: **1.53x throughput speedup** on QSV H.264 (52.95 FPS vs 34.54 FPS CPU).
+  - Quality: SSIM **0.9897**, PSNR **47.04 dB**.
+  - Main 10 HEVC Profile verified on 10-bit export.
+  - Automatic CPU Fallback verified with telemetry persisted to SQLite.
+  - Source media SHA-256 confirmed 100% invariant (`3D8CD506F5DC15D05C4372FE510192C4C652C365A8A9749B9F1B833C8C5C828A`).
+- [x] Invariants & Architectural Safety:
+  - CPU software encoding (`libx264`) remains universal default.
+  - Unsupported hardware modes strictly disabled in UI and rejected by backend.
+  - Zero leaked temporary scratch files.
+- [x] Official Milestone Decision: **ACCEPTED**.
+
+---
+
+## Priority 4 (P4.1 Phase 3) — Performance Optimization & Hardware Acceleration: Existing Settings & Diagnostics Integration (Module I & Module J)
+- [x] Backend Hardware Acceleration Mode Validation & Schema Persistence:
+  - `AppSettingsUpdateRequest.validate_export_preferences`: enforces `acceleration_mode` in `{'cpu', 'auto', 'qsv', 'nvenc', 'amf'}`.
+  - Strict unverified hardware rejection: selecting hardware modes without operational verified encoders raises `ValueError` (422 Unprocessable Entity).
+  - Default invariance: default export preferences across the system strictly retain `"acceleration_mode": "cpu"` and `"codec": "libx264"`.
+  - Non-destructive updates: updating `acceleration_mode` via `SettingsService.update_settings` preserves all other export preferences (`resolution`, `codec`, `crf`).
+- [x] Settings UI Hardware Acceleration Integration (`frontend/src/features/settings/SettingsManager.tsx`):
+  - Processing & Performance tab contains `Hardware Acceleration & Video Encoding` card.
+  - Radio options for all 5 modes: `CPU (Default)`, `Auto (Recommended)`, `Intel Quick Sync (QSV)`, `NVIDIA (NVENC)`, and `AMD (AMF)`.
+  - Visual distinction: universal default has badge `Universal`, Auto has `Adaptive`, operational hardware has vendor badge (e.g. `Intel GPU`).
+  - Unsupported hardware (`nvenc`, `amf` on Intel host) is disabled (`disabled=true`) and labeled with badge `Unsupported Hardware`.
+  - Responsive layout, accessible inputs, clean integration with existing form submission.
+- [x] Diagnostics UI Hardware & GPU Encoders Card (`frontend/src/features/settings/SettingsManager.tsx`):
+  - System Diagnostics tab contains dedicated `Hardware Acceleration & GPU Encoders` card.
+  - Displays detected GPU name, vendor, device type, driver version, FFmpeg version, and active acceleration preference.
+  - Displays verified operational encoders list with family and codec pills.
+  - Displays unsupported/skipped encoders list with clear diagnostic reasons.
+  - Concurrency-locked "Re-Probe Encoders" button calling `POST /api/v1/health/hardware-acceleration/probe` with loading spinner and toast notifications.
+- [x] Export Inspection Drawer Hardware Telemetry (`frontend/src/features/exports/ExportInspectionDrawer.tsx`):
+  - Contains `Encoding Pipeline & Hardware Telemetry` card in drawer body.
+  - Displays Requested Mode (`CPU`, `QSV`, `AUTO`), Actual Encoder Used (e.g. `Intel Quick Sync (H.264)`, `CPU (libx264)`), and Target Throughput (`XX.X FPS` or `Telemetry not recorded`).
+  - Badges: `Hardware ASIC` (purple) for hardware runs, `Software CPU` (neutral) for CPU runs, `CPU Fallback` (warning) when fallback was triggered.
+  - Fallback Alert Box: clearly renders hardware failure reason and explains fallback to CPU when `validation_details.fallback.occurred` is true.
+- [x] Automated Test Suites & Regression Verification:
+  - Phase 3 backend pytest: **6/6 passed in 1.67s** (`backend/tests/test_p4_1_settings_and_diagnostics.py`).
+  - Phase 3 frontend vitest: **5/5 passed in 0.63s** (`frontend/src/test/p4_1_settings_and_inspection.test.tsx`).
+  - Full P4.1 backend test suite: **42/42 passed in 23.91s** (Hardware Acceleration, Hybrid Renderer, Settings & Diagnostics).
+  - Full frontend vitest test suite: **229/229 passed in 26.94s** across 45 test files.
+  - Frontend production build: **1603 modules transformed cleanly in 17.75s** with 0 TypeScript errors.
+
+---
+
+## Priority 4 (P4.1 Phase 2) — Performance Optimization & Hardware Acceleration: Hybrid Rendering Pipeline & Hardware Encoder Integration (Module I & Module J)
+- [x] Centralized Encoder Selection Engine (`backend/app/services/hardware_acceleration.py`):
+  - `ResolvedEncoder` dataclass with `encoder_name`, `codec`, `family`, `acceleration_mode`, `pixel_fmt`, `filter_format`, `output_args`.
+  - `resolve_encoder(mode, codec, quality_crf, is_10bit, is_preview)` resolving `auto`, `cpu`, `qsv`, `nvenc`, `amf`.
+  - Quality CRF mapping: mapped to QSV `-global_quality` (1-51) and CPU `-crf`.
+  - Pixel format rules: QSV 8-bit $\to$ `format=nv12 -pix_fmt nv12`, QSV 10-bit $\to$ `format=p010le -pix_fmt p010le`, CPU $\to$ `yuv420p` / `yuv420p10le`.
+  - Defensive downconversion: 10-bit sources with H.264 targets downconvert safely to 8-bit to prevent ASIC profile aborts.
+  - `resolve_cpu_fallback()` generates whole-export CPU fallback with `is_fallback=True` and structured diagnostics.
+- [x] Hybrid Multi-Track Timeline Renderer (`backend/app/services/timeline_renderer.py`):
+  - Injects `resolved_encoder.filter_format` immediately preceding `[v_final]` in FFmpeg complex filtergraph.
+  - Appends hardware rate-control and encoder options from `resolved_encoder.output_args`.
+  - Implements 2-attempt hardware-to-CPU retry loop with scratch cleanup (`timeline_scratch.mp4`) upon failure.
+  - Computes `encode_fps = round(total_frames / elapsed_render_seconds, 2)`.
+  - Persists `encoder_requested`, `encoder_used`, `encode_fps`, `acceleration_mode`, and fallback JSON into `exports`.
+  - Cancellation token checking between retry attempts.
+- [x] Reframed & Multi-Target Export Service Integration (`backend/app/services/export_service.py`):
+  - Propagates `acceleration_mode` through `submit_export_job` and `submit_multi_target_batch`.
+  - Integrates `resolve_encoder` and 2-attempt retry loop with scratch file cleanup (`temp_rendered_mp4`).
+  - Persists telemetry into `exports` table.
+- [x] Automated Hybrid Renderer Test Suite (`backend/tests/test_p4_1_hybrid_renderer.py`):
+  - **18/18 passed in 7.63s** covering CPU preservation, auto selection, unverified defense, H.264/HEVC args, pixel formats, 10-bit downconversion, xfade transitions, karaoke ASS overlays, speed ramps, audio mixing, fallback loop, scratch cleanup, telemetry persistence, cancellation, missing media checks, and isolated concurrency.
+- [x] Real-Host Acceptance Renders on `Visionquest.mkv` (`backend/tests/run_real_p4_1_hybrid_renders.py`):
+  - **Render 1 (Baseline CPU H.264):** 5.18s, 34.75 FPS, Null-Sink 0 errors.
+  - **Render 2 (Hybrid QSV H.264):** 3.32s, 54.27 FPS, **1.56x speedup**, SSIM 0.9897, PSNR 47.04 dB, Null-Sink 0 errors.
+  - **Render 3 (Multi-Clip Transitions & Grading):** 10.39s, 25.99 FPS, Null-Sink 0 errors.
+  - **Render 4 (Dynamic Karaoke Subtitles via libass + QSV):** 3.58s, 50.24 FPS, Null-Sink 0 errors.
+  - **Render 5 (Hybrid 10-bit HEVC Main 10 Export):** 4.22s, 42.61 FPS, `yuv420p10le`, Profile: Main 10, Null-Sink 0 errors.
+  - **Render 6 (Automatic Hardware-to-CPU Fallback):** 5.35s, 33.67 FPS, telemetry recorded (`encoder_requested=h264_qsv`, `encoder_used=libx264`).
+  - Source media invariance: `D:\videos\Visionquest.mkv` SHA-256 verified identical before and after renders (`3D8CD506F5DC15D05C4372FE510192C4C652C365A8A9749B9F1B833C8C5C828A`).
+  - Visual snapshots captured to `docs/reports/p4_1_evidence/`.
+- [x] Full Regression Test Suite Baseline:
+  - Total tests passing: **42/42 tests passing** (18 hybrid renderer, 18 hardware acceleration, 6 export pipeline).
+
+---
+
+## Priority 4 (P4.1 Phase 1) — Performance Optimization & Hardware Acceleration: Detection, Probing & Telemetry Foundation (Module I & Module J)
+- [x] Forward-Only Schema Migration 0032 (`0032_hardware_acceleration_and_encoder_telemetry_p4_1.sql`):
+  - Adds `encoder_requested`, `encoder_used`, `encode_fps`, `acceleration_mode` columns to `exports`.
+  - Creates `hardware_encoder_probes` table with indexes on `status` and `family`.
+  - Seeds standard candidate encoders: `libx264`, `libx265`, `h264_qsv`, `hevc_qsv`, `av1_qsv`, `h264_nvenc`, `hevc_nvenc`, `h264_amf`, `hevc_amf`.
+  - Non-destructive verification: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Data Models & Diagnostics Schemas (`backend/app/models/export.py`, `backend/app/schemas/health.py`):
+  - Dataclass `ExportRecord` extended with telemetry columns.
+  - Pydantic models `EncoderProbeResult`, `GPUInfo`, `HardwareAccelerationDiagnostics`.
+  - `UnifiedDiagnosticsResponse` extended with non-blocking cached `hardware_acceleration`.
+- [x] Hardware Capability Detection & Synthetic 1-Frame Prober (`backend/app/services/hardware_acceleration.py`):
+  - Non-blocking Windows CIM/WMI GPU discovery parsing PCI vendor IDs (`VEN_8086` $\to$ Intel, `VEN_10DE` $\to$ NVIDIA, `VEN_1002` $\to$ AMD).
+  - Safe synthetic 1-frame probe (`testsrc=size=64x64:rate=30:duration=0.04`, `format=nv12`, 3s timeout, null sink).
+  - Error message sanitization masking memory pointers `[addr]` and filesystem paths `[path]`.
+  - Double-checked concurrency lock and thread-safe in-memory caching (<0.05ms lookup).
+  - Persistent synchronization to `hardware_encoder_probes` table and telemetry summary aggregation.
+- [x] System Diagnostics & Health Check API Integration (`backend/app/api/v1/health.py`):
+  - `GET /api/v1/system-diagnostics` includes cached hardware acceleration posture without blocking.
+  - `GET /api/v1/health/hardware-acceleration` for direct status inspection.
+  - `POST /api/v1/health/hardware-acceleration/probe` for explicit on-demand probe refresh under concurrency lock.
+- [x] Empirical Host Capability Verification:
+  - Host GPU identified: `Intel(R) UHD Graphics Family` (`VEN_8086&DEV_46B3`, Driver `32.0.101.7088`).
+  - `h264_qsv` operational: verified exit code 0 (72 fps benchmark, 2.06x speedup over libx264).
+  - `hevc_qsv` operational: verified exit code 0 (60 fps benchmark, 2.65x speedup over libx265).
+  - `av1_qsv` isolated: detected as `unsupported` (Alder Lake lacks AV1 hardware encoding).
+  - `h264_nvenc`, `hevc_nvenc`, `h264_amf`, `hevc_amf`: cleanly marked `unsupported` (missing CUDA/AMF DLLs on host).
+- [x] Automated Test Suite & Regression Verification:
+  - Dedicated P4.1 backend pytest: **18/18 passed in 14.53s** (`backend/tests/test_p4_1_hardware_acceleration.py`).
+  - Settings & diagnostics regression: **8/8 passed in 4.48s** (`backend/tests/test_p2_8_settings_and_diagnostics.py`).
+  - Export pipeline regression: **6/6 passed in 12.81s** (`backend/tests/test_p2_7_export_pipeline.py`).
+  - Total regression: **14/14 passed in 15.58s**, 0 failures.
+  - Source media invariance: `D:\videos\Visionquest.mkv` SHA-256 confirmed unchanged (`3D8CD506F5DC15D05C4372FE510192C4C652C365A8A9749B9F1B833C8C5C828A`).
+  - Renderer invariance: `timeline_renderer.py` and `export_service.py` export commands unchanged in Phase 1; `libx264` default preserved.
+
+---
+
+## Priority 3 (P3.4) — Speed Ramping, Transform Keyframing & Motion Graphics (Module F & Module I)
+- [x] Forward-Only Schema Migration 0031 (`0031_speed_ramping_and_motion_keyframes_p3_4.sql`):
+  - Adds `motion_props` (JSON text defaulting to `{}`) to `timeline_clips` for keyframes, speed curves, and motion graphics.
+  - Creates `motion_graphics_presets` table for seeded and custom animated motion overlays.
+  - Non-destructive verification: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Data Models & Parametric Easing Evaluation (`backend/app/models/timeline.py`):
+  - `KeyframeEasing` (`linear`, `ease_in`, `ease_out`, `ease_in_out`), `TransformKeyframe` ($x, y, \text{scale}, \text{rotation}, \text{opacity}$).
+  - `SpeedInterpolation` (`constant`, `linear`, `smooth`), `SpeedSegment` ($t_{\text{start}}, t_{\text{end}}, \text{speed}$).
+  - `MotionProps` container with `evaluate_transform(time_offset)` and `calculate_effective_duration(source_duration, fallback_speed)`.
+  - Built-in speed presets: `DEFAULT_SPEED_PRESETS` (`hero`, `bullet_time`, `slow_motion`, `fast_forward`).
+- [x] Reversible Command History & Keyframe / Speed Operations (`timeline_command_service.py`):
+  - Keyframe CRUD: `add_keyframe`, `update_keyframe`, `delete_keyframe`.
+  - Speed curve operations: `set_speed_curve` (with linked audio sync and duration adjustment), `clear_speed_curve`.
+  - Split clip handling: `split_clip` automatically partitions and rebases keyframes relative to split point ($t_{\text{rel}} - t_{\text{split\_local}}$).
+  - Motion graphics operations: `apply_motion_preset`, `list_motion_presets`.
+  - Atomic undo/redo across all operations.
+- [x] FFmpeg Piecewise Speed Ramping, Chained Atempo & Motion Graphics (`timeline_renderer.py` & `caption_engine.py`):
+  - `_build_piecewise_speed_expr` compiles continuous nested ternary `if(lt(T,...))` setpts expressions with fps stabilization.
+  - `_build_atempo_filter` chains multiple `atempo` filters for extreme speeds outside $[0.5, 2.0]$ with pitch preservation.
+  - `_build_keyframe_expr` builds dynamic overlay coordinates and dimensions for animated transforms.
+  - CaptionEngine generates libass dialogue events with `\move`, `\fad`, and `\pos` styling for lower-third and title graphics.
+- [x] REST API Endpoints (`backend/app/api/v1/timeline.py`):
+  - Mounted keyframe CRUD on `/api/v1/projects/{project_id}/timelines/{timeline_id}/clips/{clip_id}/keyframes`.
+  - Mounted speed curve endpoints on `/api/v1/projects/{project_id}/timelines/{timeline_id}/clips/{clip_id}/speed-curve`.
+  - Mounted motion preset endpoints on `/api/v1/projects/{project_id}/timelines/{timeline_id}/clips/{clip_id}/motion-preset` and `/timeline/motion/presets`.
+- [x] Timeline Editor Frontend UI (`frontend/src/features/timeline/TimelineEditor.tsx`):
+  - Clip lanes render diamond keyframe markers (`◆`) and speed curve badges (`⚡3s`).
+  - "Transform & Motion" inspector drawer with spatial keyframe controls (position X/Y, scale, rotation, easing), speed curve preset selector, and lower-third template selector.
+  - Real-time video preview canvas computes dynamic CSS `transform` with easing curves.
+  - Preview canvas renders simulated lower-third overlay (`data-testid="canvas-lower-third-overlay"`).
+- [x] Real-Video Acceptance Render on `D:\videos\Visionquest.mkv`:
+  - Output: `storage/exports/p3_4_visionquest_acceptance.mp4` (2,661,594 bytes, duration 13.33s).
+  - 3 clips: Speed ramp (hero ramp 1.0x -> 0.5x -> 1.5x), Transform keyframing (pan & zoom from scale 1.0 to 1.3), Animated motion graphics lower third.
+  - Null-sink decode verification: **100% clean decode with 0 errors**.
+  - Extracted 5 representative keyframes to `docs/reports/priority_3/p3_4_evidence/`.
+  - Source media SHA-256 byte immutability verified pre and post render: `3d8cd506f5dc15d05c4372fe510192c4c652c365a8a9749b9f1b833c8c5c828a`.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified on `http://127.0.0.1:5173/timeline` via browser CDP subagent `a918f23e-6563-430d-a626-c11ddb52b6d3`.
+  - Verified clip lane keyframe diamonds, speed curve badge, Transform & Motion drawer with sliders, easing selector, speed curve preset dropdown, lower-third template inputs, real-time CSS transform, and canvas lower-third overlay.
+  - Host-observed screenshot captured in `docs/reports/priority_3/p3_4_evidence/p3_4_browser_verification.png`.
+- [x] Automated Test Suites & Quality Gates:
+  - Dedicated P3.4 backend pytest: **9/9 passed in 2.12s**.
+  - Full Priority 3 backend regression suite: **41/41 passed in 7.70s**.
+  - Dedicated P3.4 frontend Vitest suite: **5/5 passed in 363ms**.
+  - Full Priority 3 frontend Vitest suite: **22/22 passed in 43.40s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit` clean exit code 0).
+
+---
+
+## Priority 3 (P3.3) — Transitions, Video Effects & Color Grading (Module F & Module I)
+- [x] Forward-Only Schema Migration 0030 (`0030_transitions_and_video_effects_p3_3.sql`):
+  - Adds `video_props` to `timeline_clips` for color grading, visual effects, and in-clip fades.
+  - Creates `timeline_transitions` table with `timeline_id`, `track_id`, `from_clip_id`, `to_clip_id`, `transition_type`, `duration_seconds`, and `alignment`.
+  - Non-destructive verification: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Data Models & Bidirectional Scale Normalization (`backend/app/models/timeline.py`):
+  - `TransitionType` (10 modes + 58 FFmpeg transitions supported), `TransitionAlignment` (`center`, `start`, `end`).
+  - `ColorGradingProps` (brightness, contrast, saturation, gamma, temperature, tint) with model validator normalizing percentage vs float bounds.
+  - `VideoEffectProps` (blur, sharpen, vignette, is_grayscale), `VideoProps` container.
+  - Seeded presets: `VIDEO_EFFECT_PRESETS` and `SUPPORTED_TRANSITIONS`.
+- [x] Reversible Command History & Timeline Transitions Service (`timeline_command_service.py`):
+  - Transition CRUD: `create_transition`, `update_transition`, `delete_transition`, `update_clip_props`.
+  - Temporal adjacency checks, track consistency validation, handle duration clamping.
+  - Clip deletion cascades clean transitions and correctly restores them during atomic undo/redo.
+- [x] FFmpeg Transition & Visual FX Compiler (`timeline_renderer.py`):
+  - Filtergraph chaining for `eq`, `colorbalance`, `boxblur`, `unsharp`, `vignette`, grayscale (`hue=s=0`), and in-clip `fade`.
+  - Dynamic `xfade` chaining across adjacent video clips with sequence duration calculation accounting for transition overlaps.
+  - Audio synchronization with `acrossfade` matching video crossfade duration and curves.
+- [x] REST API Endpoints (`backend/app/api/v1/timeline.py`):
+  - Mounted transitions CRUD on `/api/v1/projects/{project_id}/timelines/{timeline_id}/transitions`.
+  - Mounted global presets endpoints on `/api/v1/timeline/effects/presets` and `/api/v1/timeline/transitions/presets`.
+- [x] Timeline Editor Frontend UI (`frontend/src/features/timeline/TimelineEditor.tsx`):
+  - Visual Effects & Color Grading inspector drawer for video clips with preset switchers, sliders, and B&W toggle.
+  - Real-time video canvas preview computing live CSS filters (`brightness`, `contrast`, `saturate`, `hue-rotate`, `grayscale`) and vignette overlay.
+  - Interactive transition cut markers (`+`) and transition badges (`⚡ {type}`).
+  - Full `TransitionModal` for choosing transition styles, adjusting duration, setting alignment, and deleting transitions.
+- [x] Real-Video Acceptance Render on `D:\videos\Visionquest.mkv`:
+  - Output: `storage/exports/p3_3_visionquest_acceptance.mp4` (8,425,878 bytes, duration 7.00s).
+  - 3 clips from Visionquest, 2 transitions (`dissolve`, `wipeleft`), 3 color grading styles (`cinematic_warm`, `noir_bw`, `cyber_neon`), sharpening, and vignetting.
+  - Null-sink decode verification: **100% clean decode with 0 errors**.
+  - Extracted 4 representative keyframes to `docs/reports/priority_3/p3_3_evidence/`.
+  - Source media SHA-256 byte immutability verified pre and post render: `3d8cd506f5dc15d05c4372fe510192c4c652c365a8a9749b9f1b833c8c5c828a`.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified on `http://127.0.0.1:5173/timeline` via browser CDP subagent `4db1f3c0-b06f-40c0-8866-f60675bcc7b3`.
+  - Verified clip selection, Inspector drawer controls, live CSS filter preview, transition badge click, TransitionModal controls, and transition style update to `Wipe Left`.
+  - Host-observed screenshot captured in `docs/reports/priority_3/p3_3_evidence/p3_3_browser_transition_and_grading.png`.
+- [x] Automated Test Suites & Quality Gates:
+  - Dedicated P3.3 backend pytest: **9/9 passed in 2.20s**.
+  - Full Priority backend regression suite: **69/69 passed in 42.51s**.
+  - Dedicated P3.3 frontend Vitest suite: **4/4 passed in 213ms**.
+  - Full frontend Vitest regression suite: **219/219 passed across 43 suites in 30.14s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit` clean exit code 0).
+
+---
+
+## Priority 3 (P3.2) — Dynamic Karaoke & Animated Captions / Subtitle Styler (Module F & Module I)
+- [x] Forward-Only Schema Migration 0029 (`0029_dynamic_karaoke_and_captions_p3_2.sql`):
+  - Creates `caption_style_presets` table with seeded viral presets (`preset_tiktok_gold`, `preset_clean_white`, `preset_cyber_neon`, `preset_bouncy_pop`).
+  - Verified non-destructive: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Word-Level Timing Conditioning Engine (`word_timing_service.py`):
+  - Enforces 80ms target duration and 40ms absolute floor.
+  - Repairs zero-duration quantization artifacts (1,227 resolved in Visionquest.mkv).
+  - Forward and backward slack borrowing preserves speech bounds without clipping dialogue.
+  - Non-destructive tracking marks conditioned representations with `is_estimated = True` and conditioning reason.
+- [x] True ASS Karaoke & Kinetic Animation Subtitle Engine (`caption_engine.py`):
+  - Generates true ASS karaoke `\k<cs>` and `\kf<cs>` tags.
+  - Kinetic typography transforms: `bounce` with `\fscx120\fscy120`, `pop` with `\fscx135\fscy135`.
+  - Robust ASS override injection sanitization (`sanitize_ass_text`) neutralizes rogue curly braces and backslashes while protecting legitimate newlines (`\N`).
+- [x] Synchronized Subtitle Sidecars (`.srt` and `.vtt`):
+  - Generates valid, monotonic SubRip (`.srt`) and WebVTT (`.vtt`) with cue-level timestamps.
+  - Validated with `OutputValidator.validate_subtitle_sidecar()`.
+- [x] Transcript-to-Timeline Caption Track Service (`caption_service.py`):
+  - Sequence-aware alignment: maps word timestamps to timeline sequence coordinates matching video clip offsets.
+  - Word chunking (2–4 words per line) optimizes visual short-form pacing.
+  - Creates dedicated overlay caption track with violet theme.
+- [x] Split Clip Word Partitioning & Caption Merging:
+  - Splitting a caption clip intelligently partitions words and text between left and right clips.
+  - Merging adjacent caption clips recombines words and updates start/end boundaries cleanly.
+- [x] Caption REST API Endpoints (`backend/app/api/v1/timeline.py`):
+  - `GET /projects/{id}/timeline/captions/presets` returns available style presets.
+  - `POST /projects/{id}/timeline/{id}/captions/generate` generates synchronized caption track.
+  - `POST /projects/{id}/timeline/{id}/captions/merge` merges adjacent caption blocks.
+  - `GET /projects/{id}/timeline/{id}/captions/export?format=srt|vtt` exports sidecars.
+- [x] Universal Hardburned ASS Render Pipeline (`timeline_renderer.py`):
+  - Compiles caption and text clips into `overlay.ass` and passes relative filename to `-vf ass=filename=overlay.ass`.
+  - Publishes accompanying `.srt` and `.vtt` sidecars alongside exported MP4.
+- [x] Frontend Subtitle & Caption Styler UI (`TimelineEditor.tsx`):
+  - Auto Captions toolbar button and `.SRT` / `.VTT` export pills.
+  - Auto Captions Generator Modal with preset cards, source media selector, and words-per-block slider.
+  - Caption track header with Captions icon and `CC` badge; violet caption clips with word count badges (`Xw`).
+  - Subtitle Styler Inspector with preset switcher pills, animation dropdown, 3 color pickers (base, highlight, outline), font size/outline sliders, text editor, and conditioned word timings list.
+  - Live Canvas Karaoke overlay with real-time active word highlighting and kinetic transforms (`bounce`, `pop`).
+- [x] Dedicated Quality Gates & Test Suites:
+  - Dedicated P3.2 backend test suite: **16/16 passed in 2.36s** (`test_p3_2_word_timing.py`, `test_p3_2_caption_engine.py`, `test_p3_2_caption_service.py`).
+  - Full Priority backend regression suite: **60/60 passed across P2.4–P3.2 in 30.23s**.
+  - Dedicated P3.2 frontend Vitest suite: **7/7 passed in 0.33s** (`src/test/p3_2_captions.test.tsx`).
+  - Full frontend Vitest regression suite: **208/208 passed across 41 files in 24.59s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit` clean exit code 0).
+  - Database: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Real Video Acceptance Render on `Visionquest.mkv` (`med_e229ffcd0a54`):
+  - Rendered 15-second portrait sequence with hardburned ASS karaoke subtitles (`tl_ede072e74558`, 5.11 MB).
+  - FFprobe verified: 1080x1920 portrait video, stereo 2.0 audio at 48000 Hz, duration 15.00s.
+  - Null-sink decode test: **100% clean decode with 0 errors**.
+  - Synchronized `.srt` and `.vtt` sidecars validated with 0 errors.
+  - Visual frame extracted at $t=0.92\,\text{s}$ (`p3_2_frame_karaoke_sample.png`, 357 KB) confirming text decodability.
+  - Original source media `D:\videos\Visionquest.mkv` SHA-256 pre/post verified byte-identical (`103826939b02a9c9`).
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified full user journey on `http://127.0.0.1:5173/videos/med_e229ffcd0a54` via browser CDP subagent `ecf60365-25dd-4504-bca6-1948e24d1694`.
+  - Host-verified screenshots captured of Auto Captions modal (`p3_2_captions_modal.png`), caption track (`p3_2_timeline_captions_track.png`), Subtitle Styler Inspector (`p3_2_subtitle_styler_inspector.png`), and live canvas karaoke playback with active word highlight (`p3_2_canvas_karaoke_playback.png`).
+
+---
+
+## Priority 3 (P3.1) — Timeline Multi-Track Advanced Audio Mixing, Ducking & Ripple Operations (Module F & Module I)
+- [x] Forward-Only Schema Migration 0028 (`0028_timeline_audio_mixing_and_ripple_p3_1.sql`):
+  - Adds `volume`, `pan`, `is_solo`, `ducking_enabled`, `ducking_target_db`, and `ducking_source_track_id` to `timeline_tracks`.
+  - Adds `linked_clip_id` and `audio_stream_index` to `timeline_clips`.
+  - Creates `audio_waveform_cache` table with zlib peak caching.
+  - Verified non-destructive: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Multi-Track Audio Volume, Pan & Solo/Mute Engine:
+  - Solo has absolute precedence over mute (DAW standard): soloed tracks play even if their own mute button is set; un-soloed tracks are suppressed.
+  - Track volume gain fader [0.0, 2.0] and pan stereo balance [-1.0, 1.0] applied to audio graph.
+  - Safe channel downmixing with `aresample=48000,aformat=channel_layouts=stereo`: 5.1 surround streams downmix to stereo without channel mismatch or crashes.
+- [x] Audio Fade In & Fade Out Filtergraph Compilation:
+  - Compiles `afade=t=in:st=0:d={dur}` and `afade=t=out:st={start}:d={dur}` into clip filter chains.
+- [x] Sidechain Compression & Dynamic Audio Ducking:
+  - Branches voice trigger track via `asplit=2[a_src_main][a_src_sidechain]`.
+  - Applies `sidechaincompress=threshold=0.08:ratio=4:attack=50:release=300` against background music.
+  - Automatically mixes processed sidechain audio and primary audio with loudness normalization.
+  - Defensive cycle and self ducking validation prevents circular dependencies.
+- [x] Synchronous Linked Video/Audio Clips Engine:
+  - Bidirectional link/unlink (`link_clips`, `unlink_clip`).
+  - Synchronous `move_clip`, `trim_clip`, and `split_clip` across tracks.
+  - Foreign key safe insertion ordering and atomic undo/redo restoration.
+- [x] Multi-Track Ripple Editing Operations:
+  - Ripple delete shifts downstream clips left on all unlocked tracks, closing gaps automatically.
+  - Ripple trim shifts subsequent clips left or right by the boundary trim delta.
+  - Locked tracks (`is_locked = 1`) are strictly protected and never moved.
+  - Atomic undo/redo restores original clip timestamps and positions.
+- [x] Audio Waveform Extraction & Peak Caching:
+  - Bounded 8kHz mono PCM extraction via streaming FFmpeg stdout into SQLite `audio_waveform_cache`.
+  - Normalizes amplitudes to byte arrays compressed with zlib.
+  - Graceful fallback for silent media without audio streams (zero crashes).
+- [x] Interactive UI Components:
+  - Expanded track headers (w-64) with Solo ('S'), Mute ('M'), Vol slider, Pan slider, Ducking toggle, and Pack button.
+  - Ripple mode toggle in control strip, Ripple Del in toolbar, and linked clip indicator badges (🔗).
+  - Inspector Audio Fades (Fade In, Fade Out) and Linked Partner controls.
+  - `AudioWaveformCanvas` rendering interactive amplitude peaks on timeline clips.
+- [x] Quality Gates & Test Verification:
+  - Dedicated P3.1 backend test suite `backend/tests/test_p3_1_audio_mixing.py`: **7/7 passed in 2.78s**.
+  - Priority regression test suite: **44/44 passed across P2.4, P2.5, P2.6, P2.7, P2.8, P3.1 in 26.16s**.
+  - Dedicated P3.1 frontend Vitest suite `frontend/src/test/p3_1_audio_mixing.test.tsx`: **6/6 passed in 1.78s**.
+  - Full frontend regression test suite: **30/30 passed across all milestones in 4.50s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit`).
+  - Database integrity: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Real Multi-Track Video Render with Visionquest.mkv:
+  - Rendered 15-second portrait sequence mixing Visionquest dialogue and ducked background music (`tl_e1225f2bc0a9`).
+  - Output file: `D:\ZezEdit\storage\exports\p3_1_renders\p3_1_ducking_render_output.mp4` (3,686,563 bytes).
+  - FFprobe verified: 1080x1920 portrait video, stereo 2.0 audio at 48000 Hz, duration 15.00s.
+  - Null-sink decode test: **100% clean decode with 0 errors**.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified full user journey on `http://127.0.0.1:5173` via browser CDP subagent `9f1304cb-d6d1-4c6d-af1b-88749c4d0d5a`.
+  - Host-verified screenshots captured of track headers, ripple mode toggle, solo active state, and inspector audio controls.
+
+---
+
+## Priority 2 (P2.8) — Settings, System Diagnostics, Model Management & Production Readiness (Module J)
+- [x] Forward-Only Schema Migration 0027 (`0027_settings_and_model_inventory_p2_8.sql`):
+  - Creates `ollama_model_inventory` table tracking cached local AI models, sizes, parameter counts, quantization, and sync origin.
+  - Creates `system_diagnostics_snapshots` table persisting health telemetry, hardware resources, media tooling versions, and SQLite PRAGMA audits.
+  - Verified non-destructive: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Authoritative Ollama Model Inventory & Tag Sync:
+  - Bounded 2.0s network timeout on `GET /api/tags`; never blocks server startup or UI navigation.
+  - Distinguishes statuses: `connected`, `daemon_unavailable`, `timeout`, and `invalid_response`.
+  - Persists and caches models with age and origin tracking in SQLite; rejects uninstalled models upfront.
+- [x] Asynchronous Model Pull & Streaming Pipeline:
+  - Non-blocking `POST /api/v1/ai-providers/ollama/pull` returning `202 Accepted` with unique `job_id`.
+  - Background worker streams progress layers, bytes, and percentage; thread-safe reentrant lock (`threading.RLock()`).
+  - Safe cancellation stops streaming immediately without corrupting or deleting shared blobs; duplicate pull protection guards against concurrent identical pulls.
+- [x] Host Hardware & Environment Diagnostics:
+  - Collects host CPU architecture, logical/physical cores, CPU usage %, RAM total/available/used, OS platform/version, Python/App version.
+  - FFmpeg & FFprobe binary path, version, and hardware acceleration codec discovery (`h264_qsv`, `h264_nvenc`, `h264_amf`).
+  - 12 managed storage directory diagnostics (`media`, `proxies`, `thumbnails`, `analysis`, `characters`, `timelines`, `shorts`, `exports`, `temp`, `backups`, `logs`, `db`) with containment and no symlinks.
+- [x] SQLite PRAGMA & Database Diagnostics:
+  - Read-only `PRAGMA integrity_check`, `foreign_key_check`, journal mode (`WAL`), foreign keys enabled (`1`), DB and WAL file sizes.
+  - 39 database table row counts calculated and verified; zero secret or credential leakage.
+- [x] Defensive Settings Bounds Validation:
+  - Validates CPU threads [1, 64], memory [512, 131072] MB, proxy resolutions, aspect ratios, video codecs.
+  - Strict URL syntax validation rejecting shell metacharacters and control codes.
+- [x] Database Snapshot Backup & Safe Restore:
+  - Non-blocking online snapshot creation using SQLite backup API with integrity check verification.
+  - Safe restore routine requiring pre-restore safety snapshot and automated rollback on corrupted candidate files.
+- [x] Frontend Diagnostics & Model Management Workspaces:
+  - Unified System Diagnostics tab in `SettingsManager.tsx` rendering Hardware, Media Tooling, 12 Storage Directories, SQLite PRAGMA card, table counts, and Job Queue Telemetry.
+  - Authoritative Model Inventory table and Model Pull Card in `AIProviderManager.tsx` with live daemon sync button, active model selection, offline daemon warning banner, and local-first privacy badge.
+- [x] Quality Gates & Test Verification:
+  - Dedicated P2.8 backend test suite `backend/tests/test_p2_8_settings_and_diagnostics.py`: **8/8 passed in 2.52s**.
+  - Full Priority Backend Regression Suite (`tests/test_p2_*.py`): **37/37 passed in 21.98s**.
+  - Dedicated P2.8 frontend test suite `frontend/src/test/p2_8_settings_and_diagnostics.test.tsx`: **4/4 passed in 0.26s**.
+  - Full frontend Vitest regression suite: **202/202 passed across all 40 test files in 23.51s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit`).
+  - Production build: `npm run build` completed clean (1603 modules transformed in 3.69s).
+  - Database integrity: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified full user journey on `http://127.0.0.1:5173` via browser CDP subagent `4c2c284d-ed34-45c4-8b67-68f3a22ed35b`.
+  - Host-verified screenshots captured of System Diagnostics tab and AI Provider Manager with live daemon sync (`qwen3-vl:4b-instruct`).
+
+---
+
+## Priority 2 (P2.7) — Rendering & Export Pipeline Modernization (Module I)
+- [x] Forward-Only Schema Migration 0026 (`0026_export_batching_and_multi_target_p2_7.sql`):
+  - Creates `export_batches` table tracking batch operations, status, requested targets, and progress.
+  - Extends `exports` table with `batch_id` foreign key and `stream_topology_json` metadata column.
+  - Verified non-destructive: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Multi-Target Parallel Batch Export (9:16, 16:9, 1:1, 4:5):
+  - Renders all 4 standard social aspect ratios concurrently from a single sequence.
+  - Bounded concurrency semaphore (`Semaphore(2)`) prevents Windows CPU thread or memory exhaustion.
+  - Batch progress synchronization aggregates individual render progress into unified batch state.
+- [x] Universal Centered Reframing Geometry Math:
+  - Dynamic crop evaluation calculates floor-even dimensions mod-2 for widescreen sources (e.g. 2.39:1 `Visionquest.mkv`) without distortion or stretching.
+- [x] Cross-Milestone Defensive Contracts:
+  - Preflight validates source physical media existence (`MediaFileMissingError`, HTTP 400, P1.7 alignment).
+  - Preflight validates storage quota limits before encoding (`StorageQuotaExceededError`, HTTP 400/507, P1.9 alignment).
+- [x] 10-Criteria Output Validation Gate & Decodability Verification:
+  - Verifies file existence, non-empty size (>1024 B), mod-2 even dimensions, 2% aspect ratio tolerance, H.264/AAC codecs, duration tolerance, and stream topology extraction.
+  - Executes full bitstream null-sink decode (`ffmpeg -v error -i <file> -f null -`) confirming zero packet corruption or truncated moov atoms.
+- [x] Batch Partial Failure Resilience & Targeted Retry:
+  - Preserves successfully completed target renders when a sibling target fails.
+  - Targeted retry re-renders only failed or cancelled targets without re-encoding succeeded outputs.
+- [x] Complete REST API Router Parity:
+  - Mounts `/multi-target-batch`, `/batches`, `/batches/{id}`, `/batches/{id}/cancel`, `/batches/{id}/retry`, and `/{id}/topology` on `/api/v1/exports`.
+- [x] Modern Export Management UI (Modal & Slide-Over Drawer):
+  - Mounted `MultiTargetExportModal.tsx` and `ExportInspectionDrawer.tsx` in `VideoEditDashboard.tsx`.
+  - Live storage estimation, CRF presets, HTML5 video player, download CTA, validation gate card, and stream topology inspector.
+- [x] Real Video Multi-Target Acceptance on Visionquest.mkv (`med_e229ffcd0a54`):
+  - Rendered candidate `cand_47ab990186bd` (24.82s) into 9:16, 16:9, 1:1, and 4:5 in 85.73s total wall-clock time.
+  - 4/4 outputs passed full bitstream null-sink decode (`frame_9x16.jpg`, `frame_16x9.jpg`, `frame_1x1.jpg`, `frame_4x5.jpg`).
+- [x] Quality Gates & Test Verification:
+  - Dedicated P2.7 backend test suite `backend/tests/test_p2_7_export_pipeline.py`: **6/6 passed in 13.14s**.
+  - Dedicated P2.7 frontend test suite `frontend/src/test/p2_7_export_management.test.tsx`: **4/4 passed in 0.26s**.
+  - Full backend priority regression suite: **41 passed in 55.56s** (zero regressions across P1.7–P2.7).
+  - Full frontend Vitest suite: **198/198 passed across 39 files in 17.03s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit`).
+  - Production build: `npm run build` completed clean in 6.64s.
+  - Database integrity: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified full user journey on `http://127.0.0.1:5173` via browser CDP subagent `0b3cb7e8-b847-43ff-9a34-6d9f7b33accb`.
+  - Host-verified screenshots captured of Multi-Target Export Modal and Export Inspection Drawer.
+
+---
+
+## Priority 2 (P2.6) — Character Extraction Studio & Persistent Character Library (Module H)
+- [x] Forward-Only Schema Migration 0025 (`0025_character_studio_p2_6.sql`):
+  - Adds `stored_file_id TEXT REFERENCES stored_media_files(id) ON DELETE SET NULL` and `source_hash TEXT` to `character_extraction_jobs`.
+  - Creates indexes `idx_char_jobs_stored_file`, `idx_char_jobs_media_asset`, `idx_char_cands_confirmed`, `idx_char_profiles_updated`.
+  - Verified non-destructive: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Decoupled CPU-First Face and Saliency Extraction:
+  - Zero CUDA/GPU hardware requirement; OpenCV Haar cascade face detection with YCrCb skin segmentation and contours fallback.
+  - Bounded frame sampling loop respecting `max_frames: 150` and `max_duration_sec` avoiding long-form video execution timeouts.
+- [x] Spatial-Temporal Clustering & Non-Overlapping Screen Time Math:
+  - Clusters face/saliency observations across sampled frames using bounding box IoU and color histogram Euclidean distance.
+  - Non-overlapping screen time accounting derived strictly from unique timestamps (`len(set(timestamps)) * interval`), preventing multiple detections in a frame from multiplying screen time.
+  - Prominence percentage computed relative to total video duration.
+- [x] Cross-Milestone Defensive Contracts:
+  - P1.7 missing media validation raising `MediaFileMissingError`.
+  - P1.9 storage quota validation raising `StorageQuotaExceededError`.
+  - P1.8 deduplication cache check checking `stored_file_id` and SHA-256 hash to reuse completed jobs unless `force_rerun=True`.
+- [x] Evidence-Linked Dialogue Cues with Mandatory Honesty Disclaimers:
+  - Intersects character observation timestamps with Whisper `transcript_segments`.
+  - Enforces mandatory disclaimer format: `[Tentative Dialogue {st}s-{et}s]: "{text}" (Tentative attribution based on timestamp overlap; Unverified speaker identity)`.
+- [x] Candidate Review Operations & Persistent Character Library:
+  - Rename candidate with automatic card and roster synchronization.
+  - Split selected observations into a new independent candidate.
+  - Merge multiple selected candidates into a primary candidate.
+  - Reject false-positive/spurious candidates.
+  - Confirm candidates into Persistent Character Library (`character_profiles`) with canonical name, bio, tags, and audit logging in `character_review_events`.
+- [x] Standardized JSON Export Payload:
+  - Schema version `2.0.0` payload with character profile metadata, screen time summary, detection metrics, and explicit honesty disclaimer.
+- [x] Complete REST API Router Parity:
+  - Mounts parity endpoints across `/projects/{project_id}/characters/...` and `/media/{media_asset_id}/characters/...` (`/extract`, `/status`, `/candidates`, `/candidates/{id}`, `/confirm`, `/merge`, `/split`, `/reject`, `/library`, `/library/{id}/export`).
+- [x] Frontend Character Studio Workspace:
+  - Mounted in `VideoEditDashboard.tsx` with dedicated "Character Studio" tab.
+  - Candidate roster, prominence badges, thumbnail preview with fallback, observation split modal, confirm modal, persistent library view, and JSON export modal.
+  - Prominent honesty disclaimer banner: *"Character extraction groups recurring visual appearances across video frames. It does not perform biometric facial recognition or identity verification."*
+- [x] Quality Gates & Test Verification:
+  - Dedicated P2.6 backend test suite `backend/tests/test_p2_6_character_studio.py`: **6/6 passed in 5.09s**.
+  - Milestone 10 backend test suite `backend/tests/test_milestone10_character.py`: **4/4 passed in 4.37s**.
+  - Full backend priority regression suite: **125 passed, 1 skipped in 168.61s** (zero regressions across P1.7–P2.6).
+  - Dedicated P2.6 frontend test suite `frontend/src/test/p2_6_character_studio.test.tsx`: **7/7 passed in 0.83s**.
+  - Milestone 10 frontend test suite `frontend/src/test/characters.test.tsx`: **6/6 passed in 0.25s**.
+  - Full frontend Vitest suite: **194/194 passed across 38 files in 14.35s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit`).
+  - Production build: `npm run build` completed clean in 2.74s.
+  - Database integrity: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified full user journey on `http://127.0.0.1:5173/videos/med_e229ffcd0a54` (`Visionquest.mkv`) via browser CDP subagent `4054866a-0f40-46ca-bcfc-0f4a1f0bc9df`.
+  - 7 host-verified screenshots archived in `docs/reports/system_acceptance/screenshots/` and `p2_6_evidence/`:
+    * Candidate Roster: `p2_6_candidate_roster.png`
+    * Inline Renamed Candidate: `p2_6_renamed_candidate.png`
+    * Split Candidate Modal: `p2_6_split_candidate_modal.png`
+    * Confirm to Library Modal: `p2_6_confirm_modal.png`
+    * Character Library View: `p2_6_character_library_view.png`
+    * JSON Export Viewer: `p2_6_json_export_modal.png`
+    * Persistence Across Full Page Reload: `p2_6_persisted_after_reload.png`
+
+---
+
+## Priority 2 (P2.5) — Conversational AI Video Editor & Script-to-Timeline Assembly (Module G)
+- [x] Strict Separation of Planning vs Execution:
+  - AI synthesizes structured Pydantic-validated JSON `EditPlan`.
+  - Creator reviews proposed plan with explanation, operations list, and amber safety warnings.
+  - Deterministic executor applies mutations via `TimelineCommandService` ONLY upon explicit creator approval (`/ai/plans/{id}/approve`).
+  - Zero raw shell or direct filesystem access granted to the AI engine.
+- [x] Dual-Mode Intelligence (Ollama + Deterministic Heuristic Fallback):
+  - Local Ollama invocation (`/api/generate`) with structured JSON grammar (`format: "json"`) and 3.0s timeout safeguard.
+  - Passes complete project context: active tracks, existing clips, current playhead, P2.2 highlight candidates, and speech transcript excerpts.
+  - Deterministic semantic heuristic fallback guarantees 100% functionality in air-gapped, offline, or CPU-only environments.
+- [x] Script-to-Timeline Highlight Teaser Assembly:
+  - Sequences top 2–3 P2.2 highlight candidates gaplessly onto the primary video track.
+  - Automatically appends title overlay on overlay track.
+- [x] Pacing & Silence Trimming:
+  - Detects conversational pauses and dialogue padding from speech transcript segment boundaries (`transcript_segments`) and generates trim or split plans.
+- [x] Clip Manipulation & Text Overlays:
+  - Generates split at playhead, volume/mute adjustments, and `AddTextOverlay` operations on overlay track.
+  - Deletions and track clearing populate prominent amber safety warnings.
+- [x] Informational Q&A with Dialogue Regex:
+  - Answers project state, transcript, and candidate queries without synthesizing unnecessary editing plans.
+  - Word-boundary regex `r'\b(say|speak|speech|said|dialogue|transcript|around)\b'` prevents false positive substring collisions.
+- [x] Reversible Command Layer & Undo/Redo Fidelity:
+  - Approved operations execute through `TimelineCommandService` with `executed_by="ai"`.
+  - Integrates directly into timeline command history with full reversible undo/redo support.
+- [x] Plan Version Lineage & 1-Click Restoration:
+  - Records all generated plans with statuses (`proposed`, `approved`, `rejected`, `executed`, `failed`).
+  - 1-click restore rolls back/applies plan revisions and restores timeline state.
+- [x] REST API Router Parity:
+  - Mounts `/timelines/{id}/ai/conversation`, `/messages`, `/plans/{plan_id}`, `/approve`, `/reject`, `/plans`, and `/restore`.
+- [x] Frontend AI Assistant Drawer & UI:
+  - Switcher between Clip Inspector and AI Assistant tabs.
+  - Quick Suggestion Chips (`✨ Assemble teaser`, `⚡ Tighten pacing`, `✂️ Split at playhead`, `💬 Add text overlay`, `⏱️ Shorten clip`).
+  - Proposed Editing Plan Card with rationale, typed operation badges, amber safety warnings box, and "Approve & Execute" / "Reject" CTA buttons.
+  - Plan Version History drawer with revision badges, status indicators, and "Restore to this version" action.
+- [x] Quality Gates & Test Verification:
+  - Dedicated P2.5 backend test suite `backend/tests/test_p2_5_ai_video_editor.py`: **10/10 passed in 3.38s**.
+  - Dedicated P2.5 frontend test suite `frontend/src/test/p2_5_ai_editor.test.tsx`: **5/5 passed in 0.38s**.
+  - Timeline frontend regression suites: **10/10 passed** (`p2_4_timeline.test.tsx` 4/4, `timeline.test.tsx` 6/6).
+  - Full backend priority regression suite: **115 passed, 1 skipped in 163.22s** (zero regressions across P1.7–P2.5).
+  - Full frontend Vitest suite: **187/187 passed across 37 test files in 16.51s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit`).
+  - Production build: `npm run build` completed clean in 2.89s.
+  - Database integrity: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified full user journey on `http://127.0.0.1:5173` via browser CDP subagent `1f188f3e-111a-48df-bc19-df09892ee999`.
+  - Host-verified screenshots captured:
+    * Proposed Plan Card: `docs/reports/system_acceptance/screenshots/p2_5_proposed_plan_card.png`
+    * Executed Timeline: `docs/reports/system_acceptance/screenshots/p2_5_executed_timeline.png`
+    * Version History Drawer: `docs/reports/system_acceptance/screenshots/p2_5_plan_version_history_drawer.png`
+
+---
+
+## Priority 2 (P2.4) — Interactive Timeline & Clip Sequencing Editor
+- [x] Schema Migration 0024 (`0024_timeline_editor_enhancements.sql`):
+  - Adds `candidate_id TEXT REFERENCES shorts_candidates(id) ON DELETE SET NULL` to `timeline_clips` with index `idx_timeline_clips_candidate_id`.
+  - Adds `timeline_id TEXT REFERENCES timelines(id) ON DELETE SET NULL` to `exports` with index `idx_exports_timeline_id`.
+  - Forward-only, non-destructive migration; verified clean with `PRAGMA integrity_check = ['ok']` and `PRAGMA foreign_key_check = []`.
+- [x] Timeline Candidate Ingestion Service & Ripple Reordering:
+  - `add_candidate_clip` and `add_candidates_batch` seamlessly sequence P2.2 highlight candidate moments to timeline tracks.
+  - `reorder_clips` dynamically recalculates timeline start positions with gapless ripple shifting while preserving trim ranges.
+  - Reversible sequence manipulation with persistent undo/redo history.
+- [x] Pre-Export Sequence Validation Service:
+  - `validate_sequence` verifies physical media presence, timestamp order (`source_in < source_out`), boundary bounds, and gap detection.
+  - Returns structured `TimelineValidationResult` with sequence metrics and error details.
+- [x] Authoritative Multi-Clip Timeline FFmpeg Renderer:
+  - Compiles PTS time-shifted overlay filtergraph (`setpts=PTS-STARTPTS+({timeline_start}/TB)` with `eof_action=pass`).
+  - Implements 9:16 portrait reframing math with floor-even centering and stereo AAC audio mixing.
+  - Multi-clip timeline render verified on `Visionquest.mkv` (2 clips, 12.0s, 6.29 MB, 1080x1920 portrait, 0 bitstream decode errors).
+- [x] REST API Router Parity:
+  - Mounts `/timelines/{id}/clips/from-candidate`, `/from-candidates`, `/reorder`, and `/validate`.
+- [x] Frontend Video Edit Dashboard Integration:
+  - Adds dedicated "Timeline Editor" header tab alongside "Generated Shorts" and "Generated Videos".
+  - Adds "+ Timeline" action button on candidate cards in "Generated Shorts".
+  - Adds "Add Selected to Timeline (N)" action button in batch selection action bar.
+  - Memoized `currentProject` with `useMemo` preventing infinite reload loops.
+- [x] Frontend Timeline Editor Workspace:
+  - Embeds HTML5 video preview element with `/api/v1/media/{id}/stream`, 9:16 portrait canvas, time ruler, and transport controls.
+  - Interactive "Add Highlights" modal with single and batch addition.
+  - Interactive "Sequence Validation & Export Readiness" modal with sequence breakdown table.
+  - Inspector tab surfaces "Clip Sequencing" panel with "Move Left" / "Move Right" buttons and Source In / Source Out trimming inputs.
+- [x] Quality Gates & Test Verification:
+  - Dedicated P2.4 backend test suite `backend/tests/test_p2_4_interactive_timeline.py`: **7/7 passed in 2.27s**.
+  - Dedicated P2.4 frontend test suite `frontend/src/test/p2_4_timeline.test.tsx`: **4/4 passed**.
+  - Full backend priority regression suite: **105 passed, 1 skipped** (zero regressions across P1.7, P1.8, P1.9, P2.1, P2.2, P2.3, P2.4).
+  - Full frontend Vitest suite: **182/182 passed across 36 test files in 16.00s**.
+  - TypeScript: **0 errors** (`npx tsc --noEmit`).
+  - Production build: `npm run build` completed clean in 3.18s.
+  - Database integrity: `PRAGMA integrity_check = ['ok']`, `PRAGMA foreign_key_check = []`.
+- [x] Real Browser CDP Live Acceptance Verification:
+  - Verified full end-to-end user journey against `http://127.0.0.1:5173` via browser CDP subagent `b81b5bf4-a6a8-4f06-8e13-6a98736b0133`.
+  - Evidence screenshots saved in `docs/reports/system_acceptance/screenshots/` and `p2_4_evidence/`.
+
+---
+
 ## Priority 2 (P2.3) — Smart Reframing, Subject Tracking & Portrait Composition
 - [x] Mathematical Parity between Interactive Crop Preview and FFmpeg Render:
   - Exact crop dimension calculation `calculate_crop_dimensions(width, height, aspect_ratio)` with integer floor even rounding (`round_to_even`).

@@ -360,37 +360,21 @@ class HighlightDiscoveryEngine:
             "updated_at": row["updated_at"],
         }
 
-    def _fetch_cached_candidates(
+    def _fetch_candidates_by_run_id(
         self,
         conn: sqlite3.Connection,
-        project_id: str,
-        media_asset_id: str,
-        analysis_run_id: str,
-        creative_direction: str,
+        generation_run_id: str,
         min_score: float = 0.0,
         target_clip_count: Optional[int] = None,
     ) -> Optional[List[Dict[str, Any]]]:
-        """Fetch previously generated candidates if the source analysis and creative direction match."""
-        run_row = conn.execute(
-            """
-            SELECT id, creative_direction FROM candidate_generation_runs
-            WHERE media_asset_id = ? AND analysis_run_id = ? AND creative_direction = ? AND status = 'completed'
-            ORDER BY created_at DESC LIMIT 1
-            """,
-            (media_asset_id, analysis_run_id, creative_direction),
-        ).fetchone()
-
-        if not run_row:
-            return None
-
-        gen_run_id = run_row["id"]
+        """Fetch candidates associated with a specific generation run ID."""
         rows = conn.execute(
             """
             SELECT * FROM shorts_candidates
             WHERE generation_run_id = ?
             ORDER BY CASE WHEN rank_position IS NOT NULL THEN rank_position ELSE 999999 END ASC, quality_score DESC, start_time ASC
             """,
-            (gen_run_id,),
+            (generation_run_id,),
         ).fetchall()
 
         if not rows:
@@ -411,6 +395,40 @@ class HighlightDiscoveryEngine:
 
         return candidates
 
+    def _fetch_cached_candidates(
+        self,
+        conn: sqlite3.Connection,
+        project_id: str,
+        media_asset_id: str,
+        analysis_run_id: str,
+        creative_direction: str,
+        aspect_ratio: Optional[str] = None,
+        min_score: float = 0.0,
+        target_clip_count: Optional[int] = None,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Fetch previously generated candidates if the source analysis, creative direction, and aspect ratio match."""
+        query = """
+            SELECT id, creative_direction, aspect_ratio FROM candidate_generation_runs
+            WHERE media_asset_id = ? AND analysis_run_id = ? AND creative_direction = ? AND status = 'completed'
+        """
+        params: List[Any] = [media_asset_id, analysis_run_id, creative_direction]
+        if aspect_ratio:
+            query += " AND aspect_ratio = ?"
+            params.append(aspect_ratio)
+        query += " ORDER BY created_at DESC LIMIT 1"
+
+        run_row = conn.execute(query, tuple(params)).fetchone()
+
+        if not run_row:
+            return None
+
+        return self._fetch_candidates_by_run_id(
+            conn=conn,
+            generation_run_id=run_row["id"],
+            min_score=min_score,
+            target_clip_count=target_clip_count,
+        )
+
     def discover_highlights(
         self,
         project_id: str,
@@ -429,7 +447,7 @@ class HighlightDiscoveryEngine:
         duration_preference: str = "ai_best_duration",
         novelty_mode: str = "strict",
         generation_type: Optional[str] = None,
-        force_rediscovery: bool = False,
+        force_rediscovery: Optional[bool] = None,
         custom_weights: Optional[Dict[str, float]] = None,
         min_score: float = 0.0,
         min_separation_seconds: float = 0.0,
@@ -499,20 +517,74 @@ class HighlightDiscoveryEngine:
                 if not run_row or run_row["status"] != "completed":
                     raise ProcessingError(f"Analysis run '{analysis_run_id}' is not in completed state.")
 
-            # Fast Cache Check: Re-use candidates when analysis is unchanged and force_rediscovery is False
-            if (
+            # Load persistent novelty history for this asset early
+            history_rows = conn.execute(
+                """
+                SELECT id, start_time, end_time, duration, creative_direction, aspect_ratio, score, title
+                FROM media_generated_clips_history
+                WHERE media_asset_id = ?
+                ORDER BY created_at ASC
+                """,
+                (media_asset_id,),
+            ).fetchall()
+            history_clips = [dict(r) for r in history_rows]
+
+            # 2a. Job Retry Check: If this exact job_id was already executed and completed, return its candidates
+            if job_id and not force_rediscovery:
+                job_run = conn.execute(
+                    """
+                    SELECT id FROM candidate_generation_runs
+                    WHERE job_id = ? AND status = 'completed'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (job_id,),
+                ).fetchone()
+                if job_run:
+                    cached_job = self._fetch_candidates_by_run_id(
+                        conn=conn,
+                        generation_run_id=job_run["id"],
+                        min_score=min_score,
+                        target_clip_count=target_clip_count,
+                    )
+                    if cached_job:
+                        logger.info(
+                            "Returning %d cached candidates for already-completed job %s (asset %s)",
+                            len(cached_job), job_id, media_asset_id
+                        )
+                        return cached_job
+
+            # 2b. Subsequent "Generate More" vs Cache Decision:
+            # - Explicit flags (is_generate_more=True, generation_type="generate_more") require fresh non-repeating candidates.
+            # - When prior clip history exists and caller omitted force_rediscovery (force_rediscovery is None),
+            #   subsequent discovery is semantically a "Generate More" batch governed by the novelty ledger.
+            # - When force_rediscovery is explicitly False (or no history exists yet), fast cache retrieval is permitted.
+            has_history = len(history_clips) > 0
+            if is_generate_more or generation_type == "generate_more":
+                is_more = True
+                if not generation_type:
+                    generation_type = "generate_more"
+            elif has_history and force_rediscovery is None:
+                is_more = True
+                if not generation_type:
+                    generation_type = "generate_more"
+            else:
+                is_more = False
+
+            can_cache = (
                 not force_rediscovery
-                and not is_generate_more
+                and not is_more
                 and not selected_scene_ids
                 and not excluded_scene_ids
                 and not custom_weights
-            ):
+            )
+            if can_cache:
                 cached = self._fetch_cached_candidates(
                     conn=conn,
                     project_id=project_id,
                     media_asset_id=media_asset_id,
                     analysis_run_id=analysis_run_id,
                     creative_direction=creative_direction,
+                    aspect_ratio=aspect_ratio,
                     min_score=min_score,
                     target_clip_count=target_clip_count,
                 )
@@ -571,18 +643,6 @@ class HighlightDiscoveryEngine:
             ).fetchone()
             audio_data = dict(audio_feat) if audio_feat else None
 
-            # Load persistent novelty history for this asset
-            history_rows = conn.execute(
-                """
-                SELECT id, start_time, end_time, duration, creative_direction, aspect_ratio, score, title
-                FROM media_generated_clips_history
-                WHERE media_asset_id = ?
-                ORDER BY created_at ASC
-                """,
-                (media_asset_id,),
-            ).fetchall()
-            history_clips = [dict(r) for r in history_rows]
-
         # Resolve target clip count (AI Recommended if not explicitly passed)
         if target_clip_count is None or target_clip_count <= 0:
             base_clips = max(1, int(media_duration / 60.0))
@@ -594,7 +654,7 @@ class HighlightDiscoveryEngine:
             logger.info("AI Recommended clip count for %s: %d", media_asset_id, target_clip_count)
 
         if not generation_type:
-            generation_type = "generate_more" if (is_generate_more or len(history_clips) > 0) else "initial"
+            generation_type = "generate_more" if is_more else "initial"
 
         logger.info(
             "Loaded analysis for asset %s: %d segments, %d turns, %d scenes, %d observations, %d history clips (mode=%s, gen_type=%s, target=%d)",
@@ -1592,6 +1652,42 @@ class HighlightDiscoveryEngine:
         results: List[Dict[str, Any]] = []
 
         with sqlite_session(self.db_path) as conn:
+            # Concurrency guard: Re-fetch latest history from DB inside the write transaction
+            # to prevent concurrent generation runs from accepting overlapping intervals.
+            latest_history = conn.execute(
+                """
+                SELECT id, start_time, end_time, duration, creative_direction, aspect_ratio, score, title, generation_run_id
+                FROM media_generated_clips_history
+                WHERE media_asset_id = ?
+                """,
+                (media_asset_id,),
+            ).fetchall()
+            latest_history_clips = [dict(r) for r in latest_history]
+
+            effective_candidates: List[GeneratedCandidate] = []
+            concurrent_exclusions = 0
+            for cand in candidates:
+                conflict = False
+                for h in latest_history_clips:
+                    if h.get("generation_run_id") == generation_run_id:
+                        continue
+                    if abs(cand.start_time - h["start_time"]) < 2.5 and abs(cand.end_time - h["end_time"]) < 2.5:
+                        conflict = True
+                        break
+                    tiou, cand_ratio, hist_ratio = self._compute_temporal_overlap(
+                        cand.start_time, cand.end_time, h["start_time"], h["end_time"]
+                    )
+                    if tiou >= 0.50 or cand_ratio >= 0.60 or hist_ratio >= 0.60:
+                        conflict = True
+                        break
+                if conflict:
+                    concurrent_exclusions += 1
+                else:
+                    effective_candidates.append(cand)
+
+            candidates_selected = len(effective_candidates)
+            novelty_exclusions += concurrent_exclusions
+
             # 1. Record candidate generation run
             effective_weights = dict(custom_weights) if custom_weights else dict(
                 DEFAULT_SIGNAL_WEIGHTS.get(creative_direction, DEFAULT_SIGNAL_WEIGHTS["best_overall"])
@@ -1635,7 +1731,7 @@ class HighlightDiscoveryEngine:
             )
 
             # 2. Record selected candidates and clip history
-            for cand in candidates:
+            for cand in effective_candidates:
                 b = cand.score_breakdown
                 g = cand.gate_result
 

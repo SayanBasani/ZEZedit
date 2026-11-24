@@ -10,9 +10,17 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError, NotFoundError, ProcessingError, ValidationError
+from app.core.errors import AppError, MediaFileMissingError, NotFoundError, ProcessingError, StorageQuotaExceededError, ValidationError
 from app.core.storage import StorageLayout
-from app.models.export import AudioConfig, CaptionConfig, ExportPreset, RenderExportRequest
+from app.models.export import (
+    AudioConfig,
+    CaptionConfig,
+    ExportBatchItem,
+    ExportBatchRecord,
+    ExportPreset,
+    MultiTargetExportRequest,
+    RenderExportRequest,
+)
 from app.services.export_service import ExportService
 from pydantic import BaseModel, Field
 
@@ -89,11 +97,99 @@ def create_export_render_job(
             # Dispatch to background task worker
             background_tasks.add_task(service.execute_render_job, job_id)
             return res
-    except (NotFoundError, ValidationError) as exc:
+    except (NotFoundError, ValidationError, MediaFileMissingError, StorageQuotaExceededError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc))
     except Exception as exc:
         logger.error("Failed to enqueue export render: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+# -----------------------------------------------------------------------------
+# Multi-Target Export Batching (P2.7)
+# -----------------------------------------------------------------------------
+
+@router.post("/multi-target-batch", response_model=ExportBatchRecord)
+def create_multi_target_batch(
+    project_id: str,
+    payload: MultiTargetExportRequest,
+    run_synchronously: bool = Query(False, description="Run all targets synchronously in-thread"),
+    service: ExportService = Depends(get_export_service),
+):
+    """Submit a multi-target batch export across 9:16, 16:9, 1:1, 4:5 with bounded concurrency."""
+    try:
+        batch = service.submit_multi_target_batch(
+            project_id=project_id,
+            request=payload,
+            auto_dispatch=not run_synchronously,
+        )
+        if run_synchronously:
+            service._execute_multi_target_batch(batch.id)
+            batch = service.get_export_batch(project_id, batch.id)
+        return batch
+    except (NotFoundError, ValidationError, MediaFileMissingError, StorageQuotaExceededError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    except Exception as exc:
+        logger.error("Failed to submit multi-target batch: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/batches", response_model=List[ExportBatchRecord])
+def list_export_batches(
+    project_id: str,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    service: ExportService = Depends(get_export_service),
+):
+    """List all multi-target export batches for a project."""
+    return service.list_export_batches(project_id, limit=limit, offset=offset)
+
+
+@router.get("/batches/{batch_id}", response_model=ExportBatchRecord)
+def get_export_batch_details(
+    project_id: str,
+    batch_id: str,
+    service: ExportService = Depends(get_export_service),
+):
+    """Get status, item progress, and validation details for a specific batch."""
+    try:
+        return service.get_export_batch(project_id, batch_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/batches/{batch_id}/cancel")
+def cancel_export_batch(
+    project_id: str,
+    batch_id: str,
+    service: ExportService = Depends(get_export_service),
+):
+    """Cancel an active export batch."""
+    try:
+        return service.cancel_export_batch(project_id, batch_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/batches/{batch_id}/retry", response_model=ExportBatchRecord)
+def retry_export_batch(
+    project_id: str,
+    batch_id: str,
+    run_synchronously: bool = Query(False),
+    service: ExportService = Depends(get_export_service),
+):
+    """Retry only failed items in an export batch."""
+    try:
+        batch = service.retry_export_batch(project_id, batch_id, auto_dispatch=not run_synchronously)
+        if run_synchronously:
+            service._execute_multi_target_batch(batch_id)
+            batch = service.get_export_batch(project_id, batch_id)
+        return batch
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/batch", response_model=BatchExportResponse)
@@ -187,6 +283,8 @@ def list_exports(
     project_id: str,
     candidate_id: Optional[str] = Query(None),
     media_asset_id: Optional[str] = Query(None),
+    timeline_id: Optional[str] = Query(None),
+    batch_id: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     aspect_ratio: Optional[str] = Query(None),
@@ -195,11 +293,13 @@ def list_exports(
     offset: int = Query(0, ge=0),
     service: ExportService = Depends(get_export_service),
 ):
-    """List exports for a project, optionally filtered by candidate, media asset, search query, status, and aspect ratio."""
+    """List exports for a project, optionally filtered by candidate, media asset, timeline, batch, search query, status, and aspect ratio."""
     exports = service.list_exports(
         project_id=project_id,
         candidate_id=candidate_id,
         media_asset_id=media_asset_id,
+        timeline_id=timeline_id,
+        batch_id=batch_id,
         search=search,
         status=status,
         aspect_ratio=aspect_ratio,
@@ -211,6 +311,8 @@ def list_exports(
         project_id=project_id,
         candidate_id=candidate_id,
         media_asset_id=media_asset_id,
+        timeline_id=timeline_id,
+        batch_id=batch_id,
         search=search,
         status=status,
         aspect_ratio=aspect_ratio,
@@ -234,6 +336,31 @@ def get_export_details(
     try:
         exp = service.get_export(project_id=project_id, export_id=export_id)
         return exp.__dict__
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/{export_id}/topology")
+def get_export_topology(
+    project_id: str,
+    export_id: str,
+    service: ExportService = Depends(get_export_service),
+):
+    """Get detailed stream topology (video/audio codecs, resolution, fps, sample rate, layout) for an export."""
+    try:
+        exp = service.get_export(project_id, export_id)
+        top = exp.stream_topology or {}
+        if not top and exp.output_path and Path(exp.output_path).exists():
+            val = service.validator.validate_export(
+                file_path=Path(exp.output_path),
+                expected_duration=exp.duration_seconds,
+                expected_width=exp.target_width,
+                expected_height=exp.target_height,
+                expected_video_codec=exp.video_codec,
+                expected_audio_codec=exp.audio_codec,
+            )
+            top = val.stream_topology or {}
+        return top
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 

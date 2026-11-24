@@ -13,12 +13,14 @@ import {
   FileText,
   Film,
   HardDrive,
+  Info,
   Layers,
   Loader2,
   Maximize2,
   Mic,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Scissors,
@@ -36,7 +38,10 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import { GenerateShortModal, GenerateShortsModalConfig } from './GenerateShortModal';
+import { TimelineEditor } from '../timeline/TimelineEditor';
 import {
+  addCandidateToTimeline,
+  addCandidatesBatchToTimeline,
   cancelJob,
   deleteCandidate,
   deleteExport,
@@ -53,6 +58,7 @@ import {
   fetchMediaAsset,
   fetchMediaHighlights,
   fetchProjectExports,
+  fetchTimeline,
   generateMoreHighlights,
   getExportDownloadUrl,
   getExportVideoUrl,
@@ -64,6 +70,7 @@ import {
   startMediaAnalysis,
   submitBatchExport,
   submitExportRender,
+  submitMultiTargetBatch,
   updateCandidate,
 } from '../../services/apiClient';
 import {
@@ -78,15 +85,20 @@ import {
   DiscoverHighlightsOptions,
   NoveltyHistoryResponse,
 } from '../../types/highlights';
-import { ExportItem } from '../../types/exports';
-import { JobItem, MediaAssetItem } from '../../types/projects';
+import { ExportItem, MultiTargetExportPayload } from '../../types/exports';
+import { JobItem, MediaAssetItem, ProjectItem } from '../../types/projects';
 import { CandidateClipEditorModal } from '../studio/CandidateClipEditorModal';
 import { MediaRelinkModal } from '../media/MediaRelinkModal';
+import { CharacterStudio } from '../characters/CharacterStudio';
+import { ExportInspectionDrawer } from '../exports/ExportInspectionDrawer';
+import { MultiTargetExportModal } from '../exports/MultiTargetExportModal';
 
 export type VideoDashboardTab =
   | 'home'
   | 'short_generator'
   | 'generated_shorts'
+  | 'timeline'
+  | 'characters'
   | 'rendered_videos'
   | 'scripts'
   | 'frames'
@@ -161,6 +173,9 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(new Set());
   const [batchExporting, setBatchExporting] = useState<boolean>(false);
   const [activePreviewVideo, setActivePreviewVideo] = useState<ExportItem | null>(null);
+  const [inspectingExport, setInspectingExport] = useState<ExportItem | null>(null);
+  const [isMultiTargetModalOpen, setIsMultiTargetModalOpen] = useState(false);
+  const [multiTargetCandidate, setMultiTargetCandidate] = useState<CandidateItem | null>(null);
 
   // Generate Short Modal State
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState<boolean>(false);
@@ -182,6 +197,19 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   // Scalable Video Library Filter, Search & Pagination State
   const [videoSearch, setVideoSearch] = useState<string>('');
   const [videoAspectRatioFilter, setVideoAspectRatioFilter] = useState<'all' | '9:16' | '1:1' | '16:9'>('all');
+
+  const timelineProject = useMemo<ProjectItem>(() => ({
+    id: asset?.project_id || projectId || 'default',
+    name: asset?.original_filename ? `Sequence - ${asset.original_filename}` : 'Project Sequence',
+    description: '',
+    status: 'active',
+    storage_subdir: asset?.project_id || projectId || 'default',
+    project_config: {},
+    last_opened_at: null,
+    archived_at: null,
+    created_at: asset?.created_at || new Date().toISOString(),
+    updated_at: asset?.updated_at || new Date().toISOString(),
+  }), [asset?.project_id, asset?.original_filename, asset?.created_at, asset?.updated_at, projectId]);
   const [videoStatusFilter, setVideoStatusFilter] = useState<'all' | 'completed' | 'rendering' | 'failed'>('all');
   const [videoSortBy, setVideoSortBy] = useState<'newest' | 'oldest' | 'duration_desc' | 'duration_asc' | 'title'>('newest');
   const [videoPage, setVideoPage] = useState<number>(1);
@@ -645,6 +673,59 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     }
   };
 
+  // Submit Multi-Target Batch (P2.7)
+  const handleMultiTargetBatchSubmit = async (payload: MultiTargetExportPayload) => {
+    const effPid = asset?.project_id || projectId || 'default';
+    try {
+      const batch = await submitMultiTargetBatch(effPid, payload);
+      setIsMultiTargetModalOpen(false);
+      setMultiTargetCandidate(null);
+      setExportSuccessToast(`Submitted multi-target batch "${batch.title}" (${batch.total_targets} formats)! Rendering in progress.`);
+      setTimeout(() => setExportSuccessToast(null), 6000);
+      await loadIntelligenceData();
+      setActiveTab('rendered_videos');
+    } catch (err: any) {
+      alert(`Multi-target export error: ${err.message || 'Failed to submit batch'}`);
+    }
+  };
+
+  // Add highlight candidate to interactive timeline sequence
+  const [addingToTimeline, setAddingToTimeline] = useState(false);
+
+  const handleAddToTimeline = async (cand: CandidateItem) => {
+    const effPid = asset?.project_id || projectId || 'default';
+    try {
+      setAddingToTimeline(true);
+      const tl = await fetchTimeline(effPid);
+      await addCandidateToTimeline(effPid, tl.id, { candidate_id: cand.id });
+      setExportSuccessToast(`Added "${cand.suggested_title || cand.title || 'Highlight'}" to Timeline sequence!`);
+      setTimeout(() => setExportSuccessToast(null), 5000);
+    } catch (err: any) {
+      alert(`Failed to add clip to timeline: ${err.message || 'Unknown error'}`);
+    } finally {
+      setAddingToTimeline(false);
+    }
+  };
+
+  const handleBatchAddToTimeline = async () => {
+    if (selectedCandidateIds.size === 0) return;
+    const effPid = asset?.project_id || projectId || 'default';
+    try {
+      setAddingToTimeline(true);
+      const tl = await fetchTimeline(effPid);
+      const cids = Array.from(selectedCandidateIds);
+      await addCandidatesBatchToTimeline(effPid, tl.id, { candidate_ids: cids, auto_sequence: true });
+      setExportSuccessToast(`Added ${cids.length} clips to Timeline sequence!`);
+      setTimeout(() => setExportSuccessToast(null), 5000);
+      setSelectedCandidateIds(new Set());
+      setActiveTab('timeline');
+    } catch (err: any) {
+      alert(`Failed to batch add clips to timeline: ${err.message || 'Unknown error'}`);
+    } finally {
+      setAddingToTimeline(false);
+    }
+  };
+
   // Toggle single candidate selection for batch export
   const toggleCandidateSelect = (candId: string) => {
     setSelectedCandidateIds((prev) => {
@@ -1037,6 +1118,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               {[
                 { id: 'home', label: 'Home' },
                 { id: 'generated_shorts', label: `Generated Shorts (${candidates.length})` },
+                { id: 'timeline', label: 'Timeline Editor' },
+                { id: 'characters', label: 'Character Studio' },
                 { id: 'rendered_videos', label: renderedVideosLabel },
                 { id: 'scripts', label: `Generated Scripts (${synthesizedScripts.length})` },
                 { id: 'frames', label: 'Analyzed Frames' },
@@ -1485,6 +1568,17 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
                 <div className="flex items-center gap-2">
                   <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-xs px-3 text-amber-300 border-amber-500/40 hover:bg-amber-500/10"
+                    disabled={selectedCandidateIds.size === 0 || addingToTimeline}
+                    isLoading={addingToTimeline}
+                    onClick={handleBatchAddToTimeline}
+                    leftIcon={<Sliders className="w-3.5 h-3.5" />}
+                  >
+                    Add Selected to Timeline ({selectedCandidateIds.size})
+                  </Button>
+                  <Button
                     variant="primary"
                     size="sm"
                     className="text-xs px-4"
@@ -1615,6 +1709,29 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                       {/* Candidate Actions: Edit Clip & Export */}
                       <div className="p-3 bg-surface-subtle border-t border-border flex items-center gap-2">
                         <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-xs px-2.5 text-amber-300 hover:bg-amber-500/10 border border-amber-500/20"
+                          title="Add to Interactive Timeline Sequence"
+                          onClick={() => handleAddToTimeline(cand)}
+                          leftIcon={<Plus className="w-3.5 h-3.5" />}
+                        >
+                          + Timeline
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-xs px-2.5 text-indigo-300 hover:bg-indigo-500/10 border border-indigo-500/20"
+                          title="Multi-Target Batch Export (9:16, 16:9, 1:1, 4:5)"
+                          onClick={() => {
+                            setMultiTargetCandidate(cand);
+                            setIsMultiTargetModalOpen(true);
+                          }}
+                          leftIcon={<Sparkles className="w-3.5 h-3.5" />}
+                        >
+                          + Multi-Target
+                        </Button>
+                        <Button
                           variant="outline"
                           size="sm"
                           className="flex-1 text-xs"
@@ -1667,6 +1784,26 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
           </div>
         )}
 
+        {/* TAB: INTERACTIVE TIMELINE & CLIP SEQUENCING EDITOR (P2.4) */}
+        {activeTab === 'timeline' && (
+          <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
+            <TimelineEditor
+              currentProject={timelineProject}
+            />
+          </div>
+        )}
+
+        {/* TAB: CHARACTER EXTRACTION STUDIO & LIBRARY (P2.6 / Module H) */}
+        {activeTab === 'characters' && (
+          <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
+            <CharacterStudio
+              projectId={projectId}
+              mediaAssetId={assetId}
+              mediaAssets={asset ? [asset] : []}
+            />
+          </div>
+        )}
+
         {/* TAB 4: GENERATED VIDEOS LIBRARY (INLINE PLAYBACK, CONTROLS, SCALABLE SEARCH & FILTER) */}
         {activeTab === 'rendered_videos' && (
           <div className="max-w-6xl mx-auto space-y-5">
@@ -1694,6 +1831,18 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                     {isBatchRenderingMissing ? 'Rendering...' : `Render Missing (${candidatesEligibleForBatchRender.length})`}
                   </Button>
                 )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-xs text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10"
+                  onClick={() => {
+                    setMultiTargetCandidate(null);
+                    setIsMultiTargetModalOpen(true);
+                  }}
+                  leftIcon={<Layers className="w-3.5 h-3.5" />}
+                >
+                  Multi-Target Export
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -2032,6 +2181,17 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                             >
                               <Download className="w-3.5 h-3.5" />
                             </a>
+
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-xs text-text-muted hover:text-text-primary px-2"
+                              onClick={() => setInspectingExport(video)}
+                              title="Inspect Stream Topology & Quality Gates"
+                              aria-label="Inspect Stream Topology & Quality Gates"
+                            >
+                              <Info className="w-3.5 h-3.5" />
+                            </Button>
                           </>
                         )}
 
@@ -2640,9 +2800,13 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                       </div>
                       <div className="py-2 flex justify-between items-center">
                         <span className="text-text-secondary">Deep Vision Model Frames</span>
-                        <span className="font-mono text-emerald-400 font-medium">
-                          {cov?.vision_model_analyzed_frames_count ?? (scenes.length > 0 ? Math.min(15, scenes.length) : '—')} frames ({cov?.semantic_coverage_pct ?? '—'}% semantic)
-                        </span>
+                        {cov?.is_fallback_mode ? (
+                          <span className="font-mono text-amber-400 font-medium">0 frames (Heuristic Fallback Active)</span>
+                        ) : (
+                          <span className="font-mono text-emerald-400 font-medium">
+                            {cov?.vision_model_analyzed_frames_count ?? (scenes.length > 0 ? Math.min(15, scenes.length) : '—')} frames ({cov?.semantic_coverage_pct ?? '—'}% semantic)
+                          </span>
+                        )}
                       </div>
                       <div className="py-2 flex justify-between items-center">
                         <span className="text-text-secondary">Local CPU CV Frames</span>
@@ -2684,7 +2848,9 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                         </div>
                         <div className="flex justify-between">
                           <span className="text-text-muted">Vision Understanding:</span>
-                          <span className="text-text-primary">ollama/qwen3-vl:4b-instruct</span>
+                          <span className={cov?.is_fallback_mode ? "text-amber-400 font-semibold" : "text-text-primary"}>
+                            {cov?.models?.vision || (cov?.is_fallback_mode ? 'Deterministic Heuristics (OpenCV / CPU Fallback)' : 'ollama/qwen3-vl:4b-instruct')}
+                          </span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-text-muted">Subject Tracking:</span>
@@ -2968,6 +3134,32 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         asset={asset}
         projectId={projectId}
         onSuccess={handleRelinkSuccess}
+      />
+
+      {/* Export Inspection Drawer (P2.7) */}
+      <ExportInspectionDrawer
+        isOpen={!!inspectingExport}
+        onClose={() => setInspectingExport(null)}
+        exportItem={inspectingExport}
+        projectId={asset?.project_id || projectId || 'default'}
+        onRetry={(item) => handleRetryRender(item)}
+      />
+
+      {/* Multi-Target Export Modal (P2.7) */}
+      <MultiTargetExportModal
+        isOpen={isMultiTargetModalOpen}
+        onClose={() => {
+          setIsMultiTargetModalOpen(false);
+          setMultiTargetCandidate(null);
+        }}
+        onSubmit={handleMultiTargetBatchSubmit}
+        candidateId={multiTargetCandidate?.id}
+        defaultTitle={multiTargetCandidate?.suggested_title || multiTargetCandidate?.title || 'Multi-Target Export'}
+        videoDuration={
+          multiTargetCandidate
+            ? multiTargetCandidate.end_time - multiTargetCandidate.start_time
+            : 15
+        }
       />
     </div>
   );

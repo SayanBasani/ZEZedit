@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   Download,
   Edit2,
@@ -21,15 +22,24 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import {
   confirmCharacterCandidate,
+  confirmMediaCharacterCandidate,
   detachCharacterObservation,
   exportCharacterJson,
+  exportMediaCharacterJson,
   getCharacterCandidates,
   getCharacterLibrary,
+  getMediaCharacterCandidates,
+  getMediaCharacterLibrary,
   mergeCharacterCandidates,
+  mergeMediaCharacterCandidates,
   rejectCharacterCandidate,
+  rejectMediaCharacterCandidate,
   renameCharacterCandidate,
+  renameMediaCharacterCandidate,
   runCharacterExtraction,
+  runMediaCharacterExtraction,
   splitCharacterCandidate,
+  splitMediaCharacterCandidate,
 } from '../../services/apiClient';
 import {
   CharacterCandidate,
@@ -39,19 +49,24 @@ import {
 import { MediaAssetItem } from '../../types/projects';
 
 interface CharacterStudioProps {
-  projectId: string;
+  projectId?: string;
+  mediaAssetId?: string;
   mediaAssets?: MediaAssetItem[];
+  onBack?: () => void;
 }
 
 export const CharacterStudio: React.FC<CharacterStudioProps> = ({
-  projectId,
+  projectId = 'default',
+  mediaAssetId,
   mediaAssets = [],
+  onBack,
 }) => {
   const [activeTab, setActiveTab] = useState<'review' | 'library'>('review');
   const [selectedMediaId, setSelectedMediaId] = useState<string>(
-    mediaAssets[0]?.id || ''
+    mediaAssetId || mediaAssets[0]?.id || ''
   );
   const [sampleInterval, setSampleInterval] = useState<number>(1.0);
+  const [forceRerun, setForceRerun] = useState<boolean>(false);
   const [candidates, setCandidates] = useState<CharacterCandidate[]>([]);
   const [libraryProfiles, setLibraryProfiles] = useState<CharacterProfile[]>([]);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
@@ -87,11 +102,17 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
 
   // Load candidates
   const loadCandidates = useCallback(async () => {
-    if (!projectId) return;
     setIsLoading(true);
     setError(null);
     try {
-      const data = await getCharacterCandidates(projectId);
+      let data: CharacterCandidate[];
+      if (mediaAssetId) {
+        data = await getMediaCharacterCandidates(mediaAssetId);
+      } else if (projectId) {
+        data = await getCharacterCandidates(projectId);
+      } else {
+        data = [];
+      }
       setCandidates(data);
       if (data.length > 0 && !selectedCandidateId) {
         setSelectedCandidateId(data[0].id);
@@ -101,18 +122,24 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [projectId, selectedCandidateId]);
+  }, [projectId, mediaAssetId, selectedCandidateId]);
 
   // Load library
   const loadLibrary = useCallback(async () => {
-    if (!projectId) return;
     try {
-      const data = await getCharacterLibrary(projectId, librarySearchQuery);
+      let data: CharacterProfile[];
+      if (mediaAssetId) {
+        data = await getMediaCharacterLibrary(mediaAssetId, librarySearchQuery);
+      } else if (projectId) {
+        data = await getCharacterLibrary(projectId, librarySearchQuery);
+      } else {
+        data = [];
+      }
       setLibraryProfiles(data);
     } catch (err: any) {
       setError(err?.message || 'Failed to load character library.');
     }
-  }, [projectId, librarySearchQuery]);
+  }, [projectId, mediaAssetId, librarySearchQuery]);
 
   useEffect(() => {
     loadCandidates();
@@ -120,24 +147,32 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
   }, [loadCandidates, loadLibrary]);
 
   useEffect(() => {
-    if (mediaAssets.length > 0 && !selectedMediaId) {
+    if (mediaAssetId) {
+      setSelectedMediaId(mediaAssetId);
+    } else if (mediaAssets.length > 0 && !selectedMediaId) {
       setSelectedMediaId(mediaAssets[0].id);
     }
-  }, [mediaAssets, selectedMediaId]);
+  }, [mediaAssets, selectedMediaId, mediaAssetId]);
 
   const handleStartExtraction = async () => {
-    if (!selectedMediaId) {
+    const targetMedia = mediaAssetId || selectedMediaId;
+    if (!targetMedia) {
       setError('Please select a media asset to analyze.');
       return;
     }
     setIsExtracting(true);
     setError(null);
     try {
-      await runCharacterExtraction(projectId, {
-        media_asset_id: selectedMediaId,
-        sample_interval_sec: sampleInterval,
-        min_face_size: 25,
-      });
+      if (mediaAssetId) {
+        await runMediaCharacterExtraction(mediaAssetId, sampleInterval, forceRerun);
+      } else {
+        await runCharacterExtraction(projectId, {
+          media_asset_id: targetMedia,
+          sample_interval_sec: sampleInterval,
+          min_face_size: 25,
+          force_rerun: forceRerun,
+        });
+      }
       setSuccessMessage('Character extraction completed successfully.');
       await loadCandidates();
       setTimeout(() => setSuccessMessage(null), 4000);
@@ -151,7 +186,11 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
   const handleRename = async (candidateId: string) => {
     if (!newLabelText.trim()) return;
     try {
-      await renameCharacterCandidate(projectId, candidateId, newLabelText.trim());
+      if (mediaAssetId) {
+        await renameMediaCharacterCandidate(mediaAssetId, candidateId, newLabelText.trim());
+      } else {
+        await renameCharacterCandidate(projectId, candidateId, newLabelText.trim());
+      }
       setEditingLabelId(null);
       await loadCandidates();
     } catch (err: any) {
@@ -166,11 +205,16 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean);
-      await confirmCharacterCandidate(projectId, confirmModalCand.id, {
+      const payload = {
         name: charName.trim() || confirmModalCand.label,
         biography: charBio.trim(),
         appearance_tags: tags,
-      });
+      };
+      if (mediaAssetId) {
+        await confirmMediaCharacterCandidate(mediaAssetId, confirmModalCand.id, payload);
+      } else {
+        await confirmCharacterCandidate(projectId, confirmModalCand.id, payload);
+      }
       setConfirmModalCand(null);
       setSuccessMessage(`Character confirmed to persistent Library!`);
       await loadCandidates();
@@ -184,10 +228,15 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
   const handleMerge = async () => {
     if (!mergeModalCand || !selectedMergeTargetId) return;
     try {
-      await mergeCharacterCandidates(projectId, {
+      const payload = {
         source_candidate_ids: [mergeModalCand.id],
         target_candidate_id: selectedMergeTargetId,
-      });
+      };
+      if (mediaAssetId) {
+        await mergeMediaCharacterCandidates(mediaAssetId, payload);
+      } else {
+        await mergeCharacterCandidates(projectId, payload);
+      }
       setMergeModalCand(null);
       setSuccessMessage('Candidates merged successfully.');
       await loadCandidates();
@@ -200,10 +249,16 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
   const handleSplit = async () => {
     if (!splitModalCand || selectedObsToSplit.length === 0 || !splitCandidateLabel.trim()) return;
     try {
-      await splitCharacterCandidate(projectId, splitModalCand.id, {
+      const payload = {
+        candidate_id: splitModalCand.id,
         observation_ids_to_split: selectedObsToSplit,
         new_candidate_label: splitCandidateLabel.trim(),
-      });
+      };
+      if (mediaAssetId) {
+        await splitMediaCharacterCandidate(mediaAssetId, payload);
+      } else {
+        await splitCharacterCandidate(projectId, splitModalCand.id, payload);
+      }
       setSplitModalCand(null);
       setSelectedObsToSplit([]);
       setSplitCandidateLabel('');
@@ -226,7 +281,11 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
 
   const handleRejectCandidate = async (candidateId: string) => {
     try {
-      await rejectCharacterCandidate(projectId, candidateId);
+      if (mediaAssetId) {
+        await rejectMediaCharacterCandidate(mediaAssetId, candidateId);
+      } else {
+        await rejectCharacterCandidate(projectId, candidateId);
+      }
       await loadCandidates();
     } catch (err: any) {
       setError(err?.message || 'Failed to reject candidate.');
@@ -235,7 +294,9 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
 
   const handleExportJson = async (characterId: string) => {
     try {
-      const payload = await exportCharacterJson(projectId, characterId);
+      const payload = mediaAssetId
+        ? await exportMediaCharacterJson(mediaAssetId, characterId)
+        : await exportCharacterJson(projectId, characterId);
       setExportedJsonData(payload);
     } catch (err: any) {
       setError(err?.message || 'Failed to export character data.');
@@ -250,6 +311,16 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       {/* Top Header */}
       <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/60 backdrop-blur">
         <div className="flex items-center gap-3">
+          {onBack && (
+            <Button
+              variant="outline"
+              onClick={onBack}
+              className="text-xs border-slate-700 text-slate-300 hover:text-white gap-1.5 py-1 px-2.5 mr-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back
+            </Button>
+          )}
           <div className="p-2 bg-indigo-600/20 text-indigo-400 rounded-lg">
             <Users className="w-5 h-5" />
           </div>
@@ -257,7 +328,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-bold tracking-tight">Character Extraction Studio</h1>
               <Badge variant="purple" className="text-xs">
-                Milestone 10
+                P2.6 / Module H
               </Badge>
             </div>
             <p className="text-xs text-slate-400">
@@ -384,6 +455,18 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                     </Button>
                   </div>
                 </div>
+
+                <div className="flex items-center gap-1.5 pt-1">
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={forceRerun}
+                      onChange={(e) => setForceRerun(e.target.checked)}
+                      className="rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-0"
+                    />
+                    Force Re-run (Bypass cache)
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -418,9 +501,23 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                       {/* Avatar preview */}
                       <div className="w-10 h-10 rounded bg-slate-800 flex items-center justify-center overflow-hidden flex-shrink-0 border border-slate-700/60">
                         {c.representative_thumbnail_path ? (
-                          <div className="w-full h-full bg-slate-800 flex items-center justify-center text-[10px] text-slate-500 font-mono">
-                            Thumb
-                          </div>
+                          <img
+                            src={
+                              c.representative_thumbnail_path.startsWith('http') ||
+                              c.representative_thumbnail_path.startsWith('/')
+                                ? c.representative_thumbnail_path
+                                : `/${c.representative_thumbnail_path}`
+                            }
+                            alt={c.label}
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                              if (e.currentTarget.parentElement) {
+                                e.currentTarget.parentElement.innerHTML =
+                                  '<span class="text-[10px] text-slate-500 font-mono">Thumb</span>';
+                              }
+                            }}
+                          />
                         ) : (
                           <Users className="w-4 h-4 text-slate-600" />
                         )}
@@ -441,10 +538,18 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                             {c.review_status}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1">
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mt-1 flex-wrap">
                           <span>{c.observation_count} obs</span>
                           <span>•</span>
                           <span>{c.sampled_screen_time_seconds.toFixed(1)}s screen</span>
+                          {c.prominence_pct !== undefined && (
+                            <>
+                              <span>•</span>
+                              <span className="text-purple-400 font-mono">
+                                {c.prominence_pct.toFixed(0)}%
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>

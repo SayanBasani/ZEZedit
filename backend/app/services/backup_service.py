@@ -117,6 +117,7 @@ class BackupService:
 
         # Snapshot current database before restoring
         safety_snapshot = self.create_backup(label="pre_restore")
+        safety_path = self.backups_dir / safety_snapshot["backup_filename"]
 
         # Perform online restore
         src = sqlite3.connect(str(backup_path))
@@ -126,6 +127,27 @@ class BackupService:
         finally:
             dst.close()
             src.close()
+
+        # Post-restore verification & automatic rollback if corruption detected
+        post_conn = sqlite3.connect(str(self.db_path))
+        try:
+            p_row = post_conn.execute("PRAGMA integrity_check;").fetchone()
+            if not p_row or str(p_row[0]).lower() != "ok":
+                logger.error("Post-restore integrity check failed; reverting to pre-restore safety snapshot %s", safety_path)
+                rev_src = sqlite3.connect(str(safety_path))
+                rev_dst = sqlite3.connect(str(self.db_path))
+                try:
+                    rev_src.backup(rev_dst)
+                finally:
+                    rev_dst.close()
+                    rev_src.close()
+                raise AppError(
+                    code="RESTORE_VERIFICATION_FAILED",
+                    message="Restored database failed integrity check; active database automatically reverted from safety snapshot.",
+                    status_code=500,
+                )
+        finally:
+            post_conn.close()
 
         return {
             "restored_from": backup_filename,

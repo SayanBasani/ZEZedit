@@ -57,7 +57,7 @@ class DiscoverHighlightsRequest(BaseModel):
     excluded_scene_ids: Optional[List[str]] = None
     auto_render: bool = Field(default=True)
     tracking_mode: Optional[str] = Field(default="saliency")
-    force_rediscovery: bool = Field(default=False)
+    force_rediscovery: Optional[bool] = Field(default=None)
     custom_weights: Optional[Dict[str, float]] = None
     min_score: float = Field(default=0.0)
     min_separation_seconds: float = Field(default=0.0)

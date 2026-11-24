@@ -6,9 +6,54 @@ from pathlib import Path
 from typing import Iterator
 
 
+"""SQLite WAL connection factory with test database isolation protection."""
+
+import os
+import sqlite3
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+
+class ProductionDatabaseAccessDeniedError(RuntimeError):
+    """Raised when automated test execution attempts to connect to the production database."""
+    pass
+
+
+def is_test_environment() -> bool:
+    """Check if the current process is executing within an automated test runner."""
+    return bool(
+        os.environ.get("ZEZEDIT_TEST_MODE") == "1"
+        or os.environ.get("PYTEST_CURRENT_TEST")
+        or "pytest" in sys.modules
+    )
+
+
+def get_production_db_path() -> Path:
+    """Get the canonical resolved path to the production SQLite database."""
+    custom = os.environ.get("ZEZEDIT_PRODUCTION_DB_PATH")
+    if custom:
+        return Path(custom).resolve()
+    from app.core.config import PROJECT_ROOT
+    return (PROJECT_ROOT / "storage" / "db" / "zezedit.db").resolve()
+
+
 def create_sqlite_connection(db_path: Path | str) -> sqlite3.Connection:
-    """Open an isolated SQLite connection with mandatory WAL and FK pragmas."""
-    path_obj = Path(db_path)
+    """Open an isolated SQLite connection with mandatory WAL and FK pragmas.
+
+    Enforces test isolation: prevents automated test runners from connecting to the production database.
+    """
+    path_obj = Path(db_path).resolve()
+
+    if is_test_environment() and os.environ.get("ZEZEDIT_ALLOW_PRODUCTION_DB_ACCESS") != "1":
+        prod_path = get_production_db_path()
+        if path_obj == prod_path:
+            raise ProductionDatabaseAccessDeniedError(
+                f"Automated tests are strictly forbidden from accessing the production database at '{path_obj}'. "
+                "Use an isolated test database (e.g. tmp_path or isolated test fixture)."
+            )
+
     path_obj.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path_obj), timeout=10.0, isolation_level=None)
     conn.row_factory = sqlite3.Row

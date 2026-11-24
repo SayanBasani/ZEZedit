@@ -17,6 +17,8 @@ try:
     import cv2
     import numpy as np
     _OPENCV_AVAILABLE = True
+    if hasattr(cv2, "utils") and hasattr(cv2.utils, "logging"):
+        cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_WARNING)
 except ImportError:
     cv2 = None
     np = None
@@ -57,7 +59,7 @@ class SubjectTracker:
         self.sample_fps = max(1.0, min(10.0, sample_fps))
         self.gap_tolerance = gap_tolerance_seconds
         self._has_tracker_mil = _OPENCV_AVAILABLE and hasattr(cv2, "TrackerMIL_create")
-        logger.info(
+        logger.debug(
             "SubjectTracker initialized (OpenCV available=%s, TrackerMIL=%s, sample_fps=%.1f)",
             _OPENCV_AVAILABLE,
             self._has_tracker_mil,
@@ -142,6 +144,8 @@ class SubjectTracker:
                 img = img_or_path
 
             if img is None:
+                if isinstance(img_or_path, (str, Path)) and Path(img_or_path).is_file():
+                    logger.warning("OpenCV could not decode image from '%s'; engaging fallback detection", img_or_path)
                 return self._fallback_detection(timestamp, source_w, source_h)
 
             h, w = img.shape[:2]

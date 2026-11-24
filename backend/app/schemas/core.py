@@ -1,7 +1,7 @@
 """Request and response schemas for Projects, Media Assets, Jobs, Settings, and Storage."""
 
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ==================== PROJECTS ====================
@@ -317,7 +317,7 @@ class AppSettingsDTO(BaseModel):
     memory_limits_mb: int = 8192
     ai_provider_config: Dict[str, Any] = Field(default_factory=lambda: {"ollama_base_url": "http://127.0.0.1:11434"})
     model_preferences: Dict[str, Any] = Field(default_factory=lambda: {"default_vision_model": "qwen3-vl:4b-instruct"})
-    default_export_preferences: Dict[str, Any] = Field(default_factory=lambda: {"resolution": "1080x1920", "codec": "libx264"})
+    default_export_preferences: Dict[str, Any] = Field(default_factory=lambda: {"resolution": "1080x1920", "codec": "libx264", "acceleration_mode": "cpu"})
     application_appearance: Dict[str, Any] = Field(default_factory=lambda: {"theme": "dark"})
 
 
@@ -330,6 +330,101 @@ class AppSettingsUpdateRequest(BaseModel):
     model_preferences: Optional[Dict[str, Any]] = None
     default_export_preferences: Optional[Dict[str, Any]] = None
     application_appearance: Optional[Dict[str, Any]] = None
+
+    @field_validator("proxy_resolution")
+    @classmethod
+    def validate_proxy_resolution(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            valid = {"360p", "480p", "720p", "1080p"}
+            if v.lower() not in valid:
+                raise ValueError(f"proxy_resolution must be one of {sorted(valid)}")
+            return v.lower()
+        return v
+
+    @field_validator("memory_limits_mb")
+    @classmethod
+    def validate_memory_limits(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None:
+            if not isinstance(v, int) or isinstance(v, bool):
+                raise ValueError("memory_limits_mb must be an integer")
+            if v < 512 or v > 131072:
+                raise ValueError("memory_limits_mb must be between 512 and 131072 (128 GB)")
+            return v
+        return v
+
+    @field_validator("cpu_processing_limits")
+    @classmethod
+    def validate_cpu_limits(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is not None:
+            if not isinstance(v, dict):
+                raise ValueError("cpu_processing_limits must be a dictionary")
+            if "max_threads" in v:
+                t = v["max_threads"]
+                if not isinstance(t, int) or isinstance(t, bool) or t < 1 or t > 64:
+                    raise ValueError("cpu_processing_limits.max_threads must be an integer between 1 and 64")
+            if "max_concurrent_jobs" in v:
+                j = v["max_concurrent_jobs"]
+                if not isinstance(j, int) or isinstance(j, bool) or j < 1 or j > 8:
+                    raise ValueError("cpu_processing_limits.max_concurrent_jobs must be an integer between 1 and 8")
+            return v
+        return v
+
+    @field_validator("ai_provider_config")
+    @classmethod
+    def validate_ai_provider_config(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is not None:
+            if not isinstance(v, dict):
+                raise ValueError("ai_provider_config must be a dictionary")
+            if "ollama_base_url" in v:
+                url = str(v["ollama_base_url"]).strip()
+                if not (url.startswith("http://") or url.startswith("https://")):
+                    raise ValueError("ollama_base_url must start with http:// or https://")
+                if any(c in url for c in [";", "&", "|", "`", "$", "\n", "\r"]):
+                    raise ValueError("ollama_base_url contains forbidden control characters")
+            return v
+        return v
+
+    @field_validator("default_export_preferences")
+    @classmethod
+    def validate_export_preferences(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is not None:
+            if not isinstance(v, dict):
+                raise ValueError("default_export_preferences must be a dictionary")
+            if "aspect_ratio" in v:
+                ar = str(v["aspect_ratio"]).strip()
+                valid_ar = {"9:16", "16:9", "1:1", "4:5", "4:3", "3:4"}
+                if ar not in valid_ar:
+                    raise ValueError(f"aspect_ratio must be one of {sorted(valid_ar)}")
+            if "codec" in v:
+                codec = str(v["codec"]).strip().lower()
+                valid_codecs = {"libx264", "h264", "aac", "pcm_s16le"}
+                if codec not in valid_codecs:
+                    raise ValueError(f"codec must be one of {sorted(valid_codecs)}")
+            if "crf" in v:
+                crf = v["crf"]
+                if not isinstance(crf, int) or isinstance(crf, bool) or crf < 0 or crf > 51:
+                    raise ValueError("crf must be an integer between 0 and 51")
+            if "acceleration_mode" in v:
+                acc = str(v["acceleration_mode"]).strip().lower()
+                valid_modes = {"cpu", "auto", "qsv", "nvenc", "amf"}
+                if acc not in valid_modes:
+                    raise ValueError(f"acceleration_mode must be one of {sorted(valid_modes)}")
+                if acc in ("qsv", "nvenc", "amf"):
+                    try:
+                        from app.services.hardware_acceleration import get_hardware_acceleration_service
+                        hw_svc = get_hardware_acceleration_service()
+                        diag = hw_svc.get_diagnostics(force_refresh=False)
+                        verified_families = {p.family for p in diag.probes if p.status == "verified"}
+                        if acc not in verified_families:
+                            raise ValueError(
+                                f"Hardware acceleration mode '{acc}' cannot be selected because no operational {acc.upper()} encoder has been verified on this system."
+                            )
+                    except ValueError:
+                        raise
+                    except Exception:
+                        pass
+            return v
+        return v
 
 
 class StorageInspectResponse(BaseModel):
@@ -555,6 +650,10 @@ class AIProviderDTO(BaseModel):
     latency_ms: Optional[float] = None
     last_health_check: Optional[str] = None
     details: Optional[str] = None
+    connection_state: Optional[str] = None  # connected, daemon_unavailable, model_unavailable, request_failed, heuristic_fallback
+    fallback_active: bool = False
+    fallback_reason: Optional[str] = None
+    actual_processing_path: Optional[str] = None
 
 
 class AIProviderTestRequest(BaseModel):
@@ -568,6 +667,9 @@ class AIProviderTestResponse(BaseModel):
     latency_ms: Optional[float] = None
     available_models: List[str] = Field(default_factory=list)
     error: Optional[str] = None
+    connection_state: Optional[str] = None  # connected, daemon_unavailable, model_unavailable, request_failed
+    fallback_active: bool = False
+    fallback_reason: Optional[str] = None
 
 
 class AIProviderUpdateRequest(BaseModel):
@@ -602,4 +704,61 @@ class DocArticleDetailResponse(BaseModel):
     tags: List[str] = Field(default_factory=list)
     related_article_ids: List[str] = Field(default_factory=list)
     updated_at: str
+
+
+# ==================== P2.8 OLLAMA INVENTORY & MODEL PULL ====================
+
+class OllamaModelDetail(BaseModel):
+    name: str
+    tag: str = "latest"
+    size_bytes: int = 0
+    digest: Optional[str] = None
+    modified_at: Optional[str] = None
+    family: Optional[str] = None
+    parameter_size: Optional[str] = None
+    quantization_level: Optional[str] = None
+
+
+class OllamaInventoryResponse(BaseModel):
+    status: str  # "connected" | "daemon_unavailable" | "timeout" | "invalid_response"
+    reachable: bool
+    source: str  # "live" | "cached" | "none"
+    is_stale: bool = False
+    latency_ms: Optional[float] = None
+    models: List[OllamaModelDetail] = Field(default_factory=list)
+    model_names: List[str] = Field(default_factory=list)
+    last_synced_at: Optional[str] = None
+    cache_age_seconds: Optional[float] = None
+    details: Optional[str] = None
+
+
+class ModelPullRequest(BaseModel):
+    model_name: str = Field(..., min_length=1, max_length=128, description="Model identifier e.g. 'qwen2.5:0.5b'")
+
+    @field_validator("model_name")
+    @classmethod
+    def validate_model_name(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("model_name must not be empty")
+        import re
+        if not re.match(r"^[a-zA-Z0-9_\-\.\:\/]+$", s):
+            raise ValueError("model_name contains invalid characters")
+        if any(c in s for c in [";", "&", "|", "`", "$", "\n", "\r", "\\"]):
+            raise ValueError("model_name contains forbidden characters")
+        return s
+
+
+class ModelPullProgress(BaseModel):
+    job_id: str
+    model_name: str
+    status: str  # "queued" | "downloading" | "verifying" | "completed" | "failed" | "cancelled"
+    current_layer: Optional[str] = None
+    downloaded_bytes: int = 0
+    total_bytes: Optional[int] = None
+    progress_pct: Optional[float] = None
+    started_at: str
+    updated_at: str
+    error_message: Optional[str] = None
+
 

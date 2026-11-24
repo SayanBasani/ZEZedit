@@ -1,0 +1,92 @@
+{
+  "database": {
+    "integrity_check": "ok",
+    "foreign_key_violations": 0,
+    "counts": {
+      "projects": 7,
+      "media_assets": 130,
+      "stored_media_files": 20,
+      "analysis_runs": 19,
+      "video_scenes": 1698,
+      "transcript_segments": 3103,
+      "speech_turns": 1800,
+      "sampled_frames": 288,
+      "visual_observations": 124,
+      "shorts_candidates": 103,
+      "reframing_plans": 57,
+      "reframing_revisions": 59,
+      "exports": 49,
+      "jobs": 376
+    }
+  },
+  "source_preservation": {
+    "file": "D:\\videos\\Visionquest.mkv",
+    "sha256": "3d8cd506f5dc15d05c4372fe510192c4c652c365a8a9749b9f1b833c8c5c828a",
+    "matches_original": true
+  },
+  "storage_integrity": {
+    "orphaned_temporary_files": [],
+    "breakdown": {
+      "media": {
+        "files": 118,
+        "bytes": 11378310419,
+        "mb": 10851.2
+      },
+      "proxies": {
+        "files": 0,
+        "bytes": 0,
+        "mb": 0.0
+      },
+      "thumbnails": {
+        "files": 121,
+        "bytes": 1619767,
+        "mb": 1.54
+      },
+      "analysis": {
+        "files": 1320,
+        "bytes": 15975917,
+        "mb": 15.24
+      },
+      "characters": {
+        "files": 0,
+        "bytes": 0,
+        "mb": 0.0
+      },
+      "timelines": {
+        "files": 0,
+        "bytes": 0,
+        "mb": 0.0
+      },
+      "shorts": {
+        "files": 2,
+        "bytes": 8111436,
+        "mb": 7.74
+      },
+      "exports": {
+        "files": 44,
+        "bytes": 451099798,
+        "mb": 430.2
+      },
+      "temp": {
+        "files": 2865,
+        "bytes": 3734151485,
+        "mb": 3561.16
+      },
+      "backups": {
+        "files": 29,
+        "bytes": 156803072,
+        "mb": 149.54
+      },
+      "logs": {
+        "files": 4,
+        "bytes": 7706517,
+        "mb": 7.35
+      },
+      "db": {
+        "files": 3,
+        "bytes": 14458880,
+        "mb": 13.79
+      }
+    }
+  }
+}

@@ -308,6 +308,9 @@ def test_create_analysis_run_idempotency(temp_db, mock_settings, tmp_path):
 
 # Scenario 9: Duplicate export job idempotency
 def test_submit_export_job_idempotency(temp_db, mock_settings):
+    media_file = mock_settings.storage_root / "media" / "sample.mp4"
+    media_file.parent.mkdir(parents=True, exist_ok=True)
+    media_file.write_bytes(b"dummy media content")
     with sqlite_session(temp_db) as conn:
         conn.execute(
             """
@@ -318,7 +321,7 @@ def test_submit_export_job_idempotency(temp_db, mock_settings):
         conn.execute(
             """
             INSERT INTO media_assets (id, project_id, original_filename, storage_path, file_size_bytes, duration_seconds, media_type, created_at, updated_at)
-            VALUES ('med1', 'proj1', 'sample.mp4', '/path/to/sample.mp4', 1000, 60.0, 'video', '2026-11-15T00:00:00+00:00', '2026-11-15T00:00:00+00:00')
+            VALUES ('med1', 'proj1', 'sample.mp4', 'sample.mp4', 1000, 60.0, 'video', '2026-11-15T00:00:00+00:00', '2026-11-15T00:00:00+00:00')
             """
         )
         conn.execute(

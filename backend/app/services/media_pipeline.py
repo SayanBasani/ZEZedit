@@ -25,6 +25,7 @@ from app.services.projects import ProjectService
 
 import asyncio
 import hashlib
+from starlette.requests import ClientDisconnect
 
 logger = logging.getLogger("zezedit.media_pipeline")
 
@@ -239,6 +240,8 @@ class MediaPipelineService:
                 stage="completed",
                 result_metadata={"asset_id": asset.id, "media_type": probe.media_type},
             )
+            from app.services.storage import StorageService
+            StorageService.invalidate_cache()
             return self.media_service.get_media_asset(project_id, asset.id)
 
         except Exception as exc:
@@ -660,6 +663,8 @@ class MediaPipelineService:
             )
             rec = self.media_service.get_media_asset(project_id, asset.id)
             rec.is_deduplicated = is_deduplicated
+            from app.services.storage import StorageService
+            StorageService.invalidate_cache()
             return rec
 
         except (Exception, asyncio.CancelledError) as exc:
@@ -673,9 +678,22 @@ class MediaPipelineService:
                     dest_path.unlink(missing_ok=True)
                 except Exception:
                     pass
+            is_client_disconnect = isinstance(exc, (ClientDisconnect, asyncio.CancelledError)) or (
+                hasattr(exc, "__class__") and exc.__class__.__name__ == "ClientDisconnect"
+            )
             if job is not None:
-                self.job_orchestrator.transition_job_state(
-                    job.id, "failed", error_message=str(exc), stage="failed"
+                if is_client_disconnect:
+                    self.job_orchestrator.transition_job_state(
+                        job.id, "cancelled", error_message="Client disconnected during upload", stage="cancelled"
+                    )
+                else:
+                    self.job_orchestrator.transition_job_state(
+                        job.id, "failed", error_message=str(exc), stage="failed"
+                    )
+            if is_client_disconnect:
+                logger.info(
+                    "Upload interrupted by client disconnect for '%s' (cleaned up staging files)",
+                    safe_filename,
                 )
             raise
         finally:

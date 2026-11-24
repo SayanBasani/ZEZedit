@@ -59,6 +59,7 @@ class CharacterCandidate(BaseModel):
     representative_thumbnail_path: Optional[str] = None
     detection_methodology: str = "opencv_haar_spatial_temporal"
     clustering_confidence: float = 0.0
+    prominence_pct: float = 0.0
     notes: str = ""
     observations: List[CharacterObservation] = []
     created_at: str
@@ -85,6 +86,9 @@ class ExtractionJobConfig(BaseModel):
     detector_model: str = "opencv_haar_cpu"
     min_face_size: int = Field(default=30, ge=20, le=300)
     detect_persons: bool = True
+    force_rerun: bool = False
+    max_frames: Optional[int] = Field(default=150, ge=5, le=2000)
+    max_duration_sec: Optional[float] = None
 
 
 class ExtractionJobStatus(BaseModel):
@@ -100,6 +104,8 @@ class ExtractionJobStatus(BaseModel):
     candidates_count: int
     duration_seconds: float
     error_message: Optional[str] = None
+    stored_file_id: Optional[str] = None
+    source_hash: Optional[str] = None
     created_at: str
     updated_at: str
 

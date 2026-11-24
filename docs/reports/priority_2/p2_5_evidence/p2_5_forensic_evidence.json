@@ -1,0 +1,101 @@
+{
+  "demo_1_project_state_qa": {
+    "status": "PASS",
+    "question": "What is the status of this project and timeline?",
+    "reply": "Project 'P2.5 Forensic Test Project' has 1 media asset(s) and 4 tracks with total duration 0.0s (Revision 1). Ask me to assemble a teaser, trim silences, split clips, or add text overlays!",
+    "plan_generated": false
+  },
+  "demo_2_transcript_qa": {
+    "status": "PASS",
+    "question": "What did they say around 12 seconds?",
+    "reply": "Around 12.0s, the transcript records: \"We are standing on the brink of a new era. Every challenge we faced has brought us here today.\"",
+    "plan_generated": false
+  },
+  "demo_3_highlights_qa": {
+    "status": "PASS",
+    "question": "What highlights or candidate moments do we have?",
+    "reply": "I found 2 highlight candidate(s) in this project. Top candidate 'Epic Speech Highlight' (10.0s - 18.0s) has a virality score of 94%.",
+    "plan_generated": false
+  },
+  "demo_4_ambiguous_guidance": {
+    "status": "PASS",
+    "question": "Make it cooler and better please",
+    "reply": "I can help you edit this timeline. Try asking: 'Assemble teaser from highlights', 'Remove silences longer than 2 seconds', 'Split clip at playhead', 'Add text overlay \"Watch This!\"', 'Shorten this clip', or 'Mute clip'.",
+    "plan_generated": false
+  },
+  "demo_5_ollama_fallback": {
+    "status": "PASS",
+    "scenario": "Simulated Ollama offline connection failure",
+    "reply": "I have created an assembly plan for a 15.0s teaser featuring 2 highlights:",
+    "plan_id": "plan_02c441d2bafd",
+    "plan_status": "proposed",
+    "ops_count": 3
+  },
+  "demo_6_malformed_json_defense": {
+    "status": "PASS",
+    "scenario": "Ollama returns invalid command_type 'ExecuteArbitraryShell'",
+    "reply": "Please select a clip or position the playhead over a clip to split.",
+    "plan_safe": true
+  },
+  "demo_7_teaser_plan_generation": {
+    "status": "PASS",
+    "plan_id": "plan_84848be40801",
+    "explanation": "Assembled a dynamic 15.0s teaser sequence with 2 highlight candidate(s) and title overlay.",
+    "operations_count": 3,
+    "has_text_overlay": true
+  },
+  "demo_8_plan_rejection": {
+    "status": "PASS",
+    "plan_id": "plan_84848be40801",
+    "status_after": "rejected",
+    "revision_unchanged": true
+  },
+  "demo_9_plan_approval_and_execution": {
+    "status": "PASS",
+    "plan_id": "plan_52ad074c8bcd",
+    "duration": 15.0,
+    "revision": 4,
+    "executed_by": "ai"
+  },
+  "demo_10_pacing_silence_trim": {
+    "status": "PASS",
+    "clip_id": "cl_698d66696bf4",
+    "duration_before": 8.0,
+    "duration_after": 6.5
+  },
+  "demo_11_split_clip": {
+    "status": "PASS",
+    "split_time": 11.5,
+    "clips_before": 2,
+    "clips_after": 3
+  },
+  "demo_12_volume_mute": {
+    "status": "PASS",
+    "clip_id": "cl_698d66696bf4",
+    "volume_after": 0.0
+  },
+  "demo_13_text_overlay": {
+    "status": "PASS",
+    "overlay_clips_count": 2
+  },
+  "demo_14_undo_redo_stack": {
+    "status": "PASS",
+    "revision_before_undo": 8,
+    "revision_after_undo": 9,
+    "revision_after_redo": 10,
+    "overlay_count_before": 2,
+    "overlay_count_undone": 1,
+    "overlay_count_redone": 2
+  },
+  "demo_15_plan_lineage_and_restore": {
+    "status": "PASS",
+    "total_plans_recorded": 7,
+    "restored_plan_id": "plan_52ad074c8bcd",
+    "restored_revision": 17
+  },
+  "demo_16_persistence_and_missing_media": {
+    "status": "PASS",
+    "persisted_messages_count": 24,
+    "missing_media_handled": true
+  }
+}

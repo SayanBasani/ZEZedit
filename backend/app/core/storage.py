@@ -22,6 +22,7 @@ class StorageLayout:
     temp: Path
     backups: Path
     logs: Path
+    characters: Path = Path()
 
     @classmethod
     def from_root(cls, storage_root: Path) -> "StorageLayout":
@@ -39,10 +40,12 @@ class StorageLayout:
             temp=validated_root / "temp",
             backups=validated_root / "backups",
             logs=validated_root / "logs",
+            characters=validated_root / "characters",
         )
 
     def ensure_directories(self) -> None:
         """Create all managed directories if missing."""
+        char_dir = self.characters if str(self.characters) not in ("", ".") else self.root / "characters"
         for folder in (
             self.root,
             self.db,
@@ -50,6 +53,7 @@ class StorageLayout:
             self.proxies,
             self.thumbnails,
             self.analysis,
+            char_dir,
             self.timelines,
             self.shorts,
             self.exports,

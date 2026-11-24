@@ -42,6 +42,7 @@ export interface CharacterCandidate {
   representative_thumbnail_path?: string | null;
   detection_methodology: string;
   clustering_confidence: number;
+  prominence_pct?: number;
   notes: string;
   observations: CharacterObservation[];
   created_at: string;
@@ -68,6 +69,9 @@ export interface ExtractionJobConfig {
   detector_model?: string;
   min_face_size?: number;
   detect_persons?: boolean;
+  force_rerun?: boolean;
+  max_frames?: number;
+  max_duration_sec?: number;
 }
 
 export interface ExtractionJobStatus {
@@ -83,6 +87,8 @@ export interface ExtractionJobStatus {
   candidates_count: number;
   duration_seconds: number;
   error_message?: string | null;
+  stored_file_id?: string | null;
+  source_hash?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -43,7 +43,7 @@ class SettingsService:
             memory_limits_mb=self.settings.max_memory_mb,
             ai_provider_config={"ollama_base_url": self.settings.ollama_base_url},
             model_preferences={"default_vision_model": self.settings.default_model},
-            default_export_preferences={"resolution": "1080x1920", "codec": "libx264"},
+            default_export_preferences={"resolution": "1080x1920", "codec": "libx264", "acceleration_mode": "cpu"},
             application_appearance={"theme": "dark"},
         )
         self.save_settings(default_dto)

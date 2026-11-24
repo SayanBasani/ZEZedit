@@ -1125,6 +1125,16 @@ class VideoAnalysisPipeline:
             total_decoded_frames = int(duration * fps) if duration > 0 else len(sampled_frames)
 
             sampled_frames_count = len(sampled_frames)
+            
+            # Count frames actually inspected by the deep vision model vs heuristic fallback
+            actual_vision_model_frames = sum(
+                1 for obs in observations if getattr(obs, "provider_model", "") not in ("heuristic_fallback", "local_cv_detector")
+            )
+            heuristic_fallback_frames = sum(
+                1 for obs in observations if getattr(obs, "provider_model", "") == "heuristic_fallback"
+            )
+            is_fallback_mode = (actual_vision_model_frames == 0 and len(target_frames) > 0)
+
             vision_model_frames_count = len(target_frames)
             cv_frames_count = max(0, len(sampled_frames) - len(target_frames))
 
@@ -1146,6 +1156,16 @@ class VideoAnalysisPipeline:
 
             aud_cov_pct = 100.0 if audio_meta.has_audio else 0.0
 
+            if is_fallback_mode:
+                lim_vision_line = "Local Ollama vision service was offline or unreachable; keyframes analyzed via deterministic CPU heuristics and OpenCV saliency."
+                vision_model_name = "Deterministic Heuristics (OpenCV / CPU Fallback)"
+            elif actual_vision_model_frames > 0:
+                lim_vision_line = f"Deep semantic vision model (Ollama / Qwen3-VL) inspected {actual_vision_model_frames} sampled keyframes ({semantic_cov_pct}% semantic duration coverage)."
+                vision_model_name = f"ollama/{getattr(self.vision_analyzer, 'model', 'qwen3-vl:4b-instruct')} (with local CV fallback)"
+            else:
+                lim_vision_line = "No semantic vision frames required; lightweight local CPU vision used."
+                vision_model_name = "Deterministic Heuristics (OpenCV / CPU Fallback)"
+
             coverage_metrics = {
                 "visual_coverage_pct": scene_cov_pct if scenes else semantic_cov_pct,
                 "visual_span_seconds": scene_duration if scenes else semantic_visual_span,
@@ -1159,7 +1179,10 @@ class VideoAnalysisPipeline:
                 "total_decoded_frames_approx": total_decoded_frames,
                 "sampled_frames_count": sampled_frames_count,
                 "vision_model_analyzed_frames_count": vision_model_frames_count,
+                "deep_vision_model_analyzed_frames_count": actual_vision_model_frames,
+                "heuristic_fallback_frames_count": heuristic_fallback_frames,
                 "local_cv_analyzed_frames_count": cv_frames_count,
+                "is_fallback_mode": is_fallback_mode,
                 "semantically_inspected_scenes_count": semantically_inspected_scenes,
                 "total_scenes_count": total_scenes_count,
                 "semantic_visual_span_seconds": semantic_visual_span,
@@ -1169,14 +1192,14 @@ class VideoAnalysisPipeline:
                 "semantic_unprocessed_intervals_count": len(unprocessed_intervals),
                 "analysis_limitations": [
                     f"Full timeline scanned by scene detection ({scene_cov_pct}% duration covered across {total_scenes_count} scenes).",
-                    f"Deep semantic vision model (Ollama / Qwen3-VL) inspected {vision_model_frames_count} sampled keyframes ({semantic_cov_pct}% semantic duration coverage).",
+                    lim_vision_line,
                     f"Remaining {cv_frames_count} keyframes analyzed using local CPU computer vision (face/motion differencing).",
                     "Semantic sound-event classification is not installed (speech density & FFmpeg silence detection used).",
                 ],
             }
             models_info = {
                 "transcription": "faster-whisper-tiny-int8 (CPU)",
-                "vision": "ollama/qwen3-vl:4b-instruct (with local CV fallback)",
+                "vision": vision_model_name,
                 "subject_tracking": "OpenCV TrackerMIL + motion differencing + skin chrominance",
                 "sound_event_classification": "Not Installed (Semantic sound-event models such as AudioSet/YAMNet are unavailable without dedicated weights; using FFmpeg silence detection and speech density)",
             }

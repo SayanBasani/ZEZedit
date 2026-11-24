@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError, NotFoundError, ProcessingError, ValidationError
+from app.core.errors import AppError, MediaFileMissingError, NotFoundError, ProcessingError, StorageQuotaExceededError, ValidationError
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
 from app.models.entities import JobRecord
@@ -23,14 +23,22 @@ from app.models.export import (
     STANDARD_EXPORT_PRESETS,
     AudioConfig,
     CaptionConfig,
+    ExportBatchItem,
+    ExportBatchRecord,
     ExportPreset,
     ExportRecord,
+    MultiTargetExportRequest,
     RenderExportRequest,
     ValidationDetails,
 )
 from app.models.reframing import CropKeyframe
 from app.services.audio_pipeline import AudioPipeline
 from app.services.caption_engine import CaptionEngine
+from app.services.hardware_acceleration import (
+    ResolvedEncoder,
+    get_hardware_acceleration_service,
+    sanitize_diagnostic_message,
+)
 from app.services.jobs import JobOrchestrator
 from app.services.output_validator import OutputValidator
 from app.services.reframing_renderer import build_crop_filter_expression
@@ -42,6 +50,8 @@ logger = logging.getLogger("zezedit.export.service")
 _ACTIVE_RENDER_PROCESSES: Dict[str, subprocess.Popen] = {}
 _ACTIVE_JOB_IDS: set = set()
 _PROCESS_LOCK = threading.Lock()
+# Bounded concurrency semaphore for parallel exports: maximum 2 concurrent FFmpeg rendering processes
+_EXPORT_CONCURRENCY_SEMAPHORE = threading.Semaphore(2)
 
 
 class ExportService:
@@ -92,6 +102,28 @@ class ExportService:
             ).fetchone()
             if not cand:
                 raise NotFoundError(f"Shorts candidate '{request.candidate_id}' not found in project '{project_id}'.")
+
+            # 3. P1.7 Missing Media pre-flight check
+            asset = conn.execute(
+                "SELECT * FROM media_assets WHERE id = ? AND project_id = ?",
+                (cand["media_asset_id"], project_id),
+            ).fetchone()
+            if not asset:
+                raise NotFoundError(f"Media asset '{cand['media_asset_id']}' not found in project '{project_id}'.")
+            if asset["availability_status"] == "missing":
+                raise MediaFileMissingError(
+                    f"Media asset '{asset['id']}' is marked as missing. Relink the physical source file before rendering.",
+                    details={"media_asset_id": asset["id"], "file_path": asset["storage_path"]},
+                )
+            if asset["is_external"]:
+                media_path = Path(asset["storage_path"])
+            else:
+                media_path = self.layout.media / asset["storage_path"]
+            if not media_path.exists():
+                raise MediaFileMissingError(
+                    f"Physical media file does not exist on disk: {media_path}",
+                    details={"media_asset_id": asset["id"], "file_path": str(media_path)},
+                )
 
             # Check for candidate clip edits (trims, aspect ratio override, framing adjustments)
             clip_edit_row = conn.execute(
@@ -161,7 +193,10 @@ class ExportService:
             storage_svc = StorageService(self.settings)
             allowed, quota_err = storage_svc.check_quota_for_operation("generated_video", incoming_bytes=10 * 1024 * 1024)
             if not allowed and quota_err:
-                raise AppError(code="QUOTA_EXCEEDED", message=quota_err, status_code=507)
+                raise StorageQuotaExceededError(
+                    quota_err,
+                    details={"category": "generated_video", "required_bytes": 10 * 1024 * 1024},
+                )
 
             export_id = f"exp_{uuid.uuid4().hex[:12]}"
             title = request.title or cand["title"] or cand["suggested_title"] or f"Short_{cand['id'][:8]}"
@@ -185,6 +220,7 @@ class ExportService:
                 "is_preview": request.is_preview,
                 "clip_start_time": start_t,
                 "clip_end_time": end_t,
+                "acceleration_mode": request.acceleration_mode,
             }
 
             job = self.jobs.create_job(
@@ -251,6 +287,8 @@ class ExportService:
         project_id: str,
         candidate_id: Optional[str] = None,
         media_asset_id: Optional[str] = None,
+        timeline_id: Optional[str] = None,
+        batch_id: Optional[str] = None,
         search: Optional[str] = None,
         status: Optional[str] = None,
         aspect_ratio: Optional[str] = None,
@@ -258,7 +296,7 @@ class ExportService:
         limit: int = 50,
         offset: int = 0,
     ) -> List[ExportRecord]:
-        """List exports for a project with optional candidate, asset, search, status, and sorting filtering."""
+        """List exports for a project with optional candidate, asset, timeline, batch, search, status, and sorting filtering."""
         query = "SELECT * FROM exports WHERE project_id = ?"
         params: list = [project_id]
         if candidate_id:
@@ -267,6 +305,12 @@ class ExportService:
         if media_asset_id:
             query += " AND media_asset_id = ?"
             params.append(media_asset_id)
+        if timeline_id:
+            query += " AND timeline_id = ?"
+            params.append(timeline_id)
+        if batch_id:
+            query += " AND batch_id = ?"
+            params.append(batch_id)
         if status and status != "all":
             query += " AND status = ?"
             params.append(status)
@@ -300,6 +344,8 @@ class ExportService:
         project_id: str,
         candidate_id: Optional[str] = None,
         media_asset_id: Optional[str] = None,
+        timeline_id: Optional[str] = None,
+        batch_id: Optional[str] = None,
         search: Optional[str] = None,
         status: Optional[str] = None,
         aspect_ratio: Optional[str] = None,
@@ -313,6 +359,12 @@ class ExportService:
         if media_asset_id:
             query += " AND media_asset_id = ?"
             params.append(media_asset_id)
+        if timeline_id:
+            query += " AND timeline_id = ?"
+            params.append(timeline_id)
+        if batch_id:
+            query += " AND batch_id = ?"
+            params.append(batch_id)
         if status and status != "all":
             query += " AND status = ?"
             params.append(status)
@@ -384,6 +436,533 @@ class ExportService:
             )
 
         return {"export_id": export_id, "job_id": job_id, "status": "cancelled"}
+
+    # -------------------------------------------------------------------------
+    # Multi-Target Export Batching (P2.7)
+    # -------------------------------------------------------------------------
+
+    def submit_multi_target_batch(
+        self,
+        project_id: str,
+        request: MultiTargetExportRequest,
+        auto_dispatch: bool = True,
+    ) -> ExportBatchRecord:
+        """Submit a multi-target batch export for a candidate or timeline across multiple aspect ratios."""
+        if not request.candidate_id and not request.timeline_id:
+            raise ValidationError("Either candidate_id or timeline_id must be provided for multi-target batch export.")
+
+        if not request.target_aspect_ratios:
+            raise ValidationError("At least one target aspect ratio must be requested.")
+
+        ratio_to_preset = {
+            "9:16": "shorts_reels_9_16",
+            "16:9": "landscape_16_9",
+            "1:1": "square_1_1",
+            "4:5": "portrait_4_5",
+            "4:3": "standard_4_3",
+            "3:4": "tall_3_4",
+        }
+
+        resolved_presets: List[ExportPreset] = []
+        for target in request.target_aspect_ratios:
+            preset_id = ratio_to_preset.get(target, target)
+            preset = STANDARD_EXPORT_PRESETS.get(preset_id)
+            if not preset:
+                raise ValidationError(f"Unsupported export target/preset: '{target}'. Supported: 9:16, 16:9, 1:1, 4:5.")
+            if preset not in resolved_presets:
+                resolved_presets.append(preset)
+
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+
+            # 1. Project validation
+            proj = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if not proj:
+                raise NotFoundError(f"Project '{project_id}' does not exist.")
+
+            # 2. Source validation
+            source_revision = 1
+            media_asset_id = None
+            base_title = request.title or "Batch Export"
+
+            if request.candidate_id:
+                cand = conn.execute(
+                    "SELECT * FROM shorts_candidates WHERE id = ? AND project_id = ?",
+                    (request.candidate_id, project_id),
+                ).fetchone()
+                if not cand:
+                    raise NotFoundError(f"Shorts candidate '{request.candidate_id}' not found in project '{project_id}'.")
+                media_asset_id = cand["media_asset_id"]
+                base_title = request.title or cand["title"] or cand["suggested_title"] or f"Short_{cand['id'][:8]}"
+
+                # P1.7 Missing media check
+                asset = conn.execute(
+                    "SELECT * FROM media_assets WHERE id = ? AND project_id = ?",
+                    (media_asset_id, project_id),
+                ).fetchone()
+                if not asset:
+                    raise NotFoundError(f"Media asset '{media_asset_id}' not found.")
+                if asset["availability_status"] == "missing":
+                    raise MediaFileMissingError(
+                        f"Media asset '{asset['id']}' is marked as missing. Relink the physical source file.",
+                        details={"media_asset_id": asset["id"], "file_path": asset["storage_path"]},
+                    )
+                src_path = Path(asset["storage_path"]) if asset["is_external"] else self.layout.media / asset["storage_path"]
+                if not src_path.exists():
+                    raise MediaFileMissingError(
+                        f"Physical media file does not exist on disk: {src_path}",
+                        details={"media_asset_id": asset["id"], "file_path": str(src_path)},
+                    )
+
+            elif request.timeline_id:
+                from app.services.timeline_service import TimelineService
+                tl_service = TimelineService(self.settings, self.db_path)
+                timeline = tl_service.get_timeline(request.timeline_id)
+                if timeline.duration <= 0.1:
+                    raise ValidationError("Timeline is empty or has zero duration.")
+                base_title = request.title or f"{timeline.name} Batch"
+                source_revision = getattr(timeline, "revision", 1) or 1
+
+                # Check all referenced media
+                referenced_media_ids = set()
+                for tr in timeline.tracks:
+                    for cl in tr.clips:
+                        if cl.source_media_id:
+                            referenced_media_ids.add(cl.source_media_id)
+
+                for m_id in referenced_media_ids:
+                    row = conn.execute("SELECT storage_path, availability_status FROM media_assets WHERE id = ?", (m_id,)).fetchone()
+                    if not row:
+                        raise NotFoundError(f"Referenced media asset '{m_id}' not found.")
+                    if row["availability_status"] == "missing":
+                        raise MediaFileMissingError(f"Media asset '{m_id}' is marked missing. Relink file.")
+                    p = Path(row["storage_path"])
+                    if not p.exists():
+                        raise MediaFileMissingError(f"Source media file not found on disk: {p}")
+                media_asset_id = list(referenced_media_ids)[0] if referenced_media_ids else "timeline"
+
+            # 3. P1.9 Quota check for total batch
+            from app.services.storage import StorageService
+            storage_svc = StorageService(self.settings)
+            incoming_est = len(resolved_presets) * 12 * 1024 * 1024
+            allowed, quota_err = storage_svc.check_quota_for_operation("generated_video", incoming_bytes=incoming_est)
+            if not allowed and quota_err:
+                raise StorageQuotaExceededError(
+                    quota_err,
+                    details={"category": "generated_video", "required_bytes": incoming_est},
+                )
+
+            batch_id = f"expbatch_{uuid.uuid4().hex[:12]}"
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            targets_list = [p.target_aspect_ratio for p in resolved_presets]
+
+            conn.execute(
+                """
+                INSERT INTO export_batches (
+                    id, project_id, timeline_id, candidate_id, source_revision,
+                    title, requested_targets_json, total_targets, completed_targets,
+                    failed_targets, status, progress_pct, error_message, created_at,
+                    updated_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'queued', 0.0, NULL, ?, ?, NULL)
+                """,
+                (
+                    batch_id,
+                    project_id,
+                    request.timeline_id,
+                    request.candidate_id,
+                    source_revision,
+                    base_title,
+                    json.dumps(targets_list),
+                    len(resolved_presets),
+                    now_iso,
+                    now_iso,
+                ),
+            )
+
+            batch_items: List[ExportBatchItem] = []
+            clean_title = re.sub(r'[^a-zA-Z0-9_\-]', '_', base_title)[:30]
+
+            for preset in resolved_presets:
+                exp_id = f"exp_{uuid.uuid4().hex[:12]}"
+                ratio_suffix = preset.target_aspect_ratio.replace(":", "x")
+                out_filename = f"{clean_title.lower()}_{ratio_suffix}_{exp_id[-6:]}.mp4"
+
+                # Create job
+                if request.candidate_id:
+                    input_cfg = {
+                        "export_id": exp_id,
+                        "batch_id": batch_id,
+                        "project_id": project_id,
+                        "candidate_id": request.candidate_id,
+                        "media_asset_id": media_asset_id,
+                        "preset_id": preset.preset_id,
+                        "title": f"{base_title} ({preset.target_aspect_ratio})",
+                        "output_filename": out_filename,
+                        "caption_config": request.caption_config.model_dump() if request.caption_config else CaptionConfig().model_dump(),
+                        "audio_config": request.audio_config.model_dump() if request.audio_config else AudioConfig().model_dump(),
+                        "crf": request.crf or preset.crf,
+                        "is_preview": request.is_preview,
+                        "acceleration_mode": request.acceleration_mode,
+                    }
+                    job = self.jobs.create_job(
+                        job_type="export_render",
+                        project_id=project_id,
+                        priority=100,
+                        input_config=input_cfg,
+                        media_asset_id=media_asset_id,
+                        auto_dispatch=False,
+                    )
+                else:
+                    input_cfg = {
+                        "export_id": exp_id,
+                        "batch_id": batch_id,
+                        "timeline_id": request.timeline_id,
+                        "preset_id": preset.preset_id,
+                        "title": f"{base_title} ({preset.target_aspect_ratio})",
+                        "crf": request.crf or preset.crf,
+                        "include_audio": True,
+                        "acceleration_mode": request.acceleration_mode,
+                    }
+                    job = self.jobs.create_job(
+                        job_type="timeline_render",
+                        project_id=project_id,
+                        priority=100,
+                        input_config=input_cfg,
+                        auto_dispatch=False,
+                    )
+
+                conn.execute(
+                    """
+                    INSERT INTO exports (
+                        id, project_id, candidate_id, media_asset_id, timeline_id,
+                        batch_id, render_job_id, title, export_preset, target_aspect_ratio,
+                        target_width, target_height, video_codec, audio_codec, pixel_fmt,
+                        fps, crf, video_bitrate, audio_bitrate, caption_config_json,
+                        audio_config_json, output_path, output_filename, file_size_bytes,
+                        duration_seconds, status, validation_status, validation_details_json,
+                        stream_topology_json, error_message, created_at, completed_at
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, NULL, ?, 0, 0, 'queued', 'unvalidated', '{}',
+                        NULL, NULL, ?, NULL
+                    )
+                    """,
+                    (
+                        exp_id,
+                        project_id,
+                        request.candidate_id,
+                        media_asset_id,
+                        request.timeline_id,
+                        batch_id,
+                        job.id,
+                        f"{base_title} ({preset.target_aspect_ratio})",
+                        preset.preset_id,
+                        preset.target_aspect_ratio,
+                        preset.target_width if not request.is_preview else int(preset.target_width * 480 / preset.target_height),
+                        preset.target_height if not request.is_preview else 480,
+                        preset.video_codec,
+                        preset.audio_codec,
+                        preset.pixel_fmt,
+                        preset.fps,
+                        request.crf or preset.crf,
+                        preset.video_bitrate,
+                        preset.audio_bitrate,
+                        json.dumps(request.caption_config.model_dump() if request.caption_config else {}),
+                        json.dumps(request.audio_config.model_dump() if request.audio_config else {}),
+                        out_filename,
+                        now_iso,
+                    ),
+                )
+                batch_items.append(
+                    ExportBatchItem(
+                        export_id=exp_id,
+                        target_aspect_ratio=preset.target_aspect_ratio,
+                        preset_id=preset.preset_id,
+                        status="queued",
+                        progress_pct=0.0,
+                        output_filename=out_filename,
+                    )
+                )
+
+        if auto_dispatch:
+            batch_thread = threading.Thread(
+                target=self._execute_multi_target_batch,
+                args=(batch_id,),
+                daemon=True,
+                name=f"export_batch_{batch_id}",
+            )
+            batch_thread.start()
+
+        return ExportBatchRecord(
+            id=batch_id,
+            project_id=project_id,
+            timeline_id=request.timeline_id,
+            candidate_id=request.candidate_id,
+            source_revision=source_revision,
+            title=base_title,
+            requested_targets=targets_list,
+            total_targets=len(resolved_presets),
+            completed_targets=0,
+            failed_targets=0,
+            status="queued",
+            progress_pct=0.0,
+            created_at=now_iso,
+            updated_at=now_iso,
+            items=batch_items,
+        )
+
+    def _execute_multi_target_batch(self, batch_id: str) -> None:
+        """Background worker executing batch export items with bounded concurrency."""
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            batch = conn.execute("SELECT * FROM export_batches WHERE id = ?", (batch_id,)).fetchone()
+            if not batch:
+                logger.error("Export batch %s not found for execution", batch_id)
+                return
+            conn.execute(
+                "UPDATE export_batches SET status = 'rendering', updated_at = datetime('now') WHERE id = ?",
+                (batch_id,),
+            )
+
+        logger.info("Starting execution of export batch %s", batch_id)
+
+        def _render_item(exp_id: str, job_id: str, is_timeline: bool, project_id: str, timeline_id: Optional[str], preset: ExportPreset) -> None:
+            with _EXPORT_CONCURRENCY_SEMAPHORE:
+                with sqlite_session(self.db_path) as conn:
+                    conn.row_factory = sqlite3.Row
+                    b_cur = conn.execute("SELECT status FROM export_batches WHERE id = ?", (batch_id,)).fetchone()
+                    if b_cur and b_cur["status"] in ("cancelling", "cancelled"):
+                        logger.info("Skipping export %s as batch %s is cancelled", exp_id, batch_id)
+                        return
+
+                try:
+                    if is_timeline:
+                        from app.models.timeline import TimelineRenderRequest
+                        tl_req = TimelineRenderRequest(preset_id=preset.preset_id)
+                        from app.services.timeline_renderer import TimelineRenderer
+                        tl_renderer = TimelineRenderer(self.settings, self.db_path)
+                        tl_renderer._execute_timeline_render(job_id, project_id, timeline_id, preset, tl_req)
+                    else:
+                        self.execute_render_job(job_id)
+                except Exception as item_err:
+                    logger.error("Batch item %s (job %s) failed: %s", exp_id, job_id, item_err)
+                finally:
+                    self._sync_batch_progress(batch_id)
+
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT * FROM exports WHERE batch_id = ? AND status != 'completed'", (batch_id,)).fetchall()
+
+        threads: List[threading.Thread] = []
+        for r in rows:
+            is_tl = bool(r["timeline_id"])
+            preset = STANDARD_EXPORT_PRESETS.get(r["export_preset"], STANDARD_EXPORT_PRESETS["shorts_reels_9_16"])
+            t = threading.Thread(
+                target=_render_item,
+                args=(r["id"], r["render_job_id"], is_tl, r["project_id"], r["timeline_id"], preset),
+                daemon=True,
+                name=f"batch_item_{r['id']}",
+            )
+            threads.append(t)
+            t.start()
+
+        for t in threads:
+            t.join()
+
+        self._sync_batch_progress(batch_id)
+        logger.info("Export batch %s execution finished", batch_id)
+
+    def _sync_batch_progress(self, batch_id: str) -> None:
+        """Recalculate and update batch progress and aggregate state."""
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            items = conn.execute("SELECT status, render_job_id FROM exports WHERE batch_id = ?", (batch_id,)).fetchall()
+            if not items:
+                return
+
+            completed = sum(1 for it in items if it["status"] == "completed")
+            failed = sum(1 for it in items if it["status"] == "failed")
+            cancelled = sum(1 for it in items if it["status"] == "cancelled")
+            total = len(items)
+
+            total_pct = 0.0
+            for it in items:
+                if it["status"] == "completed":
+                    total_pct += 100.0
+                elif it["status"] in ("failed", "cancelled"):
+                    total_pct += 100.0
+                elif it["render_job_id"]:
+                    try:
+                        j = self.jobs.get_job(it["render_job_id"])
+                        total_pct += (j.progress_pct or 0.0)
+                    except Exception:
+                        pass
+
+            avg_progress = round(total_pct / max(1, total), 1)
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+            if completed == total:
+                agg_status = "completed"
+                completed_at = now_iso
+            elif (completed + failed + cancelled) >= total:
+                if completed > 0 and failed > 0:
+                    agg_status = "partial"
+                elif failed > 0 and completed == 0:
+                    agg_status = "failed"
+                elif cancelled > 0:
+                    agg_status = "cancelled"
+                else:
+                    agg_status = "completed"
+                completed_at = now_iso
+            else:
+                agg_status = "rendering"
+                completed_at = None
+
+            conn.execute(
+                """
+                UPDATE export_batches
+                SET completed_targets = ?, failed_targets = ?, progress_pct = ?, status = ?, completed_at = coalesce(completed_at, ?), updated_at = ?
+                WHERE id = ?
+                """,
+                (completed, failed, avg_progress, agg_status, completed_at, now_iso, batch_id),
+            )
+
+    def get_export_batch(self, project_id: str, batch_id: str) -> ExportBatchRecord:
+        """Fetch status and item details for a specific export batch."""
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            b = conn.execute(
+                "SELECT * FROM export_batches WHERE id = ? AND project_id = ?",
+                (batch_id, project_id),
+            ).fetchone()
+            if not b:
+                raise NotFoundError(f"Export batch '{batch_id}' not found in project '{project_id}'.")
+
+            exp_rows = conn.execute(
+                "SELECT * FROM exports WHERE batch_id = ? ORDER BY created_at ASC",
+                (batch_id,),
+            ).fetchall()
+
+            items: List[ExportBatchItem] = []
+            for r in exp_rows:
+                pct = 0.0
+                if r["status"] == "completed":
+                    pct = 100.0
+                elif r["render_job_id"]:
+                    try:
+                        j = self.jobs.get_job(r["render_job_id"])
+                        pct = j.progress_pct or 0.0
+                    except Exception:
+                        pass
+                items.append(
+                    ExportBatchItem(
+                        export_id=r["id"],
+                        target_aspect_ratio=r["target_aspect_ratio"],
+                        preset_id=r["export_preset"],
+                        status=r["status"],
+                        progress_pct=pct,
+                        output_filename=r["output_filename"],
+                        file_size_bytes=r["file_size_bytes"] or 0,
+                        validation_status=r["validation_status"],
+                        error_message=r["error_message"],
+                    )
+                )
+
+            return ExportBatchRecord(
+                id=b["id"],
+                project_id=b["project_id"],
+                timeline_id=b["timeline_id"],
+                candidate_id=b["candidate_id"],
+                source_revision=b["source_revision"],
+                title=b["title"],
+                requested_targets=json.loads(b["requested_targets_json"] or "[]"),
+                total_targets=b["total_targets"],
+                completed_targets=b["completed_targets"],
+                failed_targets=b["failed_targets"],
+                status=b["status"],
+                progress_pct=b["progress_pct"],
+                error_message=b["error_message"],
+                created_at=b["created_at"],
+                updated_at=b["updated_at"],
+                completed_at=b["completed_at"],
+                items=items,
+            )
+
+    def list_export_batches(
+        self,
+        project_id: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[ExportBatchRecord]:
+        """List export batches for a project."""
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT id FROM export_batches WHERE project_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (project_id, limit, offset),
+            ).fetchall()
+        return [self.get_export_batch(project_id, r["id"]) for r in rows]
+
+    def cancel_export_batch(self, project_id: str, batch_id: str) -> Dict[str, Any]:
+        """Cancel all in-flight rendering jobs for an export batch."""
+        batch = self.get_export_batch(project_id, batch_id)
+        with sqlite_session(self.db_path) as conn:
+            conn.execute(
+                "UPDATE export_batches SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?",
+                (batch_id,),
+            )
+            exp_rows = conn.execute("SELECT id FROM exports WHERE batch_id = ?", (batch_id,)).fetchall()
+
+        for r in exp_rows:
+            try:
+                self.cancel_export_render(project_id, r["id"])
+            except Exception:
+                pass
+
+        self._sync_batch_progress(batch_id)
+        return {"batch_id": batch_id, "status": "cancelled"}
+
+    def retry_export_batch(
+        self,
+        project_id: str,
+        batch_id: str,
+        auto_dispatch: bool = True,
+    ) -> ExportBatchRecord:
+        """Retry only the failed items inside an export batch."""
+        batch = self.get_export_batch(project_id, batch_id)
+        failed_items = [it for it in batch.items if it.status == "failed"]
+        if not failed_items:
+            return batch
+
+        with sqlite_session(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            for it in failed_items:
+                conn.execute(
+                    "UPDATE exports SET status = 'queued', error_message = NULL WHERE id = ?",
+                    (it.export_id,),
+                )
+                exp_row = conn.execute("SELECT render_job_id FROM exports WHERE id = ?", (it.export_id,)).fetchone()
+                if exp_row and exp_row["render_job_id"]:
+                    conn.execute(
+                        "UPDATE jobs SET status = 'queued', error_message = NULL, progress_pct = 0.0 WHERE id = ?",
+                        (exp_row["render_job_id"],),
+                    )
+            conn.execute(
+                "UPDATE export_batches SET status = 'queued', failed_targets = 0, updated_at = datetime('now') WHERE id = ?",
+                (batch_id,),
+            )
+
+        if auto_dispatch:
+            batch_thread = threading.Thread(
+                target=self._execute_multi_target_batch,
+                args=(batch_id,),
+                daemon=True,
+                name=f"export_batch_retry_{batch_id}",
+            )
+            batch_thread.start()
+
+        return self.get_export_batch(project_id, batch_id)
 
     # -------------------------------------------------------------------------
     # Core 15-Stage Execution Pipeline
@@ -504,12 +1083,14 @@ class ExportService:
             else:
                 media_path = self.layout.media / asset["storage_path"]
 
-            if not media_path.exists():
-                raise NotFoundError(f"Source media file not found on disk: {media_path}")
+            if asset["availability_status"] == "missing" or not media_path.exists():
+                raise MediaFileMissingError(f"Source media file not found on disk: {media_path}")
 
             source_w = int(asset["width"] or 1920)
             source_h = int(asset["height"] or 1080)
             has_audio = self._check_media_has_audio(media_path)
+            meta = json.loads(asset["metadata_json"] or "{}") if "metadata_json" in asset.keys() and asset["metadata_json"] else {}
+            is_10bit = "10" in str(meta.get("pix_fmt", "")) or "p010" in str(meta.get("pix_fmt", ""))
 
             # Stage 4 & 5: Load or resolve reframing instructions
             self.jobs.transition_job_state(job_id, "running", progress_pct=15.0, stage="resolving_framing")
@@ -558,173 +1139,221 @@ class ExportService:
                 if s["id"] in corr_map:
                     s["text"] = corr_map[s["id"]]
 
+        # Resolve hardware acceleration encoder
+        hw_svc = get_hardware_acceleration_service(self.db_path)
+        target_codec = getattr(preset, "video_codec", "libx264")
+        requested_mode = cfg.get("acceleration_mode")
+        resolved_enc = hw_svc.resolve_encoder(
+            requested_mode=requested_mode,
+            target_codec=target_codec,
+            quality_crf=crf,
+            is_10bit=is_10bit,
+            is_preview=is_preview,
+        )
+
         # Stage 7: Prepare temporary workspace
         job_temp_dir = self.layout.temp / f"job_{job_id}"
         job_temp_dir.mkdir(parents=True, exist_ok=True)
         temp_rendered_mp4 = job_temp_dir / "render_scratch.mp4"
 
+        attempt_enc = resolved_enc
+        max_attempts = 2 if resolved_enc.family != "cpu" else 1
+        render_success = False
+        last_error = None
+        t_render_start = None
+        t_render_end = None
+        cancelled_early = False
+
         try:
-            # Stage 8 & 9: Build video filtergraph (Dynamic Crop + Scaling)
-            self.jobs.transition_job_state(job_id, "running", progress_pct=25.0, stage="compiling_filtergraph")
-
-            crop_filter, cw, ch = build_crop_filter_expression(
-                keyframes=keyframes,
-                start_time=clip_start,
-                end_time=clip_end,
-                source_w=source_w,
-                source_h=source_h,
-                output_w=target_w,
-                output_h=target_h,
-            )
-
-            vf_filters = [crop_filter]
-
-            # Stage 10: Generate and attach captions if requested
-            self.jobs.transition_job_state(job_id, "running", progress_pct=35.0, stage="generating_captions")
-            if caption_cfg.mode != "none":
-                caption_engine = CaptionEngine(caption_cfg)
-                ass_path = job_temp_dir / "captions.ass"
-                generated_ass = caption_engine.generate_ass_file(
-                    transcript_segments=segments,
-                    clip_start_time=clip_start,
-                    clip_end_time=clip_end,
-                    output_file_path=ass_path,
-                    canvas_width=target_w,
-                    canvas_height=target_h,
-                )
-                if generated_ass and generated_ass.exists():
-                    # Use relative filename inside job_temp_dir to completely avoid Windows path escaping issues
-                    vf_filters.append("ass=filename=captions.ass")
-
-            vf_str = ",".join(vf_filters)
-
-            # Stage 11: Apply audio processing filters
-            self.jobs.transition_job_state(job_id, "running", progress_pct=45.0, stage="processing_audio")
-            audio_pipe = AudioPipeline(audio_cfg)
-            af_str, extra_audio_args = audio_pipe.build_audio_filters(
-                duration=duration,
-                has_source_audio=has_audio,
-            )
-
-            # Stage 12: Encode video and audio with real-time FFmpeg progress
-            self.jobs.transition_job_state(job_id, "running", progress_pct=50.0, stage="rendering_video")
-
-            cmd = [
-                self.settings.ffmpeg_path or "ffmpeg",
-                "-y",
-                "-ss", f"{clip_start:.3f}",
-                "-t", f"{duration:.3f}",
-                "-i", str(media_path.resolve()),
-            ]
-            if extra_audio_args:
-                cmd.extend(extra_audio_args)
-                cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-shortest"])
-
-            cmd.extend([
-                "-vf", vf_str,
-                "-c:v", preset.video_codec,
-                "-preset", "faster" if not is_preview else "ultrafast",
-                "-crf", str(crf),
-                "-pix_fmt", preset.pixel_fmt,
-            ])
-
-            if af_str:
-                cmd.extend(["-af", af_str])
-
-            cmd.extend([
-                "-c:a", preset.audio_codec,
-                "-b:a", preset.audio_bitrate,
-                "-ar", str(audio_cfg.sample_rate),
-                "-ac", str(audio_cfg.channels),
-                "-movflags", "+faststart",
-                "-threads", str(self.settings.ffmpeg_threads),
-                "-progress", "pipe:1",
-                "-nostats",
-                str(temp_rendered_mp4.resolve()),
-            ])
-
-            logger.info("Executing export render cmd in %s: %s", job_temp_dir, " ".join(cmd[:12]))
-
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(job_temp_dir),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-
-            with _PROCESS_LOCK:
-                _ACTIVE_RENDER_PROCESSES[job_id] = proc
-
-            self.jobs.transition_job_state(job_id, "running", worker_pid=proc.pid, stage="rendering_video")
-
-            # Parse real-time progress and error logs from stdout
-            output_lines: List[str] = []
-            cancelled_early = False
-            if proc.stdout:
-                for line in proc.stdout:
-                    line_str = line.strip()
-                    output_lines.append(line_str)
-
-                    # Periodic cancellation check
-                    if line_str.startswith("out_time_us=") or len(output_lines) % 10 == 0:
+            for attempt in range(max_attempts):
+                if attempt > 0:
+                    logger.warning("Hardware render failed with encoder '%s'. Initiating whole-export CPU fallback...", resolved_enc.encoder_name)
+                    self.jobs.transition_job_state(job_id, "running", progress_pct=25.0, stage="hardware_fallback_cpu")
+                    if temp_rendered_mp4.exists():
                         try:
-                            job_cur = self.jobs.get_job(job_id)
-                            if job_cur.status in ("cancelling", "cancelled"):
+                            temp_rendered_mp4.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                    attempt_enc = hw_svc.resolve_cpu_fallback(
+                        resolved_enc,
+                        quality_crf=crf,
+                        is_preview=is_preview,
+                        fallback_reason=last_error,
+                    )
+
+                # Stage 8 & 9: Build video filtergraph (Dynamic Crop + Scaling + Pixel Format)
+                self.jobs.transition_job_state(job_id, "running", progress_pct=25.0 if attempt == 0 else 30.0, stage="compiling_filtergraph")
+
+                crop_filter, cw, ch = build_crop_filter_expression(
+                    keyframes=keyframes,
+                    start_time=clip_start,
+                    end_time=clip_end,
+                    source_w=source_w,
+                    source_h=source_h,
+                    output_w=target_w,
+                    output_h=target_h,
+                )
+
+                vf_filters = [crop_filter]
+
+                # Stage 10: Generate and attach captions if requested
+                if caption_cfg.mode != "none":
+                    caption_engine = CaptionEngine(caption_cfg)
+                    ass_path = job_temp_dir / "captions.ass"
+                    generated_ass = caption_engine.generate_ass_file(
+                        transcript_segments=segments,
+                        clip_start_time=clip_start,
+                        clip_end_time=clip_end,
+                        output_file_path=ass_path,
+                        canvas_width=target_w,
+                        canvas_height=target_h,
+                    )
+                    if generated_ass and generated_ass.exists():
+                        # Use relative filename inside job_temp_dir to completely avoid Windows path escaping issues
+                        vf_filters.append("ass=filename=captions.ass")
+
+                # Match resolved hardware or software pixel format
+                if attempt_enc.filter_format:
+                    vf_filters.append(attempt_enc.filter_format)
+
+                vf_str = ",".join(vf_filters)
+
+                # Stage 11: Apply audio processing filters
+                self.jobs.transition_job_state(job_id, "running", progress_pct=45.0, stage="processing_audio")
+                audio_pipe = AudioPipeline(audio_cfg)
+                af_str, extra_audio_args = audio_pipe.build_audio_filters(
+                    duration=duration,
+                    has_source_audio=has_audio,
+                )
+
+                # Stage 12: Encode video and audio with real-time FFmpeg progress
+                self.jobs.transition_job_state(job_id, "running", progress_pct=50.0, stage="rendering_video")
+
+                cmd = [
+                    self.settings.ffmpeg_path or "ffmpeg",
+                    "-y",
+                    "-ss", f"{clip_start:.3f}",
+                    "-t", f"{duration:.3f}",
+                    "-i", str(media_path.resolve()),
+                ]
+                if extra_audio_args:
+                    cmd.extend(extra_audio_args)
+                    cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-shortest"])
+
+                cmd.extend(["-vf", vf_str])
+                cmd.extend(attempt_enc.output_args)
+
+                if af_str:
+                    cmd.extend(["-af", af_str])
+
+                cmd.extend([
+                    "-c:a", preset.audio_codec,
+                    "-b:a", preset.audio_bitrate,
+                    "-ar", str(audio_cfg.sample_rate),
+                    "-ac", str(audio_cfg.channels),
+                    "-movflags", "+faststart",
+                    "-threads", str(self.settings.ffmpeg_threads),
+                    "-progress", "pipe:1",
+                    "-nostats",
+                    str(temp_rendered_mp4.resolve()),
+                ])
+
+                logger.info("Executing export render cmd (attempt %d, encoder %s) in %s: %s", attempt, attempt_enc.encoder_name, job_temp_dir, " ".join(cmd[:15]))
+
+                t_render_start = time.perf_counter()
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(job_temp_dir),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                )
+
+                with _PROCESS_LOCK:
+                    _ACTIVE_RENDER_PROCESSES[job_id] = proc
+
+                self.jobs.transition_job_state(job_id, "running", worker_pid=proc.pid, stage="rendering_video")
+
+                output_lines: List[str] = []
+                cancelled_early = False
+                if proc.stdout:
+                    for line in proc.stdout:
+                        line_str = line.strip()
+                        output_lines.append(line_str)
+                        if len(output_lines) > 50:
+                            output_lines.pop(0)
+
+                        # Periodic cancellation check
+                        if line_str.startswith("out_time_us=") or len(output_lines) % 10 == 0:
+                            try:
+                                job_cur = self.jobs.get_job(job_id)
+                                if job_cur.status in ("cancelling", "cancelled"):
+                                    cancelled_early = True
+                                    proc.kill()
+                                    break
+                            except Exception:
+                                pass
+
+                        if line_str.startswith("out_time_us="):
+                            try:
+                                us = int(line_str.split("=")[1])
+                                curr_sec = us / 1_000_000.0
+                                pct = min(92.0, 50.0 + (curr_sec / max(0.1, duration)) * 42.0)
+                                self.jobs.transition_job_state(
+                                    job_id, "running", progress_pct=round(pct, 1), stage="rendering_video"
+                                )
+                            except AppError:
+                                # State transition rejected (e.g. status was transitioned to cancelling/cancelled)
                                 cancelled_early = True
                                 proc.kill()
                                 break
-                        except Exception:
-                            pass
+                            except Exception:
+                                pass
 
-                    if line_str.startswith("out_time_us="):
+                proc.wait()
+                t_render_end = time.perf_counter()
+
+                with _PROCESS_LOCK:
+                    _ACTIVE_RENDER_PROCESSES.pop(job_id, None)
+
+                # Check if cancellation was requested or process was killed
+                job_check = self.jobs.get_job(job_id)
+                if cancelled_early or job_check.status in {"cancelling", "cancelled"}:
+                    if temp_rendered_mp4.exists():
                         try:
-                            us = int(line_str.split("=")[1])
-                            curr_sec = us / 1_000_000.0
-                            pct = min(92.0, 50.0 + (curr_sec / max(0.1, duration)) * 42.0)
-                            self.jobs.transition_job_state(
-                                job_id, "running", progress_pct=round(pct, 1), stage="rendering_video"
-                            )
-                        except AppError:
-                            # State transition rejected (e.g. status was transitioned to cancelling/cancelled)
-                            cancelled_early = True
-                            proc.kill()
-                            break
+                            temp_rendered_mp4.unlink(missing_ok=True)
                         except Exception:
                             pass
+                    if job_check.status == "cancelling":
+                        try:
+                            self.jobs.transition_job_state(job_id, "cancelled", stage="cancelled")
+                        except Exception:
+                            pass
+                    with sqlite_session(self.db_path) as conn:
+                        conn.execute(
+                            "UPDATE exports SET status = 'cancelled', error_message = 'Cancelled by user', completed_at = datetime('now') WHERE id = ?",
+                            (export_id,),
+                        )
+                    return {"status": "cancelled"}
 
-            proc.wait()
+                if proc.returncode == 0 and temp_rendered_mp4.exists() and temp_rendered_mp4.stat().st_size >= 100:
+                    render_success = True
+                    break
+                else:
+                    tail = "\n".join(output_lines[-20:]) if output_lines else f"FFmpeg exited with code {proc.returncode}"
+                    sanitized_tail = sanitize_diagnostic_message(tail)
+                    last_error = f"Render failed (code {proc.returncode}): {sanitized_tail}"
+                    if attempt_enc.family == "cpu":
+                        break
 
-            with _PROCESS_LOCK:
-                _ACTIVE_RENDER_PROCESSES.pop(job_id, None)
-
-            # Check if cancellation was requested or process was killed
-            job_check = self.jobs.get_job(job_id)
-            if cancelled_early or job_check.status in {"cancelling", "cancelled"}:
+            if not render_success:
                 if temp_rendered_mp4.exists():
                     try:
                         temp_rendered_mp4.unlink(missing_ok=True)
                     except Exception:
                         pass
-                if job_check.status == "cancelling":
-                    try:
-                        self.jobs.transition_job_state(job_id, "cancelled", stage="cancelled")
-                    except Exception:
-                        pass
-                with sqlite_session(self.db_path) as conn:
-                    conn.execute(
-                        "UPDATE exports SET status = 'cancelled', error_message = 'Cancelled by user', completed_at = datetime('now') WHERE id = ?",
-                        (export_id,),
-                    )
-                return {"status": "cancelled"}
-
-            if proc.returncode != 0:
-                err_msg = "\n".join(output_lines[-20:]) if output_lines else "FFmpeg process failed"
-                raise ProcessingError(f"Render failed (code {proc.returncode}): {err_msg}")
-
-            if not temp_rendered_mp4.exists() or temp_rendered_mp4.stat().st_size == 0:
-                raise ProcessingError("FFmpeg reported success but output file was not created or is empty.")
+                raise ProcessingError(last_error or "FFmpeg reported success but output file was not created or is empty.")
 
             # Stage 13: Validate output
             self.jobs.transition_job_state(job_id, "running", progress_pct=94.0, stage="validating_output")
@@ -733,7 +1362,7 @@ class ExportService:
                 expected_duration=duration,
                 expected_width=target_w,
                 expected_height=target_h,
-                expected_video_codec=preset.video_codec,
+                expected_video_codec=attempt_enc.encoder_name,
                 expected_audio_codec=preset.audio_codec if has_audio else None,
             )
 
@@ -772,7 +1401,24 @@ class ExportService:
                         time.sleep(0.2)
             final_size = final_output_path.stat().st_size
 
+            # Calculate actual encoding FPS from duration and measured render time
+            elapsed_render = max(0.0001, (t_render_end or time.perf_counter()) - (t_render_start or time.perf_counter()))
+            total_frames = val_details.duration * (preset.fps or 30.0)
+            encode_fps = round(total_frames / elapsed_render, 2) if elapsed_render > 0.0001 else None
+
+            # Prepare validation details payload with fallback diagnostics if occurred
+            val_dict = val_details.model_dump()
+            if attempt_enc.is_fallback:
+                val_dict["fallback"] = {
+                    "occurred": True,
+                    "hardware_encoder": resolved_enc.encoder_name,
+                    "fallback_encoder": attempt_enc.encoder_name,
+                    "reason": attempt_enc.fallback_reason,
+                }
+            val_json = json.dumps(val_dict)
             now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            req_mode_recorded = resolved_enc.requested_mode or resolved_enc.encoder_name
+
             with sqlite_session(self.db_path) as conn:
                 conn.execute(
                     """
@@ -786,6 +1432,11 @@ class ExportService:
                         target_height = ?,
                         validation_status = 'valid',
                         validation_details_json = ?,
+                        stream_topology_json = ?,
+                        encoder_requested = ?,
+                        encoder_used = ?,
+                        encode_fps = ?,
+                        acceleration_mode = ?,
                         error_message = NULL,
                         completed_at = ?
                     WHERE id = ?
@@ -797,7 +1448,12 @@ class ExportService:
                         val_details.duration,
                         val_details.width,
                         val_details.height,
-                        json.dumps(val_details.model_dump()),
+                        val_json,
+                        json.dumps(val_details.stream_topology or {}),
+                        resolved_enc.encoder_name,
+                        attempt_enc.encoder_name,
+                        encode_fps,
+                        req_mode_recorded,
                         now_iso,
                         export_id,
                     ),
@@ -815,10 +1471,13 @@ class ExportService:
                     "duration": val_details.duration,
                     "width": val_details.width,
                     "height": val_details.height,
+                    "encoder_used": attempt_enc.encoder_name,
+                    "acceleration_mode": req_mode_recorded,
+                    "encode_fps": encode_fps,
                 },
             )
 
-            logger.info("Export completed successfully: %s (%dx%d, %d bytes)", final_output_path.name, val_details.width, val_details.height, final_size)
+            logger.info("Export completed successfully: %s (%dx%d, %d bytes, encoder=%s, fps=%s)", final_output_path.name, val_details.width, val_details.height, final_size, attempt_enc.encoder_name, encode_fps)
             return {
                 "export_id": export_id,
                 "job_id": job_id,
@@ -827,6 +1486,9 @@ class ExportService:
                 "width": val_details.width,
                 "height": val_details.height,
                 "file_size_bytes": final_size,
+                "encoder_used": attempt_enc.encoder_name,
+                "acceleration_mode": req_mode_recorded,
+                "encode_fps": encode_fps,
                 "status": "completed",
             }
 
@@ -1038,4 +1700,11 @@ class ExportService:
             error_message=row["error_message"],
             created_at=row["created_at"],
             completed_at=row["completed_at"],
+            timeline_id=row["timeline_id"] if "timeline_id" in row.keys() else None,
+            batch_id=row["batch_id"] if "batch_id" in row.keys() else None,
+            stream_topology=json.loads(row["stream_topology_json"]) if "stream_topology_json" in row.keys() and row["stream_topology_json"] else None,
+            encoder_requested=row["encoder_requested"] if "encoder_requested" in row.keys() else None,
+            encoder_used=row["encoder_used"] if "encoder_used" in row.keys() else None,
+            encode_fps=row["encode_fps"] if "encode_fps" in row.keys() else None,
+            acceleration_mode=row["acceleration_mode"] if "acceleration_mode" in row.keys() else None,
         )

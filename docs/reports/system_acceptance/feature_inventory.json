@@ -1,0 +1,138 @@
+[
+  {
+    "feature_id": "FEAT-01",
+    "feature": "Production Single-Port Serving",
+    "ui_location": "http://127.0.0.1:8000/",
+    "backend_dependency": "backend/app/main.py (FastAPI SPA static bundle serving)",
+    "expected_behavior": "Serves production Vite bundle, client-side SPA routing, API routes take precedence, missing static assets return 404 JSON",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-02",
+    "feature": "Dashboard Summary Metrics & Navigation",
+    "ui_location": "DashboardView (Nav: Dashboard / /)",
+    "backend_dependency": "GET /api/v1/health, GET /api/v1/projects, GET /api/v1/jobs",
+    "expected_behavior": "Displays total videos, shorts count, active background jobs, storage utilization, and quick action buttons",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-03",
+    "feature": "Project Selector & Management",
+    "ui_location": "Top Bar / Project Manager (/projects)",
+    "backend_dependency": "GET /api/v1/projects, POST /api/v1/projects, DELETE /api/v1/projects/{id}",
+    "expected_behavior": "Allows creating, switching, and deleting projects with cascading reference counting",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-04",
+    "feature": "Chunked Video Ingestion & Quota Preflight",
+    "ui_location": "ShortVideoGeneratorLibrary / Upload Modal (/videos, /media)",
+    "backend_dependency": "POST /api/v1/projects/{project_id}/media/upload or POST /api/v1/media/upload",
+    "expected_behavior": "Multipart chunked streaming upload with on-the-fly SHA-256 calculation, quota preflight check, deduplication detection, progress bar",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-05",
+    "feature": "Media Library Discovery, Search, Filtering & Sorting",
+    "ui_location": "ShortVideoGeneratorLibrary (/videos, /media)",
+    "backend_dependency": "GET /api/v1/projects/{id}/media or GET /api/v1/media",
+    "expected_behavior": "Debounced search, format/status filtering, allowlisted SQL sorting, pagination, technical badges",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-06",
+    "feature": "Media Technical Inspection & Stream Topology",
+    "ui_location": "Video Card -> Inspect / Info Icon",
+    "backend_dependency": "GET /api/v1/media/{id}",
+    "expected_behavior": "Displays complete stream breakdown (codecs, bitrates, channels, sample rate), pixel format, SHA-256, deduplication reference count",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-07",
+    "feature": "Missing Media Recovery & Relinking (P1.7)",
+    "ui_location": "MediaRelinkModal (ShortVideoGeneratorLibrary & VideoEditDashboard)",
+    "backend_dependency": "POST /api/v1/media/{id}/relink, POST /api/v1/media/reconcile-availability",
+    "expected_behavior": "Highlights missing assets with red badge, allows browsing replacement path or streaming re-upload with duration/hash validation",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-08",
+    "feature": "Media Deduplication & Reference Counting (P1.8)",
+    "ui_location": "ShortVideoGeneratorLibrary (Shared (N) badge)",
+    "backend_dependency": "stored_media_files, /media/deduplication/stats",
+    "expected_behavior": "Duplicate uploads increment reference count with 0 additional disk usage",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-09",
+    "feature": "Video Edit Dashboard (Tabbed Workspace)",
+    "ui_location": "VideoEditDashboard (/videos/:media_id, /studio/:media_id)",
+    "backend_dependency": "GET /api/v1/media/{id}",
+    "expected_behavior": "Tabbed navigation across 8 specialized functional modules for the selected video",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-10",
+    "feature": "AI Video Intelligence Analysis (P2.1)",
+    "ui_location": "VideoEditDashboard Tab 1 (AnalysisWorkspace)",
+    "backend_dependency": "POST /api/v1/media/{id}/analysis/start",
+    "expected_behavior": "Validates video, extracts audio, executes Faster-Whisper transcription, detects scene boundaries, extracts sampled keyframes, runs Qwen-VL visual observations, streams progress",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-11",
+    "feature": "Multimodal Highlight Discovery & Candidate Ranking (P2.2)",
+    "ui_location": "VideoEditDashboard Tab 2 (HighlightsWorkspace)",
+    "backend_dependency": "POST /api/v1/media/{id}/highlights/discover, GET /api/v1/media/{id}/highlights/recommendations",
+    "expected_behavior": "Discovers natural-boundary candidates, computes 7 signal scores, handles missing modalities without phantom data, groups overlapping alternatives, sorts by rank (#1, #2), displays transcript excerpts",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-12",
+    "feature": "Smart Reframing & Portrait Composition (P2.3)",
+    "ui_location": "VideoEditDashboard Tab 3 (ReframingWorkspace)",
+    "backend_dependency": "POST /api/v1/media/{id}/reframing/analyze, GET /api/v1/reframing/{id}/preview",
+    "expected_behavior": "Computes subject-centered 9:16 keyframes, snaps framing across scene cuts without panning blur, verifies mathematical preview/render parity, supports manual crop overrides and revision history",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-13",
+    "feature": "Real Video Rendering & Export (P2.3 / Module E)",
+    "ui_location": "ReframingWorkspace (Render Portrait Video) & ExportStudio (Tab 7)",
+    "backend_dependency": "POST /api/v1/reframing/{id}/render, GET /api/v1/reframing/{id}/video",
+    "expected_behavior": "Executes FFmpeg portrait render, outputs valid H.264/AAC 1080x1920 MP4, provides in-browser preview with HTTP 206 byte-range seeking and direct download",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-14",
+    "feature": "Process Manager & Working Queue",
+    "ui_location": "WorkingQueueView (/processes, /queue)",
+    "backend_dependency": "GET /api/v1/processes, POST /api/v1/jobs/{id}/cancel, POST /api/v1/jobs/{id}/retry",
+    "expected_behavior": "Live progress tracking, category filtering, log inspection drawer, cancel and retry controls",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-15",
+    "feature": "Storage Management & Quotas (P1.9)",
+    "ui_location": "SettingsManager -> Storage Tab (/settings)",
+    "backend_dependency": "GET /api/v1/maintenance/breakdown, POST /api/v1/maintenance/cleanup-preview, POST /api/v1/maintenance/cleanup-execute, GET /api/v1/maintenance/cleanup-history",
+    "expected_behavior": "Displays disk metrics across 12 categories, quota progress bars, cleanup candidate preview modal, auto-prune controls, audit history table",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-16",
+    "feature": "AI Providers Management",
+    "ui_location": "AIProviderManager (/ai-providers)",
+    "backend_dependency": "GET /api/v1/ai-providers/status",
+    "expected_behavior": "Displays detected Ollama models (qwen3-vl:4b-instruct), Whisper status, test connection button",
+    "test_status": "VERIFIED"
+  },
+  {
+    "feature_id": "FEAT-17",
+    "feature": "Documentation & System Diagnostics",
+    "ui_location": "DocumentationView (/docs) & Resource Inspector",
+    "backend_dependency": "GET /api/v1/docs-center",
+    "expected_behavior": "Displays guides and live resource utilization (CPU, memory, storage)",
+    "test_status": "VERIFIED"
+  }
+]

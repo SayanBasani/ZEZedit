@@ -197,12 +197,22 @@ export const FoundationOverview: React.FC = () => {
               </span>
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                  health.ollama.reachable
+                  health.ollama.connection_state === 'connected' || (health.ollama.reachable && !health.ollama.fallback_active)
                     ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/50'
+                    : health.ollama.connection_state === 'model_unavailable'
+                    ? 'bg-amber-950/80 text-amber-300 border border-amber-800/50'
                     : 'bg-slate-800 text-slate-300 border border-slate-700'
                 }`}
               >
-                {health.ollama.reachable ? 'Reachable' : 'Offline (Optional)'}
+                {health.ollama.connection_state === 'connected'
+                  ? 'Connected'
+                  : health.ollama.connection_state === 'model_unavailable'
+                  ? 'Model Missing (Fallback Active)'
+                  : health.ollama.connection_state === 'request_failed'
+                  ? 'Request Failed (Fallback Active)'
+                  : health.ollama.reachable
+                  ? 'Reachable'
+                  : 'Offline (Heuristic Fallback Active)'}
               </span>
             </div>
             <div className="text-xs text-slate-400 space-y-1 font-mono">

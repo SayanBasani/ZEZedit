@@ -21,10 +21,22 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
+if hasattr(cv2, "utils") and hasattr(cv2.utils, "logging"):
+    try:
+        cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_WARNING)
+    except Exception:
+        pass
+
 from app.core.config import Settings, get_settings
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import (
+    MediaFileMissingError,
+    NotFoundError,
+    StorageQuotaExceededError,
+    ValidationError,
+)
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
+from app.services.storage import StorageService
 from app.models.character import (
     BoundingBox,
     CharacterCandidate,
@@ -204,7 +216,7 @@ class CharacterService:
                 row = cur.fetchone()
                 if row:
                     text, st, et = row[0], row[1], row[2]
-                    return f"[Temporal Dialogue {st:.1f}s-{et:.1f}s]: \"{text}\" (Unverified Speaker Association)"
+                    return f"[Tentative Dialogue {st:.1f}s-{et:.1f}s]: \"{text}\" (Tentative attribution based on timestamp overlap; Unverified speaker identity)"
         except Exception as e:
             logger.debug("Failed querying intersecting dialogue: %s", e)
         return None
@@ -220,11 +232,12 @@ class CharacterService:
     ) -> ExtractionJobStatus:
         """
         Run character extraction job:
-        1. Validates media asset.
-        2. Samples frames at sample_interval_sec.
-        3. Detects candidate face/person regions.
-        4. Clusters detections into provisional candidate groupings.
-        5. Computes screen time and dialogue associations.
+        1. Validates media asset and enforces missing media checks (P1.7).
+        2. Enforces storage quota checks (P1.9).
+        3. Checks deduplication cache to reuse existing completed job if not force_rerun (P1.8).
+        4. Samples frames at sample_interval_sec using CPU-first face & saliency detection.
+        5. Clusters detections into provisional candidate groupings without claiming biometric identity.
+        6. Computes non-overlapping screen time and tentative dialogue cues.
         """
         job_record_id = f"char_job_{uuid.uuid4().hex[:12]}"
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -234,19 +247,74 @@ class CharacterService:
             cur = conn.cursor()
             cur.execute(
                 """
-                SELECT id, storage_path, duration_seconds, width, height
+                SELECT id, storage_path, duration_seconds, width, height, availability_status, stored_file_id, project_id
                 FROM media_assets
-                WHERE id = ? AND project_id = ?
+                WHERE id = ? AND (project_id = ? OR ? = 'default')
                 """,
-                (config.media_asset_id, project_id),
+                (config.media_asset_id, project_id, project_id),
             )
             media_row = cur.fetchone()
             if not media_row:
                 raise NotFoundError(f"Media asset '{config.media_asset_id}' not found in project '{project_id}'.")
 
+            resolved_project_id = media_row[7] or project_id
+            avail_status = media_row[5] or "present"
+            stored_file_id = media_row[6]
             media_path = Path(media_row[1])
             if not media_path.is_absolute():
                 media_path = self.storage_layout.root / media_path
+
+            # Enforce missing / inaccessible media protection (P1.7)
+            if avail_status == "missing" or not media_path.exists():
+                raise MediaFileMissingError(
+                    f"Media asset '{config.media_asset_id}' source file is missing or inaccessible on disk.",
+                    details={
+                        "media_asset_id": config.media_asset_id,
+                        "storage_path": str(media_path),
+                        "availability_status": avail_status,
+                    },
+                )
+
+            # Enforce storage quota preflight check (P1.9)
+            storage_service = StorageService(self.settings)
+            quota_ok, quota_reason = storage_service.check_quota_for_operation("temp", 10 * 1024 * 1024)
+            if not quota_ok:
+                raise StorageQuotaExceededError(
+                    quota_reason or "Storage quota exceeded for character extraction.",
+                    details={"media_asset_id": config.media_asset_id},
+                )
+
+            # Fetch SHA-256 hash if stored_file_id present
+            source_hash = None
+            if stored_file_id:
+                cur.execute(
+                    "SELECT sha256 FROM stored_media_files WHERE id = ?",
+                    (stored_file_id,),
+                )
+                sf_row = cur.fetchone()
+                if sf_row and sf_row[0]:
+                    source_hash = sf_row[0]
+
+            # Enforce deduplication cache check (P1.8)
+            if not config.force_rerun:
+                cur.execute(
+                    """
+                    SELECT id FROM character_extraction_jobs
+                    WHERE ((stored_file_id IS NOT NULL AND stored_file_id = ?) OR media_asset_id = ?)
+                      AND status = 'completed'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (stored_file_id or "", config.media_asset_id),
+                )
+                existing_job = cur.fetchone()
+                if existing_job:
+                    logger.info(
+                        "Reusing existing completed character extraction job '%s' for media '%s'",
+                        existing_job[0],
+                        config.media_asset_id,
+                    )
+                    return self.get_job_status(existing_job[0])
+
             duration = float(media_row[2] or 0.0)
             if duration <= 0:
                 duration = 5.0  # sensible fallback
@@ -257,28 +325,32 @@ class CharacterService:
                 INSERT INTO character_extraction_jobs (
                     id, project_id, media_asset_id, status, sample_interval_sec,
                     detector_model, frames_sampled, detections_count, candidates_count,
-                    duration_seconds, created_at, updated_at
-                ) VALUES (?, ?, ?, 'processing', ?, ?, 0, 0, 0, ?, ?, ?)
+                    duration_seconds, stored_file_id, source_hash, created_at, updated_at
+                ) VALUES (?, ?, ?, 'processing', ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     job_record_id,
-                    project_id,
+                    resolved_project_id,
                     config.media_asset_id,
                     config.sample_interval_sec,
                     config.detector_model,
                     duration,
+                    stored_file_id,
+                    source_hash,
                     now,
                     now,
                 ),
             )
 
-        frames_dir, thumbs_dir = self._ensure_character_dirs(project_id)
+        frames_dir, thumbs_dir = self._ensure_character_dirs(resolved_project_id)
 
-        # Sampling loop
+        # Sampling loop with safety upper bound for long-form media
         interval = max(0.2, config.sample_interval_sec)
         sampled_timestamps: List[float] = []
+        max_duration = config.max_duration_sec if config.max_duration_sec and config.max_duration_sec > 0 else duration
+        max_f = config.max_frames if config.max_frames and config.max_frames > 0 else 150
         t = 0.0
-        while t <= duration + 0.01:
+        while t <= max_duration + 0.01 and len(sampled_timestamps) < max_f:
             sampled_timestamps.append(round(t, 3))
             t += interval
 
@@ -292,6 +364,7 @@ class CharacterService:
 
             frame_bgr = cv2.imread(str(frame_img_path))
             if frame_bgr is None:
+                logger.warning("OpenCV could not decode extracted frame image from '%s'", frame_img_path)
                 continue
 
             regions = self._detect_candidate_regions(frame_bgr, min_size=config.min_face_size)
@@ -360,10 +433,12 @@ class CharacterService:
                 label = f"Candidate #{c_idx}"
                 rep_thumb = cluster[0]["thumbnail_path"] if cluster else None
                 obs_count = len(cluster)
-                sampled_time = round(obs_count * interval, 2)
+                # Non-overlapping sampled timestamps prevent double-counting
+                distinct_ts = sorted(list(set(d["timestamp"] for d in cluster)))
+                sampled_time = round(len(distinct_ts) * interval, 2)
                 # Estimated screen time is difference between first and last timestamp + interval
-                first_ts = cluster[0]["timestamp"]
-                last_ts = cluster[-1]["timestamp"]
+                first_ts = distinct_ts[0] if distinct_ts else 0.0
+                last_ts = distinct_ts[-1] if distinct_ts else 0.0
                 estimated_time = round(max(interval, (last_ts - first_ts) + interval), 2)
 
                 avg_conf = sum(d["confidence"] for d in cluster) / max(1, obs_count)
@@ -380,7 +455,7 @@ class CharacterService:
                     (
                         cand_id,
                         job_record_id,
-                        project_id,
+                        resolved_project_id,
                         label,
                         obs_count,
                         sampled_time,
@@ -407,7 +482,7 @@ class CharacterService:
                             det["id"],
                             cand_id,
                             job_record_id,
-                            project_id,
+                            resolved_project_id,
                             config.media_asset_id,
                             det["timestamp"],
                             det["frame_path"],
@@ -450,7 +525,8 @@ class CharacterService:
                 """
                 SELECT id, job_id, project_id, media_asset_id, status, sample_interval_sec,
                        detector_model, frames_sampled, detections_count, candidates_count,
-                       duration_seconds, error_message, created_at, updated_at
+                       duration_seconds, error_message, created_at, updated_at,
+                       stored_file_id, source_hash
                 FROM character_extraction_jobs
                 WHERE id = ?
                 """,
@@ -475,7 +551,26 @@ class CharacterService:
                 error_message=row[11],
                 created_at=row[12],
                 updated_at=row[13],
+                stored_file_id=row[14] if len(row) > 14 else None,
+                source_hash=row[15] if len(row) > 15 else None,
             )
+
+    def get_latest_job_for_media(self, media_asset_id: str) -> Optional[ExtractionJobStatus]:
+        """Fetch latest character extraction job for media asset."""
+        with sqlite_session(self.db_path) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT id FROM character_extraction_jobs
+                WHERE media_asset_id = ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (media_asset_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return self.get_job_status(row[0])
 
     # -------------------------------------------------------------------------
     # Human Review Operations
@@ -485,23 +580,36 @@ class CharacterService:
         self,
         project_id: str,
         job_id: Optional[str] = None,
+        media_asset_id: Optional[str] = None,
         include_detached: bool = False,
     ) -> List[CharacterCandidate]:
-        """Fetch candidates with nested observations for project or job."""
+        """Fetch candidates with nested observations for project or job or media asset."""
         with sqlite_session(self.db_path) as conn:
             cur = conn.cursor()
+
+            # Cache media/job durations for prominence calculation
+            job_durations: Dict[str, float] = {}
+            for j_row in cur.execute("SELECT id, duration_seconds FROM character_extraction_jobs").fetchall():
+                job_durations[j_row[0]] = float(j_row[1] or 60.0)
+
             query = """
                 SELECT id, job_id, project_id, label, review_status, confirmed_character_id,
                        observation_count, sampled_screen_time_seconds, estimated_screen_time_seconds,
                        representative_thumbnail_path, detection_methodology, clustering_confidence,
                        notes, created_at, updated_at
                 FROM character_candidates
-                WHERE project_id = ?
+                WHERE 1=1
             """
-            params: List[Any] = [project_id]
+            params: List[Any] = []
+            if project_id and project_id != "default":
+                query += " AND project_id = ?"
+                params.append(project_id)
             if job_id:
                 query += " AND job_id = ?"
                 params.append(job_id)
+            if media_asset_id:
+                query += " AND (job_id IN (SELECT id FROM character_extraction_jobs WHERE media_asset_id = ?) OR id IN (SELECT candidate_id FROM character_observations WHERE media_asset_id = ?))"
+                params.extend([media_asset_id, media_asset_id])
             query += " ORDER BY created_at ASC"
 
             cur.execute(query, tuple(params))
@@ -547,6 +655,10 @@ class CharacterService:
                     for orow in obs_rows
                 ]
 
+                sampled_st = float(r[7] or 0.0)
+                job_dur = job_durations.get(r[1], 60.0) or 60.0
+                prominence = min(100.0, round((sampled_st / max(1.0, job_dur)) * 100.0, 1))
+
                 candidates.append(
                     CharacterCandidate(
                         id=r[0],
@@ -556,11 +668,12 @@ class CharacterService:
                         review_status=r[4],
                         confirmed_character_id=r[5],
                         observation_count=len(observations),
-                        sampled_screen_time_seconds=r[7],
+                        sampled_screen_time_seconds=sampled_st,
                         estimated_screen_time_seconds=r[8],
                         representative_thumbnail_path=r[9],
                         detection_methodology=r[10],
                         clustering_confidence=r[11],
+                        prominence_pct=prominence,
                         notes=r[12],
                         observations=observations,
                         created_at=r[13],
@@ -817,12 +930,24 @@ class CharacterService:
     def split_candidate(
         self,
         project_id: str,
-        candidate_id: str,
-        req: SplitCandidateRequest,
+        candidate_id_or_req: Any,
+        req: Optional[SplitCandidateRequest] = None,
     ) -> Tuple[CharacterCandidate, CharacterCandidate]:
         """Split specified observations from candidate into a new candidate."""
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        target_cand_id = candidate_id or req.candidate_id
+        if isinstance(candidate_id_or_req, SplitCandidateRequest):
+            actual_req = candidate_id_or_req
+            target_cand_id = actual_req.candidate_id
+        else:
+            target_cand_id = str(candidate_id_or_req)
+            if req is None:
+                raise ValidationError("SplitCandidateRequest payload is required.")
+            actual_req = req
+            if not target_cand_id:
+                target_cand_id = actual_req.candidate_id
+
+        if not target_cand_id:
+            raise ValidationError("Target candidate ID is required for split operation.")
 
         with sqlite_session(self.db_path) as conn:
             cur = conn.cursor()
@@ -848,11 +973,11 @@ class CharacterService:
                     notes, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, 'provisional', 0, 0.0, 0.0, '', 'opencv_haar_spatial_temporal', 0.8, 'Split from candidate', ?, ?)
                 """,
-                (new_cand_id, job_id, project_id, req.new_candidate_label.strip(), now, now),
+                (new_cand_id, job_id, project_id, actual_req.new_candidate_label.strip(), now, now),
             )
 
             # Move specified observations
-            for obs_id in req.observation_ids_to_split:
+            for obs_id in actual_req.observation_ids_to_split:
                 cur.execute(
                     """
                     UPDATE character_observations
@@ -906,8 +1031,8 @@ class CharacterService:
                     event_id,
                     project_id,
                     target_cand_id,
-                    json.dumps({"new_candidate_id": new_cand_id, "split_obs_count": len(req.observation_ids_to_split)}),
-                    f"Split {len(req.observation_ids_to_split)} observation(s) into new candidate '{req.new_candidate_label}'",
+                    json.dumps({"new_candidate_id": new_cand_id, "split_obs_count": len(actual_req.observation_ids_to_split)}),
+                    f"Split {len(actual_req.observation_ids_to_split)} observation(s) into new candidate '{actual_req.new_candidate_label}'",
                     now,
                 ),
             )

@@ -28,10 +28,11 @@ def get_storage_service(request: Request) -> StorageService:
 @router.get("/breakdown", response_model=StorageBreakdownResponse)
 @router.get("/storage-breakdown", response_model=StorageBreakdownResponse)
 def get_maintenance_storage_breakdown(
+    force: bool = Query(False, description="Bypass scan debounce cache and force fresh scan"),
     service: StorageService = Depends(get_storage_service),
 ) -> StorageBreakdownResponse:
     """Return categorized storage consumption across media, caches, exports, DB, and quotas."""
-    data = service.get_storage_breakdown()
+    data = service.get_storage_breakdown(force=force)
     return StorageBreakdownResponse(**data)
 
 

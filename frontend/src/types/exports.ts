@@ -52,6 +52,7 @@ export interface RenderExportPayload {
   audio_config?: AudioConfigItem;
   crf?: number;
   is_preview?: boolean;
+  acceleration_mode?: string;
 }
 
 export interface ValidationDetailsItem {
@@ -64,13 +65,81 @@ export interface ValidationDetailsItem {
   pixel_fmt: string;
   file_size_bytes: number;
   playable: boolean;
+  even_dimensions?: boolean;
+  aspect_ratio_accuracy?: boolean;
+  full_decode_success?: boolean;
+  stream_topology?: StreamTopology;
+  fallback?: { occurred: boolean; reason?: string | null } | null;
   errors: string[];
+}
+
+export interface StreamTopology {
+  video_stream_present: boolean;
+  audio_stream_present: boolean;
+  video_codec: string;
+  audio_codec?: string | null;
+  width: number;
+  height: number;
+  fps: number;
+  pixel_fmt?: string;
+  duration_seconds: number;
+  file_size_bytes: number;
+  bitrate_kbps?: number | null;
+  audio_sample_rate?: number | null;
+  audio_channels?: number | null;
+  audio_channel_layout?: string | null;
+}
+
+export interface MultiTargetExportPayload {
+  candidate_id?: string;
+  timeline_id?: string;
+  target_aspect_ratios: string[];
+  title?: string;
+  caption_config?: CaptionConfigItem;
+  audio_config?: AudioConfigItem;
+  crf?: number;
+  is_preview?: boolean;
+  acceleration_mode?: string;
+}
+
+export interface ExportBatchItem {
+  export_id: string;
+  target_aspect_ratio: string;
+  preset_id: string;
+  status: 'queued' | 'rendering' | 'completed' | 'failed' | 'cancelled';
+  progress_pct: number;
+  output_filename: string;
+  file_size_bytes: number;
+  validation_status: string;
+  error_message?: string | null;
+}
+
+export interface ExportBatchRecord {
+  id: string;
+  project_id: string;
+  timeline_id?: string | null;
+  candidate_id?: string | null;
+  source_revision?: number | null;
+  title: string;
+  requested_targets: string[];
+  total_targets: number;
+  completed_targets: number;
+  failed_targets: number;
+  status: 'queued' | 'rendering' | 'completed' | 'failed' | 'partial' | 'cancelled';
+  progress_pct: number;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+  items: ExportBatchItem[];
 }
 
 export interface ExportItem {
   id: string;
   project_id: string;
   candidate_id?: string | null;
+  timeline_id?: string | null;
+  batch_id?: string | null;
   media_asset_id: string;
   reframing_plan_id?: string | null;
   framing_revision_id?: string | null;
@@ -96,6 +165,11 @@ export interface ExportItem {
   status: 'queued' | 'rendering' | 'completed' | 'failed' | 'cancelled';
   validation_status: 'unvalidated' | 'valid' | 'invalid';
   validation_details: ValidationDetailsItem;
+  stream_topology?: StreamTopology | null;
+  encoder_requested?: string | null;
+  encoder_used?: string | null;
+  encode_fps?: number | null;
+  acceleration_mode?: string | null;
   error_message?: string | null;
   created_at: string;
   completed_at?: string | null;

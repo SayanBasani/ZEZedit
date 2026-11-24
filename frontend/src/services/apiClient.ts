@@ -54,21 +54,42 @@ export type {
   UploadTransferState,
 };
 import {
+  AddCandidateClipRequest,
+  AddCandidatesBatchRequest,
   AddTextOverlayRequest,
   AIConversation,
   AIEditingPlan,
   AIMessage,
+  CaptionPreset,
   CreateTimelineRequest,
+  CreateTransitionRequest,
   InsertClipRequest,
+  LinkClipsRequest,
   MoveClipRequest,
+  ReorderClipsRequest,
+  RippleDeleteClipRequest,
+  RippleTrimClipRequest,
   SplitClipRequest,
+  SupportedTransitionPreset,
   TimelineClip,
   TimelineHistoryResponse,
   TimelineRecord,
   TimelineRenderRequest,
   TimelineTrack,
+  TimelineTransition,
+  TimelineValidationResult,
   TrimClipRequest,
+  UnlinkClipRequest,
   UpdateClipPropsRequest,
+  UpdateTrackRequest,
+  UpdateTransitionRequest,
+  VideoEffectPreset,
+  ApplyMotionPresetRequest,
+  CreateKeyframeRequest,
+  MotionGraphicsPreset,
+  SetSpeedCurveRequest,
+  UpdateKeyframeRequest,
+  WaveformResponse,
 } from '../types/timeline';
 import {
   CharacterCandidate,
@@ -1051,8 +1072,8 @@ export function updateAppSettings(updates: Partial<AppSettingsData>): Promise<Ap
   });
 }
 
-export function fetchStorageBreakdown(): Promise<StorageBreakdown> {
-  return request<StorageBreakdown>('/maintenance/breakdown');
+export function fetchStorageBreakdown(force = false): Promise<StorageBreakdown> {
+  return request<StorageBreakdown>(force ? '/maintenance/breakdown?force=true' : '/maintenance/breakdown');
 }
 
 export function previewCacheCleanup(): Promise<CleanupPreview> {
@@ -1066,8 +1087,8 @@ export function executeCacheCleanup(confirmationToken: string): Promise<CleanupE
   });
 }
 
-export function fetchMaintenanceBreakdown(): Promise<StorageBreakdown> {
-  return fetchStorageBreakdown();
+export function fetchMaintenanceBreakdown(force = false): Promise<StorageBreakdown> {
+  return fetchStorageBreakdown(force);
 }
 
 export function previewMaintenanceCleanup(categories?: string[]): Promise<MaintenanceCleanupPreview> {
@@ -1904,9 +1925,12 @@ export function getGlobalRenderedVideoUrl(planId: string, revisionId?: string): 
 
 // ==================== RENDERING ENGINE, EXPORT & SHORTS ====================
 import {
+  ExportBatchRecord,
   ExportItem,
   ExportPresetItem,
+  MultiTargetExportPayload,
   RenderExportPayload,
+  StreamTopology,
 } from '../types/exports';
 
 export function fetchExportPresets(projectId: string): Promise<ExportPresetItem[]> {
@@ -1946,6 +1970,8 @@ export function submitExportPreview(
 export interface FetchExportsOptions {
   candidateId?: string;
   mediaAssetId?: string;
+  timelineId?: string;
+  batchId?: string;
   search?: string;
   status?: string;
   aspectRatio?: string;
@@ -1973,6 +1999,8 @@ export function fetchProjectExports(
 
   if (opts.candidateId) params.set('candidate_id', opts.candidateId);
   if (opts.mediaAssetId) params.set('media_asset_id', opts.mediaAssetId);
+  if (opts.timelineId) params.set('timeline_id', opts.timelineId);
+  if (opts.batchId) params.set('batch_id', opts.batchId);
   if (opts.search) params.set('search', opts.search);
   if (opts.status) params.set('status', opts.status);
   if (opts.aspectRatio) params.set('aspect_ratio', opts.aspectRatio);
@@ -1983,6 +2011,73 @@ export function fetchProjectExports(
   const qs = params.toString() ? `?${params.toString()}` : '';
   return request<{ items: ExportItem[]; count: number; total?: number; offset?: number; limit?: number }>(
     `/projects/${projectId}/exports${qs}`
+  );
+}
+
+export function submitMultiTargetBatch(
+  projectId: string,
+  payload: MultiTargetExportPayload,
+  runSynchronously: boolean = false
+): Promise<ExportBatchRecord> {
+  const qs = runSynchronously ? '?run_synchronously=true' : '';
+  return request<ExportBatchRecord>(
+    `/projects/${projectId}/exports/multi-target-batch${qs}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    runSynchronously ? 300000 : 30000
+  );
+}
+
+export function fetchExportBatches(
+  projectId: string,
+  limit: number = 50,
+  offset: number = 0
+): Promise<ExportBatchRecord[]> {
+  return request<ExportBatchRecord[]>(
+    `/projects/${projectId}/exports/batches?limit=${limit}&offset=${offset}`
+  );
+}
+
+export function fetchExportBatchDetails(
+  projectId: string,
+  batchId: string
+): Promise<ExportBatchRecord> {
+  return request<ExportBatchRecord>(
+    `/projects/${projectId}/exports/batches/${batchId}`
+  );
+}
+
+export function cancelExportBatch(
+  projectId: string,
+  batchId: string
+): Promise<{ batch_id: string; status: string }> {
+  return request<{ batch_id: string; status: string }>(
+    `/projects/${projectId}/exports/batches/${batchId}/cancel`,
+    { method: 'POST' }
+  );
+}
+
+export function retryExportBatch(
+  projectId: string,
+  batchId: string,
+  runSynchronously: boolean = false
+): Promise<ExportBatchRecord> {
+  const qs = runSynchronously ? '?run_synchronously=true' : '';
+  return request<ExportBatchRecord>(
+    `/projects/${projectId}/exports/batches/${batchId}/retry${qs}`,
+    { method: 'POST' },
+    runSynchronously ? 300000 : 30000
+  );
+}
+
+export function fetchExportTopology(
+  projectId: string,
+  exportId: string
+): Promise<StreamTopology> {
+  return request<StreamTopology>(
+    `/projects/${projectId}/exports/${exportId}/topology`
   );
 }
 
@@ -2060,7 +2155,7 @@ export function updateTimelineTrack(
   projectId: string,
   timelineId: string,
   trackId: string,
-  updates: { name?: string; is_visible?: boolean; is_muted?: boolean; is_locked?: boolean; track_order?: number; height?: number }
+  updates: UpdateTrackRequest
 ): Promise<TimelineTrack> {
   return request<TimelineTrack>(`/projects/${projectId}/timelines/${timelineId}/tracks/${trackId}`, {
     method: 'PATCH',
@@ -2142,6 +2237,112 @@ export function duplicateTimelineClip(
   });
 }
 
+export function linkTimelineClips(
+  projectId: string,
+  timelineId: string,
+  payload: LinkClipsRequest
+): Promise<TimelineClip[]> {
+  return request<TimelineClip[]>(`/projects/${projectId}/timelines/${timelineId}/clips/link`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function unlinkTimelineClip(
+  projectId: string,
+  timelineId: string,
+  payload: UnlinkClipRequest
+): Promise<TimelineClip> {
+  return request<TimelineClip>(`/projects/${projectId}/timelines/${timelineId}/clips/unlink`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function rippleDeleteTimelineClip(
+  projectId: string,
+  timelineId: string,
+  payload: RippleDeleteClipRequest
+): Promise<TimelineClip[]> {
+  return request<TimelineClip[]>(`/projects/${projectId}/timelines/${timelineId}/clips/ripple-delete`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function rippleTrimTimelineClip(
+  projectId: string,
+  timelineId: string,
+  payload: RippleTrimClipRequest
+): Promise<TimelineClip> {
+  return request<TimelineClip>(`/projects/${projectId}/timelines/${timelineId}/clips/ripple-trim`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchAudioWaveform(
+  mediaAssetId: string,
+  projectId?: string,
+  sampleRate: number = 100
+): Promise<WaveformResponse> {
+  const path = projectId
+    ? `/projects/${projectId}/media/${mediaAssetId}/audio/waveform?sample_rate=${sampleRate}`
+    : `/media/${mediaAssetId}/audio/waveform?sample_rate=${sampleRate}`;
+  return request<WaveformResponse>(path);
+}
+
+export function generateAudioWaveform(
+  mediaAssetId: string,
+  projectId?: string,
+  sampleRate: number = 100
+): Promise<WaveformResponse> {
+  const path = projectId
+    ? `/projects/${projectId}/media/${mediaAssetId}/audio/waveform/generate?sample_rate=${sampleRate}`
+    : `/media/${mediaAssetId}/audio/waveform/generate?sample_rate=${sampleRate}`;
+  return request<WaveformResponse>(path, { method: 'POST' });
+}
+
+export function addCandidateToTimeline(
+  projectId: string,
+  timelineId: string,
+  payload: AddCandidateClipRequest
+): Promise<TimelineClip> {
+  return request<TimelineClip>(`/projects/${projectId}/timelines/${timelineId}/clips/from-candidate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function addCandidatesBatchToTimeline(
+  projectId: string,
+  timelineId: string,
+  payload: AddCandidatesBatchRequest
+): Promise<TimelineClip[]> {
+  return request<TimelineClip[]>(`/projects/${projectId}/timelines/${timelineId}/clips/from-candidates`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function reorderTimelineClips(
+  projectId: string,
+  timelineId: string,
+  payload: ReorderClipsRequest
+): Promise<TimelineClip[]> {
+  return request<TimelineClip[]>(`/projects/${projectId}/timelines/${timelineId}/clips/reorder`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function validateTimelineSequence(
+  projectId: string,
+  timelineId: string
+): Promise<TimelineValidationResult> {
+  return request<TimelineValidationResult>(`/projects/${projectId}/timelines/${timelineId}/validate`);
+}
+
 export function updateTimelineClipProps(
   projectId: string,
   timelineId: string,
@@ -2163,6 +2364,202 @@ export function addTimelineTextOverlay(
     method: 'POST',
     body: JSON.stringify(overlay),
   });
+}
+
+export function fetchCaptionPresets(projectId: string): Promise<CaptionPreset[]> {
+  return request<CaptionPreset[]>(`/projects/${projectId}/timeline/captions/presets`);
+}
+
+export function generateTimelineCaptions(
+  projectId: string,
+  timelineId: string,
+  payload: {
+    source_media_id?: string | null;
+    preset_id?: string;
+    animation_preset?: string;
+    max_words_per_line?: number;
+    track_name?: string;
+  }
+): Promise<{ track: TimelineTrack; clips_count: number; clips: TimelineClip[] }> {
+  return request<{ track: TimelineTrack; clips_count: number; clips: TimelineClip[] }>(
+    `/projects/${projectId}/timeline/${timelineId}/captions/generate`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function mergeTimelineCaptions(
+  projectId: string,
+  timelineId: string,
+  clipIds: string[]
+): Promise<TimelineClip> {
+  return request<TimelineClip>(`/projects/${projectId}/timeline/${timelineId}/captions/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ clip_ids: clipIds }),
+  });
+}
+
+export function getExportCaptionSidecarUrl(
+  projectId: string,
+  timelineId: string,
+  format: 'srt' | 'vtt' = 'srt',
+  trackId?: string
+): string {
+  const q = new URLSearchParams({ format });
+  if (trackId) q.set('track_id', trackId);
+  return `/api/v1/projects/${projectId}/timeline/${timelineId}/captions/export?${q.toString()}`;
+}
+
+export function fetchTimelineTransitions(
+  projectId: string,
+  timelineId: string
+): Promise<TimelineTransition[]> {
+  return request<TimelineTransition[]>(`/projects/${projectId}/timelines/${timelineId}/transitions`);
+}
+
+export function createTimelineTransition(
+  projectId: string,
+  timelineId: string,
+  payload: CreateTransitionRequest
+): Promise<TimelineTransition> {
+  return request<TimelineTransition>(`/projects/${projectId}/timelines/${timelineId}/transitions`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTimelineTransition(
+  projectId: string,
+  timelineId: string,
+  transitionId: string,
+  payload: UpdateTransitionRequest
+): Promise<TimelineTransition> {
+  return request<TimelineTransition>(`/projects/${projectId}/timelines/${timelineId}/transitions/${transitionId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTimelineTransition(
+  projectId: string,
+  timelineId: string,
+  transitionId: string
+): Promise<{ status: string; transition_id: string }> {
+  return request<{ status: string; transition_id: string }>(
+    `/projects/${projectId}/timelines/${timelineId}/transitions/${transitionId}`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
+export function fetchVideoEffectPresets(projectId: string): Promise<VideoEffectPreset[]> {
+  return request<VideoEffectPreset[]>(`/projects/${projectId}/timeline/effects/presets`);
+}
+
+export function fetchSupportedTransitions(projectId: string): Promise<SupportedTransitionPreset[]> {
+  return request<SupportedTransitionPreset[]>(`/projects/${projectId}/timeline/transitions/presets`);
+}
+
+export function addTimelineKeyframe(
+  projectId: string,
+  timelineId: string,
+  clipId: string,
+  payload: CreateKeyframeRequest
+): Promise<TimelineClip> {
+  return request<TimelineClip>(
+    `/projects/${projectId}/timelines/${timelineId}/clips/${clipId}/keyframes`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function updateTimelineKeyframe(
+  projectId: string,
+  timelineId: string,
+  clipId: string,
+  keyframeId: string,
+  payload: UpdateKeyframeRequest
+): Promise<TimelineClip> {
+  return request<TimelineClip>(
+    `/projects/${projectId}/timelines/${timelineId}/clips/${clipId}/keyframes/${keyframeId}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function deleteTimelineKeyframe(
+  projectId: string,
+  timelineId: string,
+  clipId: string,
+  keyframeId: string
+): Promise<TimelineClip> {
+  return request<TimelineClip>(
+    `/projects/${projectId}/timelines/${timelineId}/clips/${clipId}/keyframes/${keyframeId}`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
+export function setTimelineSpeedCurve(
+  projectId: string,
+  timelineId: string,
+  clipId: string,
+  payload: SetSpeedCurveRequest
+): Promise<TimelineClip> {
+  return request<TimelineClip>(
+    `/projects/${projectId}/timelines/${timelineId}/clips/${clipId}/speed-curve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function clearTimelineSpeedCurve(
+  projectId: string,
+  timelineId: string,
+  clipId: string
+): Promise<TimelineClip> {
+  return request<TimelineClip>(
+    `/projects/${projectId}/timelines/${timelineId}/clips/${clipId}/speed-curve`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
+export function applyTimelineMotionPreset(
+  projectId: string,
+  timelineId: string,
+  clipId: string,
+  payload: ApplyMotionPresetRequest
+): Promise<TimelineClip> {
+  return request<TimelineClip>(
+    `/projects/${projectId}/timelines/${timelineId}/clips/${clipId}/motion-preset`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function fetchMotionGraphicsPresets(
+  projectId?: string,
+  category?: string
+): Promise<MotionGraphicsPreset[]> {
+  const query = category ? `?category=${encodeURIComponent(category)}` : '';
+  if (projectId) {
+    return request<MotionGraphicsPreset[]>(`/projects/${projectId}/timeline/motion/presets${query}`);
+  }
+  return request<MotionGraphicsPreset[]>(`/timeline/motion/presets${query}`);
 }
 
 export function fetchTimelineHistory(
@@ -2388,6 +2785,103 @@ export function exportCharacterJson(
   return request<CharacterExportPayload>(`/projects/${projectId}/characters/library/${characterId}/export`);
 }
 
+// --- Milestone P2.6: Media-Scoped Character Studio API Routes ---
+
+export function runMediaCharacterExtraction(
+  mediaAssetId: string,
+  sampleIntervalSec = 1.0,
+  forceRerun = false
+): Promise<ExtractionJobStatus> {
+  return request<ExtractionJobStatus>(`/media/${mediaAssetId}/characters/extract`, {
+    method: 'POST',
+    body: JSON.stringify({
+      media_asset_id: mediaAssetId,
+      sample_interval_sec: sampleIntervalSec,
+      force_rerun: forceRerun,
+    }),
+  });
+}
+
+export function getMediaCharacterJobStatus(
+  mediaAssetId: string
+): Promise<ExtractionJobStatus | null> {
+  return request<ExtractionJobStatus | null>(`/media/${mediaAssetId}/characters/status`);
+}
+
+export function getMediaCharacterCandidates(
+  mediaAssetId: string,
+  includeDetached = false
+): Promise<CharacterCandidate[]> {
+  const qs = includeDetached ? '?include_detached=true' : '';
+  return request<CharacterCandidate[]>(`/media/${mediaAssetId}/characters/candidates${qs}`);
+}
+
+export function renameMediaCharacterCandidate(
+  mediaAssetId: string,
+  candidateId: string,
+  label: string
+): Promise<CharacterCandidate> {
+  return request<CharacterCandidate>(`/media/${mediaAssetId}/characters/candidates/${candidateId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ label }),
+  });
+}
+
+export function confirmMediaCharacterCandidate(
+  mediaAssetId: string,
+  candidateId: string,
+  data: ConfirmCandidateRequest
+): Promise<CharacterProfile> {
+  return request<CharacterProfile>(`/media/${mediaAssetId}/characters/candidates/${candidateId}/confirm`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function mergeMediaCharacterCandidates(
+  mediaAssetId: string,
+  req: MergeCandidatesRequest
+): Promise<CharacterCandidate> {
+  return request<CharacterCandidate>(`/media/${mediaAssetId}/characters/candidates/merge`, {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+}
+
+export function splitMediaCharacterCandidate(
+  mediaAssetId: string,
+  req: SplitCandidateRequest
+): Promise<CharacterCandidate[]> {
+  return request<CharacterCandidate[]>(`/media/${mediaAssetId}/characters/candidates/split`, {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+}
+
+export function rejectMediaCharacterCandidate(
+  mediaAssetId: string,
+  candidateId: string
+): Promise<CharacterCandidate> {
+  return request<CharacterCandidate>(`/media/${mediaAssetId}/characters/candidates/${candidateId}/reject`, {
+    method: 'POST',
+  });
+}
+
+export function getMediaCharacterLibrary(
+  mediaAssetId: string,
+  query?: string
+): Promise<CharacterProfile[]> {
+  const qs = query ? `?query=${encodeURIComponent(query)}` : '';
+  return request<CharacterProfile[]>(`/media/${mediaAssetId}/characters/library${qs}`);
+}
+
+export function exportMediaCharacterJson(
+  mediaAssetId: string,
+  characterId: string
+): Promise<CharacterExportPayload> {
+  return request<CharacterExportPayload>(`/media/${mediaAssetId}/characters/library/${characterId}/export`);
+}
+
 
 // ==================== SYSTEM RESOURCE MONITORING ====================
 
@@ -2481,6 +2975,71 @@ export function submitBatchExport(
     }
   );
 }
+
+
+// ==================== P2.8 OLLAMA INVENTORY & MODEL PULL ====================
+
+export function fetchOllamaInventory(): Promise<import('../types/system').OllamaInventoryResponse> {
+  return request<import('../types/system').OllamaInventoryResponse>('/ai-providers/ollama/inventory');
+}
+
+export function syncOllamaInventory(): Promise<import('../types/system').OllamaInventoryResponse> {
+  return request<import('../types/system').OllamaInventoryResponse>('/ai-providers/ollama/sync', {
+    method: 'POST',
+  });
+}
+
+export function checkOllamaModelAvailability(
+  modelName: string
+): Promise<{ model_name: string; available: boolean; source: string; is_stale: boolean; ollama_status: string; model_detail: any; available_models: string[] }> {
+  return request(`/ai-providers/ollama/models/${encodeURIComponent(modelName)}/availability`);
+}
+
+export function startModelPull(
+  modelName: string
+): Promise<import('../types/system').ModelPullProgress> {
+  return request<import('../types/system').ModelPullProgress>('/ai-providers/ollama/pull', {
+    method: 'POST',
+    body: JSON.stringify({ model_name: modelName }),
+  });
+}
+
+export function fetchModelPullStatus(
+  jobId: string
+): Promise<import('../types/system').ModelPullProgress> {
+  return request<import('../types/system').ModelPullProgress>(`/ai-providers/ollama/pull/${jobId}`);
+}
+
+export function cancelModelPull(
+  jobId: string
+): Promise<{ job_id: string; status: string; cancelled: boolean }> {
+  return request(`/ai-providers/ollama/pull/${jobId}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export function fetchActiveModelPulls(): Promise<import('../types/system').ModelPullProgress[]> {
+  return request<import('../types/system').ModelPullProgress[]>('/ai-providers/ollama/pulls');
+}
+
+// ==================== P2.8 UNIFIED DIAGNOSTICS ====================
+
+export function fetchUnifiedDiagnostics(): Promise<import('../types/system').UnifiedDiagnosticsResponse> {
+  return request<import('../types/system').UnifiedDiagnosticsResponse>('/health/system-diagnostics');
+}
+
+// ==================== P4.1 HARDWARE ACCELERATION ====================
+
+export function fetchHardwareAccelerationDiagnostics(): Promise<import('../types/system').HardwareAccelerationDiagnostics> {
+  return request<import('../types/system').HardwareAccelerationDiagnostics>('/health/hardware-acceleration');
+}
+
+export function probeHardwareAcceleration(): Promise<import('../types/system').HardwareAccelerationDiagnostics> {
+  return request<import('../types/system').HardwareAccelerationDiagnostics>('/health/hardware-acceleration/probe', {
+    method: 'POST',
+  });
+}
+
 
 
 

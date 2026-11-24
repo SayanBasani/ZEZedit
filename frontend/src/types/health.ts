@@ -25,6 +25,10 @@ export interface OllamaHealth {
   base_url: string;
   installed_models: string[];
   details: string | null;
+  connection_state?: 'connected' | 'daemon_unavailable' | 'model_unavailable' | 'request_failed' | 'heuristic_fallback';
+  fallback_active?: boolean;
+  fallback_reason?: string | null;
+  actual_processing_path?: string | null;
 }
 
 export interface HealthResponse {

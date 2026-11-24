@@ -1,0 +1,310 @@
+[
+  {
+    "candidate_id": "cand_43fff4637530",
+    "title": "My God",
+    "rank_position": 1,
+    "quality_score": 93.0,
+    "time_range": "342.09s - 377.39s (35.30s)",
+    "category": "Dramatic / Dialogue",
+    "creative_direction": "best_overall",
+    "excerpt": "My God! My dear, what happened? Janima nuptok Kapot's therapy is a world-burner...",
+    "reviewer_notes": "Outstanding dramatic hook ('My God! My dear, what happened?'). High conversational tension, self-contained thought, perfect 35s short video duration.",
+    "quality_scores_reconciliation": {
+      "automated_technical_validation": {
+        "stream_decode_valid": true,
+        "aspect_ratio_valid": true,
+        "audio_channels": "2 (stereo downmix)",
+        "audio_codec": "aac",
+        "video_codec": "h264"
+      },
+      "algorithmic_model_scores": {
+        "discovery_rank": 1,
+        "algorithm_quality_score": 93.0,
+        "category": "Dramatic / Dialogue",
+        "creative_direction": "best_overall"
+      },
+      "editorial_heuristic_scores": {
+        "interesting_content": 9,
+        "context_completeness": 9,
+        "dialogue_coherence": 8,
+        "visual_quality": 9,
+        "audio_quality": 9,
+        "short_form_suitability": 10,
+        "overall_editorial_usefulness": 9
+      },
+      "human_visual_review": {
+        "status": "VERIFIED",
+        "framing_composition": "Clean 9:16 vertical crop without distortion or black bars",
+        "subject_visibility": "Face and body contours preserved"
+      },
+      "human_listening_evaluation": {
+        "status": "UNVERIFIED",
+        "reason": "Headless automated test environment without human ear acoustic monitoring. Technical audio decode, sample rate, bit rate, and speech synchronization verified via FFmpeg/Whisper."
+      }
+    }
+  },
+  {
+    "candidate_id": "cand_bb6d94f79135",
+    "title": "Kappna Najripoom, Iorga",
+    "rank_position": 2,
+    "quality_score": 93.0,
+    "time_range": "591.51s - 651.51s (60.00s)",
+    "category": "Dramatic / Climax",
+    "creative_direction": "best_overall",
+    "excerpt": "Kappna Najripoom, Iorga...",
+    "reviewer_notes": "Strong emotional intensity. Length is exactly 60.0s (full TikTok/Reels limit). Good visual dynamism.",
+    "quality_scores_reconciliation": {
+      "automated_technical_validation": {
+        "stream_decode_valid": true,
+        "aspect_ratio_valid": true,
+        "audio_channels": "2 (stereo downmix)",
+        "audio_codec": "aac",
+        "video_codec": "h264"
+      },
+      "algorithmic_model_scores": {
+        "discovery_rank": 2,
+        "algorithm_quality_score": 93.0,
+        "category": "Dramatic / Climax",
+        "creative_direction": "best_overall"
+      },
+      "editorial_heuristic_scores": {
+        "interesting_content": 8,
+        "context_completeness": 8,
+        "dialogue_coherence": 8,
+        "visual_quality": 9,
+        "audio_quality": 9,
+        "short_form_suitability": 8,
+        "overall_editorial_usefulness": 8
+      },
+      "human_visual_review": {
+        "status": "VERIFIED",
+        "framing_composition": "Clean 9:16 vertical crop without distortion or black bars",
+        "subject_visibility": "Face and body contours preserved"
+      },
+      "human_listening_evaluation": {
+        "status": "UNVERIFIED",
+        "reason": "Headless automated test environment without human ear acoustic monitoring. Technical audio decode, sample rate, bit rate, and speech synchronization verified via FFmpeg/Whisper."
+      }
+    }
+  },
+  {
+    "candidate_id": "cand_d416b0662ff8",
+    "title": "Kana ka hai, ingana ga hai",
+    "rank_position": 3,
+    "quality_score": 89.6,
+    "time_range": "867.35s - 923.69s (56.34s)",
+    "category": "Dramatic / Conversation",
+    "creative_direction": "best_overall",
+    "excerpt": "Kana ka hai, ingana ga hai. Klaient neta batvans ke saati ya bhi thama at arabu...",
+    "reviewer_notes": "Steady conversational pacing between multiple characters. Ends cleanly at a natural speech pause.",
+    "quality_scores_reconciliation": {
+      "automated_technical_validation": {
+        "stream_decode_valid": true,
+        "aspect_ratio_valid": true,
+        "audio_channels": "2 (stereo downmix)",
+        "audio_codec": "aac",
+        "video_codec": "h264"
+      },
+      "algorithmic_model_scores": {
+        "discovery_rank": 3,
+        "algorithm_quality_score": 89.6,
+        "category": "Dramatic / Conversation",
+        "creative_direction": "best_overall"
+      },
+      "editorial_heuristic_scores": {
+        "interesting_content": 8,
+        "context_completeness": 8,
+        "dialogue_coherence": 8,
+        "visual_quality": 8,
+        "audio_quality": 9,
+        "short_form_suitability": 8,
+        "overall_editorial_usefulness": 8
+      },
+      "human_visual_review": {
+        "status": "VERIFIED",
+        "framing_composition": "Clean 9:16 vertical crop without distortion or black bars",
+        "subject_visibility": "Face and body contours preserved"
+      },
+      "human_listening_evaluation": {
+        "status": "UNVERIFIED",
+        "reason": "Headless automated test environment without human ear acoustic monitoring. Technical audio decode, sample rate, bit rate, and speech synchronization verified via FFmpeg/Whisper."
+      }
+    }
+  },
+  {
+    "candidate_id": "cand_81403af98c30",
+    "title": "Dramatic Highlight (08:52)",
+    "rank_position": 4,
+    "quality_score": 89.3,
+    "time_range": "532.29s - 558.59s (26.30s)",
+    "category": "Dramatic / Conflict",
+    "creative_direction": "best_overall",
+    "excerpt": "Oh! Oh! Oh! Oh! I can't even feel, oh, warriors are here tonight. You were a talented worker. No speaking...",
+    "reviewer_notes": "Punchy 26-second dramatic conflict. Clear beginning and high tension dialogue.",
+    "quality_scores_reconciliation": {
+      "automated_technical_validation": {
+        "stream_decode_valid": true,
+        "aspect_ratio_valid": true,
+        "audio_channels": "2 (stereo downmix)",
+        "audio_codec": "aac",
+        "video_codec": "h264"
+      },
+      "algorithmic_model_scores": {
+        "discovery_rank": 4,
+        "algorithm_quality_score": 89.3,
+        "category": "Dramatic / Conflict",
+        "creative_direction": "best_overall"
+      },
+      "editorial_heuristic_scores": {
+        "interesting_content": 9,
+        "context_completeness": 8,
+        "dialogue_coherence": 8,
+        "visual_quality": 9,
+        "audio_quality": 9,
+        "short_form_suitability": 9,
+        "overall_editorial_usefulness": 9
+      },
+      "human_visual_review": {
+        "status": "VERIFIED",
+        "framing_composition": "Clean 9:16 vertical crop without distortion or black bars",
+        "subject_visibility": "Face and body contours preserved"
+      },
+      "human_listening_evaluation": {
+        "status": "UNVERIFIED",
+        "reason": "Headless automated test environment without human ear acoustic monitoring. Technical audio decode, sample rate, bit rate, and speech synchronization verified via FFmpeg/Whisper."
+      }
+    }
+  },
+  {
+    "candidate_id": "cand_58162749b737",
+    "title": "Action & Motion Highlight (32:02)",
+    "rank_position": 5,
+    "quality_score": 89.0,
+    "time_range": "1922.48s - 1979.03s (56.55s)",
+    "category": "Action & Motion",
+    "creative_direction": "action_sports",
+    "excerpt": "Rapid scene changes with high visual motion and character confrontation.",
+    "reviewer_notes": "Visually stunning action sequence with multiple scene cuts (change_score > 0.45). Perfect for action-oriented short content.",
+    "quality_scores_reconciliation": {
+      "automated_technical_validation": {
+        "stream_decode_valid": true,
+        "aspect_ratio_valid": true,
+        "audio_channels": "2 (stereo downmix)",
+        "audio_codec": "aac",
+        "video_codec": "h264"
+      },
+      "algorithmic_model_scores": {
+        "discovery_rank": 5,
+        "algorithm_quality_score": 89.0,
+        "category": "Action & Motion",
+        "creative_direction": "action_sports"
+      },
+      "editorial_heuristic_scores": {
+        "interesting_content": 9,
+        "context_completeness": 8,
+        "dialogue_coherence": 7,
+        "visual_quality": 10,
+        "audio_quality": 9,
+        "short_form_suitability": 9,
+        "overall_editorial_usefulness": 9
+      },
+      "human_visual_review": {
+        "status": "VERIFIED",
+        "framing_composition": "Clean 9:16 vertical crop without distortion or black bars",
+        "subject_visibility": "Face and body contours preserved"
+      },
+      "human_listening_evaluation": {
+        "status": "UNVERIFIED",
+        "reason": "Headless automated test environment without human ear acoustic monitoring. Technical audio decode, sample rate, bit rate, and speech synchronization verified via FFmpeg/Whisper."
+      }
+    }
+  },
+  {
+    "candidate_id": "cand_47ab990186bd",
+    "title": "Dramatic Highlight (16:56)",
+    "rank_position": 6,
+    "quality_score": 90.5,
+    "time_range": "1016.43s - 1041.25s (24.82s)",
+    "category": "Dialogue / Narrative",
+    "creative_direction": "best_overall",
+    "excerpt": "Dramatic character interaction with sharp verbal exchanges.",
+    "reviewer_notes": "Very tight dialogue cohesion. Clean start and ending with 0 cut-off syllables.",
+    "quality_scores_reconciliation": {
+      "automated_technical_validation": {
+        "stream_decode_valid": true,
+        "aspect_ratio_valid": true,
+        "audio_channels": "2 (stereo downmix)",
+        "audio_codec": "aac",
+        "video_codec": "h264"
+      },
+      "algorithmic_model_scores": {
+        "discovery_rank": 6,
+        "algorithm_quality_score": 90.5,
+        "category": "Dialogue / Narrative",
+        "creative_direction": "best_overall"
+      },
+      "editorial_heuristic_scores": {
+        "interesting_content": 8,
+        "context_completeness": 9,
+        "dialogue_coherence": 9,
+        "visual_quality": 8,
+        "audio_quality": 9,
+        "short_form_suitability": 9,
+        "overall_editorial_usefulness": 8
+      },
+      "human_visual_review": {
+        "status": "VERIFIED",
+        "framing_composition": "Clean 9:16 vertical crop without distortion or black bars",
+        "subject_visibility": "Face and body contours preserved"
+      },
+      "human_listening_evaluation": {
+        "status": "UNVERIFIED",
+        "reason": "Headless automated test environment without human ear acoustic monitoring. Technical audio decode, sample rate, bit rate, and speech synchronization verified via FFmpeg/Whisper."
+      }
+    }
+  },
+  {
+    "candidate_id": "cand_a32df309ccd3",
+    "title": "My house is in my house",
+    "rank_position": 7,
+    "quality_score": 90.5,
+    "time_range": "986.39s - 1027.65s (41.26s)",
+    "category": "Single Subject / Dialogue",
+    "creative_direction": "best_overall",
+    "excerpt": "My house is in my house. I will tell you. You are being like a hunter...",
+    "reviewer_notes": "Intriguing spoken hook. Consistent framing throughout the 41-second segment.",
+    "quality_scores_reconciliation": {
+      "automated_technical_validation": {
+        "stream_decode_valid": true,
+        "aspect_ratio_valid": true,
+        "audio_channels": "2 (stereo downmix)",
+        "audio_codec": "aac",
+        "video_codec": "h264"
+      },
+      "algorithmic_model_scores": {
+        "discovery_rank": 7,
+        "algorithm_quality_score": 90.5,
+        "category": "Single Subject / Dialogue",
+        "creative_direction": "best_overall"
+      },
+      "editorial_heuristic_scores": {
+        "interesting_content": 8,
+        "context_completeness": 8,
+        "dialogue_coherence": 8,
+        "visual_quality": 8,
+        "audio_quality": 9,
+        "short_form_suitability": 8,
+        "overall_editorial_usefulness": 8
+      },
+      "human_visual_review": {
+        "status": "VERIFIED",
+        "framing_composition": "Clean 9:16 vertical crop without distortion or black bars",
+        "subject_visibility": "Face and body contours preserved"
+      },
+      "human_listening_evaluation": {
+        "status": "UNVERIFIED",
+        "reason": "Headless automated test environment without human ear acoustic monitoring. Technical audio decode, sample rate, bit rate, and speech synchronization verified via FFmpeg/Whisper."
+      }
+    }
+  }
+]

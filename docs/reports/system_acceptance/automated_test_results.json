@@ -1,0 +1,57 @@
+{
+  "test_suites": [
+    {
+      "name": "Backend Priority Regression Suite (P1.7 - P2.3)",
+      "command": "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/test_p1_7_media_relinking.py backend/tests/test_p1_8_media_deduplication.py backend/tests/test_p1_9_storage_management.py backend/tests/test_p2_1_video_analysis_foundation.py backend/tests/test_p2_2_multimodal_highlight_discovery.py backend/tests/test_p2_3_smart_reframing.py",
+      "exit_code": 0,
+      "passed": 98,
+      "failed": 0,
+      "skipped": 1,
+      "duration_seconds": 144.08,
+      "status": "PASSED"
+    },
+    {
+      "name": "Frontend Vitest Full Regression Suite",
+      "command": "npm test (vitest run across all 35 test files)",
+      "exit_code": 0,
+      "passed": 178,
+      "failed": 0,
+      "skipped": 0,
+      "test_files_count": 35,
+      "duration_seconds": 14.10,
+      "status": "PASSED"
+    },
+    {
+      "name": "TypeScript Type Checking",
+      "command": "npx tsc --noEmit",
+      "exit_code": 0,
+      "errors_count": 0,
+      "status": "PASSED"
+    },
+    {
+      "name": "Frontend Production Build",
+      "command": "npm run build (tsc && vite build)",
+      "exit_code": 0,
+      "build_time_seconds": 2.74,
+      "output_bundle": "dist/index.html (0.50 kB), dist/assets/index-Ctl0SEC0.css (62.35 kB), dist/assets/index-_o-cLIdk.js (506.15 kB)",
+      "status": "PASSED"
+    },
+    {
+      "name": "Database SQLite PRAGMA Integrity Checks",
+      "command": "PRAGMA integrity_check; PRAGMA foreign_key_check;",
+      "exit_code": 0,
+      "integrity_check": "ok",
+      "foreign_key_violations": 0,
+      "status": "PASSED"
+    },
+    {
+      "name": "Generated Video Outputs FFprobe & Null-Sink Validation",
+      "command": "ffmpeg -v error -i <output.mp4> -f null -",
+      "exit_code": 0,
+      "videos_tested": 6,
+      "passed_decode": 6,
+      "failed_decode": 0,
+      "status": "PASSED"
+    }
+  ]
+}

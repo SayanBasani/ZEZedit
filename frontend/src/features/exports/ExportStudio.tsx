@@ -497,10 +497,10 @@ export const ExportStudio: React.FC<ExportStudioProps> = ({
                           <label className="text-[11px] text-text-secondary">Font Size ({captionConfig.font_size}px)</label>
                           <input
                             type="range"
-                            min={16}
-                            max={42}
-                            value={captionConfig.font_size}
-                            onChange={(e) => setCaptionConfig({ ...captionConfig, font_size: Number(e.target.value) })}
+                            min={12}
+                            max={72}
+                            value={Math.max(12, Math.min(72, captionConfig.font_size || 24))}
+                            onChange={(e) => setCaptionConfig({ ...captionConfig, font_size: Math.max(12, Math.min(72, Number(e.target.value) || 24)) })}
                             className="w-full h-1.5 bg-surface rounded appearance-none cursor-pointer accent-brand mt-2"
                           />
                         </div>

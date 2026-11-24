@@ -3,7 +3,7 @@
 import logging
 import os
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.binaries import probe_media_binary
@@ -78,18 +78,20 @@ def update_settings_endpoint(
 
 @router.get("/storage/inspect", response_model=StorageInspectResponse)
 def inspect_storage_endpoint(
+    force: bool = Query(False, description="Bypass scan debounce cache and force fresh scan"),
     service: StorageService = Depends(get_storage_service),
 ) -> StorageInspectResponse:
-    data = service.inspect_storage()
+    data = service.inspect_storage(force=force)
     return StorageInspectResponse(**data)
 
 
 @router.get("/storage/breakdown")
 def get_storage_breakdown_endpoint(
+    force: bool = Query(False, description="Bypass scan debounce cache and force fresh scan"),
     service: StorageService = Depends(get_storage_service),
 ) -> Dict[str, Any]:
     """Return categorized storage consumption across media, caches, exports, and DB."""
-    return service.get_storage_breakdown()
+    return service.get_storage_breakdown(force=force)
 
 
 @router.get("/storage/cleanup-preview")

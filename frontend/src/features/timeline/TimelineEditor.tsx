@@ -29,6 +29,17 @@ import {
   History,
   RotateCcw,
   X,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  AlertCircle,
+  ShieldCheck,
+  Link2,
+  Unlink,
+  Captions,
+  FileText,
+  Zap,
+  Palette,
 } from 'lucide-react';
 
 import {
@@ -37,11 +48,16 @@ import {
   updateTimelineTrack,
   deleteTimelineTrack,
   insertTimelineClip,
+  trimTimelineClip,
   splitTimelineClip,
   deleteTimelineClip,
   duplicateTimelineClip,
   updateTimelineClipProps,
   addTimelineTextOverlay,
+  fetchCaptionPresets,
+  generateTimelineCaptions,
+  mergeTimelineCaptions,
+  getExportCaptionSidecarUrl,
   fetchTimelineHistory,
   undoTimeline,
   redoTimeline,
@@ -53,6 +69,28 @@ import {
   restoreAIPlan,
   renderTimeline,
   fetchProjectMedia,
+  addCandidateToTimeline,
+  addCandidatesBatchToTimeline,
+  reorderTimelineClips,
+  validateTimelineSequence,
+  fetchProjectHighlights,
+  fetchMediaHighlights,
+  linkTimelineClips,
+  unlinkTimelineClip,
+  rippleDeleteTimelineClip,
+  fetchAudioWaveform,
+  createTimelineTransition,
+  updateTimelineTransition,
+  deleteTimelineTransition,
+  fetchVideoEffectPresets,
+  fetchSupportedTransitions,
+  addTimelineKeyframe,
+  updateTimelineKeyframe,
+  deleteTimelineKeyframe,
+  setTimelineSpeedCurve,
+  clearTimelineSpeedCurve,
+  applyTimelineMotionPreset,
+  fetchMotionGraphicsPresets,
 } from '../../services/apiClient';
 
 import {
@@ -62,10 +100,97 @@ import {
   AIConversation,
   AIEditingPlan,
   TrackType,
+  TimelineValidationResult,
+  CaptionPreset,
+  CaptionAnimationPreset,
+  TransitionType,
+  TransitionAlignment,
+  VideoProps,
+  TimelineTransition,
+  VideoEffectPreset,
+  SupportedTransitionPreset,
+  KeyframeEasing,
+  TransformKeyframe,
+  MotionGraphicsPreset,
 } from '../../types/timeline';
+import { CandidateItem } from '../../types/highlights';
 import { useToast } from '../../components/system/ToastNotificationCenter';
 
 import { ProjectItem, MediaAssetItem } from '../../types/projects';
+
+const AudioWaveformCanvas: React.FC<{
+  mediaAssetId?: string | null;
+  projectId?: string;
+  duration: number;
+  sourceIn: number;
+  sourceOut: number;
+  width: number;
+  height: number;
+  volume?: number;
+  color?: string;
+}> = ({ mediaAssetId, projectId, sourceIn, sourceOut, width, height, volume = 1.0, color = 'rgba(52, 211, 153, 0.45)' }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [peaks, setPeaks] = useState<number[] | null>(null);
+
+  useEffect(() => {
+    if (!mediaAssetId) return;
+    let isMounted = true;
+    fetchAudioWaveform(mediaAssetId, projectId, 100)
+      .then((res) => {
+        if (isMounted && res.peaks && res.peaks.length > 0) {
+          setPeaks(res.peaks);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [mediaAssetId, projectId]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !peaks || peaks.length === 0 || width <= 0 || height <= 0) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = color;
+
+    const totalPeaks = peaks.length;
+    const startIdx = Math.max(0, Math.floor(sourceIn * 100));
+    const endIdx = Math.min(totalPeaks, Math.ceil(sourceOut * 100));
+    const sliceCount = Math.max(1, endIdx - startIdx);
+
+    const midY = height / 2;
+    const barWidth = 2;
+    const step = 3;
+    const numBars = Math.floor(width / step);
+
+    for (let i = 0; i < numBars; i++) {
+      const frac = i / numBars;
+      const peakIdx = Math.min(totalPeaks - 1, Math.floor(startIdx + frac * sliceCount));
+      const rawAmp = peaks[peakIdx] || 0.0;
+      const amp = Math.min(1.0, rawAmp * Math.min(2.0, volume));
+      const barHeight = Math.max(2, amp * (height * 0.85));
+
+      const x = i * step;
+      const y = midY - barHeight / 2;
+      ctx.fillRect(x, y, barWidth, barHeight);
+    }
+  }, [peaks, sourceIn, sourceOut, width, height, volume, color]);
+
+  if (!mediaAssetId || !peaks || peaks.length === 0) return null;
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={Math.max(10, Math.round(width))}
+      height={Math.max(10, Math.round(height))}
+      className="absolute inset-0 pointer-events-none opacity-75"
+      data-testid="audio-waveform-canvas"
+    />
+  );
+};
 
 interface TimelineEditorProps {
   currentProject: ProjectItem | null;
@@ -84,6 +209,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9'>('9:16');
   const [zoomLevel, setZoomLevel] = useState<number>(50); // pixels per second
   const [snapping, setSnapping] = useState<boolean>(true);
+  const [rippleMode, setRippleMode] = useState<boolean>(false);
 
   // History / Undo / Redo
   const [canUndo, setCanUndo] = useState<boolean>(false);
@@ -107,6 +233,37 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
   // Render modal
   const [renderStatus, setRenderStatus] = useState<string | null>(null);
 
+  // Captions & Subtitle Styler State
+  const [captionPresets, setCaptionPresets] = useState<CaptionPreset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('preset_tiktok_gold');
+  const [captionMaxWords, setCaptionMaxWords] = useState<number>(4);
+  const [selectedMediaForCaptions, setSelectedMediaForCaptions] = useState<string>('');
+  const [isGeneratingCaptions, setIsGeneratingCaptions] = useState<boolean>(false);
+  const [showCaptionsModal, setShowCaptionsModal] = useState<boolean>(false);
+
+  // Transitions & Visual Effects State (P3.3)
+  const [videoEffectPresets, setVideoEffectPresets] = useState<VideoEffectPreset[]>([]);
+  const [supportedTransitions, setSupportedTransitions] = useState<SupportedTransitionPreset[]>([]);
+  const [showTransitionModal, setShowTransitionModal] = useState<boolean>(false);
+  const [activeTransitionPair, setActiveTransitionPair] = useState<{
+    fromClip: TimelineClip;
+    toClip: TimelineClip;
+    existingTransition?: TimelineTransition;
+  } | null>(null);
+  const [transitionType, setTransitionType] = useState<TransitionType>('dissolve');
+  const [transitionDuration, setTransitionDuration] = useState<number>(1.0);
+  const [transitionAlignment, setTransitionAlignment] = useState<TransitionAlignment>('center');
+  const [savingTransition, setSavingTransition] = useState<boolean>(false);
+  const [transitionError, setTransitionError] = useState<string | null>(null);
+
+  // Motion Graphics & Keyframing State (P3.4)
+  const [motionPresets, setMotionPresets] = useState<MotionGraphicsPreset[]>([]);
+  const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
+  const [speedRampPreset, setSpeedRampPreset] = useState<string>('hero');
+  const [selectedMotionPresetId, setSelectedMotionPresetId] = useState<string>('mg_preset_lower_third_minimal');
+  const [motionTitle, setMotionTitle] = useState<string>('');
+  const [motionSubtitle, setMotionSubtitle] = useState<string>('');
+
   const timelineContainerRef = useRef<HTMLDivElement>(null);
   const animationFrameRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
@@ -128,6 +285,24 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
       const mediaRes = await fetchProjectMedia(currentProject.id);
       setMediaAssets(mediaRes.items || []);
+
+      fetchCaptionPresets(currentProject.id).then((ps) => {
+        setCaptionPresets(ps || []);
+        if (ps && ps.length > 0) setSelectedPresetId(ps[0].id);
+      }).catch(() => {});
+
+      fetchVideoEffectPresets(currentProject.id).then((res) => {
+        setVideoEffectPresets(res || []);
+      }).catch(() => {});
+
+      fetchSupportedTransitions(currentProject.id).then((res) => {
+        setSupportedTransitions(res || []);
+      }).catch(() => {});
+
+      fetchMotionGraphicsPresets(currentProject.id).then((res) => {
+        setMotionPresets(res || []);
+        if (res && res.length > 0) setSelectedMotionPresetId(res[0].id);
+      }).catch(() => {});
     } catch (err: any) {
       setError(err?.message || 'Failed to load timeline.');
     } finally {
@@ -168,7 +343,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
   useEffect(() => {
     loadTimelineData();
-  }, [currentProject]);
+  }, [currentProject?.id]);
 
   // ---------------------------------------------------------------------------
   // Playback Loop
@@ -215,6 +390,373 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
     }
     return null;
   }, [timeline, selectedClipId]);
+
+  // Live HTML5 Video playback
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [isVideoMuted, setIsVideoMuted] = useState<boolean>(true);
+
+  // Active clip at current playhead for live video monitoring
+  const activeMediaClip = useMemo(() => {
+    if (!timeline) return null;
+    if (selectedClip && selectedClip.source_media_id && selectedClip.timeline_start <= playheadTime && playheadTime <= selectedClip.timeline_end) {
+      return selectedClip;
+    }
+    for (const tr of timeline.tracks) {
+      if (!tr.is_visible || tr.track_type !== 'video') continue;
+      const match = tr.clips.find(
+        (c) => c.timeline_start <= playheadTime && playheadTime <= c.timeline_end && c.source_media_id
+      );
+      if (match) return match;
+    }
+    return selectedClip?.source_media_id ? selectedClip : null;
+  }, [timeline, selectedClip, playheadTime]);
+
+  // Computed CSS filters for real-time video color grading & effect preview (P3.3)
+  const videoPreviewFilter = useMemo(() => {
+    if (!activeMediaClip || !activeMediaClip.video_props) return undefined;
+    const cg = activeMediaClip.video_props.color_grading || {};
+    const fx = activeMediaClip.video_props.effects || {};
+
+    const filters: string[] = [];
+    if (cg.brightness !== undefined && cg.brightness !== 0) {
+      filters.push(`brightness(${Math.max(0, 1 + cg.brightness / 100)})`);
+    }
+    if (cg.contrast !== undefined && cg.contrast !== 0) {
+      filters.push(`contrast(${Math.max(0, 1 + cg.contrast / 100)})`);
+    }
+    if (cg.saturation !== undefined && cg.saturation !== 0) {
+      filters.push(`saturate(${Math.max(0, 1 + cg.saturation / 100)})`);
+    }
+    if (cg.temperature !== undefined && cg.temperature !== 0) {
+      if (cg.temperature > 0) {
+        filters.push(`sepia(${Math.min(1, (cg.temperature / 100) * 0.4)})`);
+      } else {
+        filters.push(`hue-rotate(${cg.temperature * 0.5}deg)`);
+      }
+    }
+    if (fx.is_grayscale) {
+      filters.push('grayscale(100%)');
+    }
+    if (fx.blur && fx.blur > 0) {
+      filters.push(`blur(${Math.min(10, fx.blur * 0.3)}px)`);
+    }
+    return filters.length > 0 ? filters.join(' ') : undefined;
+  }, [activeMediaClip]);
+
+  // Real-time CSS Transform calculation for spatial keyframes & preview (P3.4)
+  const videoPreviewTransform = useMemo(() => {
+    if (!activeMediaClip || activeMediaClip.clip_type !== 'video') return undefined;
+    const mp = activeMediaClip.motion_props;
+    const tp = activeMediaClip.transform_props;
+    const clipLocalT = playheadTime - activeMediaClip.timeline_start;
+    const clipDur = getClipDuration(activeMediaClip);
+    if (clipLocalT < -0.05 || clipLocalT > clipDur + 0.05) {
+      return undefined;
+    }
+
+    if (mp && mp.keyframes && mp.keyframes.length > 0) {
+      const kfs = [...mp.keyframes].sort((a, b) => a.time_offset - b.time_offset);
+      let cur = { x: 0, y: 0, scale: 1, rotation: 0 };
+      if (clipLocalT <= kfs[0].time_offset) {
+        cur = { x: kfs[0].x, y: kfs[0].y, scale: kfs[0].scale, rotation: kfs[0].rotation };
+      } else if (clipLocalT >= kfs[kfs.length - 1].time_offset) {
+        const last = kfs[kfs.length - 1];
+        cur = { x: last.x, y: last.y, scale: last.scale, rotation: last.rotation };
+      } else {
+        for (let i = 0; i < kfs.length - 1; i++) {
+          const ka = kfs[i];
+          const kb = kfs[i + 1];
+          if (ka.time_offset <= clipLocalT && clipLocalT <= kb.time_offset) {
+            const span = Math.max(1e-4, kb.time_offset - ka.time_offset);
+            let p = (clipLocalT - ka.time_offset) / span;
+            if (ka.easing === 'ease_in') p = p * p;
+            else if (ka.easing === 'ease_out') p = 1 - (1 - p) * (1 - p);
+            else if (ka.easing === 'ease_in_out') p = 0.5 * (1 - Math.cos(Math.PI * p));
+            cur = {
+              x: ka.x + (kb.x - ka.x) * p,
+              y: ka.y + (kb.y - ka.y) * p,
+              scale: ka.scale + (kb.scale - ka.scale) * p,
+              rotation: ka.rotation + (kb.rotation - ka.rotation) * p,
+            };
+            break;
+          }
+        }
+      }
+      return `translate(${cur.x}px, ${cur.y}px) scale(${cur.scale}) rotate(${cur.rotation}deg)`;
+    }
+
+    if (tp && (tp.x !== 0 || tp.y !== 0 || tp.scale !== 1 || tp.rotation !== 0)) {
+      return `translate(${tp.x}px, ${tp.y}px) scale(${tp.scale}) rotate(${tp.rotation}deg)`;
+    }
+    return undefined;
+  }, [activeMediaClip, playheadTime]);
+
+  const currentKeyframe = useMemo(() => {
+    if (!selectedClip || !selectedClip.motion_props?.keyframes) return null;
+    if (selectedKeyframeId) {
+      const match = selectedClip.motion_props.keyframes.find((k) => k.id === selectedKeyframeId);
+      if (match) return match;
+    }
+    return selectedClip.motion_props.keyframes[0] || null;
+  }, [selectedClip, selectedKeyframeId]);
+
+  // P3.4 Keyframe handlers
+  const handleAddKeyframe = async () => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    const clipLocalT = Math.max(0, Math.min(getClipDuration(selectedClip), playheadTime - selectedClip.timeline_start));
+    try {
+      const updated = await addTimelineKeyframe(currentProject.id, timeline.id, selectedClip.id, {
+        time_offset: clipLocalT,
+        x: selectedClip.transform_props?.x || 0,
+        y: selectedClip.transform_props?.y || 0,
+        scale: selectedClip.transform_props?.scale || 1.0,
+        rotation: selectedClip.transform_props?.rotation || 0,
+        easing: 'linear',
+      });
+      setTimeline((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tracks: prev.tracks.map((t) => ({
+            ...t,
+            clips: t.clips.map((c) => (c.id === updated.id ? updated : c)),
+          })),
+        };
+      });
+      const newKf = updated.motion_props?.keyframes?.find((k) => Math.abs(k.time_offset - clipLocalT) < 0.05);
+      if (newKf) setSelectedKeyframeId(newKf.id);
+      await refreshHistory(timeline.id);
+      toast.success(`Keyframe added at ${clipLocalT.toFixed(2)}s`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to add keyframe');
+    }
+  };
+
+  const handleUpdateKeyframe = async (keyframeId: string, updates: Partial<TransformKeyframe>) => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    try {
+      const updated = await updateTimelineKeyframe(currentProject.id, timeline.id, selectedClip.id, keyframeId, updates);
+      setTimeline((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tracks: prev.tracks.map((t) => ({
+            ...t,
+            clips: t.clips.map((c) => (c.id === updated.id ? updated : c)),
+          })),
+        };
+      });
+      await refreshHistory(timeline.id);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to update keyframe');
+    }
+  };
+
+  const handleDeleteKeyframe = async (keyframeId: string) => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    try {
+      const updated = await deleteTimelineKeyframe(currentProject.id, timeline.id, selectedClip.id, keyframeId);
+      setTimeline((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tracks: prev.tracks.map((t) => ({
+            ...t,
+            clips: t.clips.map((c) => (c.id === updated.id ? updated : c)),
+          })),
+        };
+      });
+      setSelectedKeyframeId(null);
+      await refreshHistory(timeline.id);
+      toast.success('Keyframe deleted');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to delete keyframe');
+    }
+  };
+
+  const handleApplySpeedCurve = async (presetName: string) => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    try {
+      await setTimelineSpeedCurve(currentProject.id, timeline.id, selectedClip.id, {
+        preset_name: presetName,
+        sync_linked_audio: true,
+      });
+      await loadTimelineData();
+      toast.success(`Applied speed ramp preset '${presetName}'`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to apply speed curve');
+    }
+  };
+
+  const handleClearSpeedCurve = async () => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    try {
+      await clearTimelineSpeedCurve(currentProject.id, timeline.id, selectedClip.id);
+      await loadTimelineData();
+      toast.success('Reset speed curve to normal playback');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to reset speed curve');
+    }
+  };
+
+  const handleApplyMotionPreset = async (presetId: string) => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    try {
+      const updated = await applyTimelineMotionPreset(currentProject.id, timeline.id, selectedClip.id, {
+        preset_id: presetId,
+        title_text: motionTitle || undefined,
+        subtitle_text: motionSubtitle || undefined,
+      });
+      setTimeline((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          tracks: prev.tracks.map((t) => ({
+            ...t,
+            clips: t.clips.map((c) => (c.id === updated.id ? updated : c)),
+          })),
+        };
+      });
+      await refreshHistory(timeline.id);
+      toast.success('Applied motion graphics preset');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to apply motion preset');
+    }
+  };
+
+  // Synchronize HTML5 video element with playhead
+  useEffect(() => {
+    if (!videoRef.current || !activeMediaClip) return;
+    const targetMediaTime =
+      activeMediaClip.source_in +
+      Math.max(0, (playheadTime - activeMediaClip.timeline_start) * (activeMediaClip.speed || 1.0));
+    if (Math.abs(videoRef.current.currentTime - targetMediaTime) > 0.3) {
+      videoRef.current.currentTime = targetMediaTime;
+    }
+    if (isPlaying) {
+      videoRef.current.play().catch(() => {});
+    } else {
+      videoRef.current.pause();
+    }
+  }, [activeMediaClip, playheadTime, isPlaying]);
+
+  // Sequence Validation Modal
+  const [showValidationModal, setShowValidationModal] = useState<boolean>(false);
+  const [validationResult, setValidationResult] = useState<TimelineValidationResult | null>(null);
+  const [isValidating, setIsValidating] = useState<boolean>(false);
+
+  const handleValidateSequence = async () => {
+    if (!currentProject || !timeline) return;
+    try {
+      setIsValidating(true);
+      const res = await validateTimelineSequence(currentProject.id, timeline.id);
+      setValidationResult(res);
+      setShowValidationModal(true);
+    } catch (err: any) {
+      alert(`Validation error: ${err.message || 'Failed to validate timeline'}`);
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  // Highlights Candidate Picker Drawer / Modal
+  const [showCandidatesModal, setShowCandidatesModal] = useState<boolean>(false);
+  const [projectCandidates, setProjectCandidates] = useState<CandidateItem[]>([]);
+  const [selectedCandIds, setSelectedCandIds] = useState<Set<string>>(new Set());
+  const [loadingCandidates, setLoadingCandidates] = useState<boolean>(false);
+
+  const handleOpenCandidatesPicker = async () => {
+    if (!currentProject) return;
+    setShowCandidatesModal(true);
+    setLoadingCandidates(true);
+    try {
+      const overview = await fetchProjectHighlights(currentProject.id).catch(() => null);
+      if (overview?.candidates && overview.candidates.length > 0) {
+        setProjectCandidates(overview.candidates);
+      } else if (mediaAssets.length > 0) {
+        const cands = await fetchMediaHighlights(currentProject.id, mediaAssets[0].id).catch(() => []);
+        setProjectCandidates(cands || []);
+      }
+    } catch {
+      // non-fatal
+    } finally {
+      setLoadingCandidates(false);
+    }
+  };
+
+  const handleAddCandidateClip = async (cand: CandidateItem) => {
+    if (!currentProject || !timeline) return;
+    try {
+      const newClip = await addCandidateToTimeline(currentProject.id, timeline.id, {
+        candidate_id: cand.id,
+      });
+      const updated = await fetchTimeline(currentProject.id);
+      setTimeline(updated);
+      setSelectedClipId(newClip.id);
+      await refreshHistory(timeline.id);
+      toast.success(`Added "${cand.suggested_title || cand.title || 'Highlight'}" to sequence!`);
+    } catch (err: any) {
+      alert(`Failed to add candidate: ${err.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleAddBatchCandidates = async () => {
+    if (!currentProject || !timeline || selectedCandIds.size === 0) return;
+    try {
+      const cids = Array.from(selectedCandIds);
+      await addCandidatesBatchToTimeline(currentProject.id, timeline.id, {
+        candidate_ids: cids,
+        auto_sequence: true,
+      });
+      const updated = await fetchTimeline(currentProject.id);
+      setTimeline(updated);
+      setSelectedCandIds(new Set());
+      setShowCandidatesModal(false);
+      await refreshHistory(timeline.id);
+      toast.success(`Added ${cids.length} highlights to timeline sequence!`);
+    } catch (err: any) {
+      alert(`Failed to batch add candidates: ${err.message || 'Unknown error'}`);
+    }
+  };
+
+  // Move clip position in sequence (Move Earlier / Later)
+  const handleMoveClip = async (direction: 'left' | 'right') => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    const tr = timeline.tracks.find((t) => t.id === selectedClip.track_id);
+    if (!tr) return;
+    const sorted = [...tr.clips].sort((a, b) => a.timeline_start - b.timeline_start);
+    const idx = sorted.findIndex((c) => c.id === selectedClip.id);
+    if (idx === -1) return;
+    const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= sorted.length) return;
+
+    const newOrder = [...sorted];
+    const temp = newOrder[idx];
+    newOrder[idx] = newOrder[targetIdx];
+    newOrder[targetIdx] = temp;
+
+    try {
+      const reorderedClips = await reorderTimelineClips(currentProject.id, timeline.id, {
+        track_id: tr.id,
+        clip_ids: newOrder.map((c) => c.id),
+        ripple: true,
+      });
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) =>
+                t.id === tr.id ? { ...t, clips: reorderedClips } : t
+              ),
+            }
+          : null
+      );
+      await refreshHistory(timeline.id);
+      toast.success(`Moved "${selectedClip.name}" ${direction === 'left' ? 'earlier' : 'later'} in sequence`);
+    } catch (err: any) {
+      alert(`Failed to reorder clips: ${err.message || 'Unknown error'}`);
+    }
+  };
 
   // ---------------------------------------------------------------------------
   // Timeline Operations Handlers
@@ -270,13 +812,191 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
   const handleDeleteSelected = async () => {
     if (!currentProject || !timeline || !selectedClipId) return;
     try {
-      await deleteTimelineClip(currentProject.id, timeline.id, selectedClipId);
+      if (rippleMode) {
+        await rippleDeleteTimelineClip(currentProject.id, timeline.id, {
+          clip_id: selectedClipId,
+          shift_all_unlocked: true,
+        });
+        toast.success('Ripple deleted clip (gap closed)');
+      } else {
+        await deleteTimelineClip(currentProject.id, timeline.id, selectedClipId);
+      }
       setSelectedClipId(null);
       const reloaded = await fetchTimeline(currentProject.id);
       setTimeline(reloaded);
       await refreshHistory(timeline.id);
     } catch (err: any) {
       alert(err?.message || 'Delete clip failed');
+    }
+  };
+
+  const handleRippleDeleteSelected = async () => {
+    if (!currentProject || !timeline || !selectedClipId) return;
+    try {
+      await rippleDeleteTimelineClip(currentProject.id, timeline.id, {
+        clip_id: selectedClipId,
+        shift_all_unlocked: true,
+      });
+      setSelectedClipId(null);
+      const reloaded = await fetchTimeline(currentProject.id);
+      setTimeline(reloaded);
+      await refreshHistory(timeline.id);
+      toast.success('Ripple deleted clip (subsequent clips shifted left)');
+    } catch (err: any) {
+      alert(err?.message || 'Ripple delete failed');
+    }
+  };
+
+  const handleUnlinkSelected = async () => {
+    if (!currentProject || !timeline || !selectedClipId) return;
+    try {
+      await unlinkTimelineClip(currentProject.id, timeline.id, {
+        clip_id: selectedClipId,
+      });
+      const reloaded = await fetchTimeline(currentProject.id);
+      setTimeline(reloaded);
+      await refreshHistory(timeline.id);
+      toast.success('Clip unlinked successfully');
+    } catch (err: any) {
+      alert(err?.message || 'Unlink failed');
+    }
+  };
+
+  const handleLinkSelectedPrompt = async () => {
+    if (!currentProject || !timeline || !selectedClipId) return;
+    const allClips = timeline.tracks.flatMap((t) => t.clips);
+    const available = allClips.filter((c) => c.id !== selectedClipId && !c.linked_clip_id);
+    if (available.length === 0) {
+      alert('No unlinked clips available to pair with.');
+      return;
+    }
+    const choices = available.map((c) => `${c.id} - ${c.name} (${c.timeline_start.toFixed(1)}s)`).join('\n');
+    const input = prompt(`Enter Clip ID to pair with:\n\nAvailable:\n${choices}`, available[0].id);
+    if (!input) return;
+    const targetId = input.trim().split(' ')[0];
+    try {
+      await linkTimelineClips(currentProject.id, timeline.id, {
+        clip_a_id: selectedClipId,
+        clip_b_id: targetId,
+      });
+      const reloaded = await fetchTimeline(currentProject.id);
+      setTimeline(reloaded);
+      await refreshHistory(timeline.id);
+      toast.success('Clips linked successfully');
+    } catch (err: any) {
+      alert(err?.message || 'Link failed');
+    }
+  };
+
+  const handleToggleTrackSolo = async (track: TimelineTrack) => {
+    if (!currentProject || !timeline) return;
+    try {
+      const nextSolo = !track.is_solo;
+      const up = await updateTimelineTrack(currentProject.id, timeline.id, track.id, {
+        is_solo: nextSolo,
+      });
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) => (t.id === up.id ? { ...t, is_solo: up.is_solo } : t)),
+            }
+          : null
+      );
+    } catch (err: any) {
+      alert(err?.message || 'Toggle track solo failed');
+    }
+  };
+
+  const handleUpdateTrackVolume = async (track: TimelineTrack, vol: number) => {
+    if (!currentProject || !timeline) return;
+    try {
+      const up = await updateTimelineTrack(currentProject.id, timeline.id, track.id, {
+        volume: vol,
+      });
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) => (t.id === up.id ? { ...t, volume: up.volume } : t)),
+            }
+          : null
+      );
+    } catch (err: any) {
+      console.error('Update track volume error', err);
+    }
+  };
+
+  const handleUpdateTrackPan = async (track: TimelineTrack, pan: number) => {
+    if (!currentProject || !timeline) return;
+    try {
+      const up = await updateTimelineTrack(currentProject.id, timeline.id, track.id, {
+        pan: pan,
+      });
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) => (t.id === up.id ? { ...t, pan: up.pan } : t)),
+            }
+          : null
+      );
+    } catch (err: any) {
+      console.error('Update track pan error', err);
+    }
+  };
+
+  const handleToggleTrackDucking = async (track: TimelineTrack) => {
+    if (!currentProject || !timeline) return;
+    try {
+      const nextDucking = !track.ducking_enabled;
+      const defaultSource = nextDucking
+        ? (timeline.tracks.find((t) => t.id !== track.id && (t.track_type === 'video' || t.track_subtype === 'voiceover'))?.id || null)
+        : null;
+      const up = await updateTimelineTrack(currentProject.id, timeline.id, track.id, {
+        ducking_enabled: nextDucking,
+        ducking_source_track_id: defaultSource,
+        ducking_target_db: -12.0,
+      });
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) => (t.id === up.id ? { ...t, ducking_enabled: up.ducking_enabled, ducking_source_track_id: up.ducking_source_track_id } : t)),
+            }
+          : null
+      );
+      toast.success(nextDucking ? 'Sidechain ducking enabled on track' : 'Ducking disabled');
+    } catch (err: any) {
+      alert(err?.message || 'Toggle ducking failed');
+    }
+  };
+
+  const handleCloseGapsOnTrack = async (trackId: string) => {
+    if (!currentProject || !timeline) return;
+    const tr = timeline.tracks.find((t) => t.id === trackId);
+    if (!tr || tr.clips.length <= 1) return;
+    const sorted = [...tr.clips].sort((a, b) => a.timeline_start - b.timeline_start);
+    try {
+      const reorderedClips = await reorderTimelineClips(currentProject.id, timeline.id, {
+        track_id: trackId,
+        clip_ids: sorted.map((c) => c.id),
+        ripple: true,
+      });
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((t) =>
+                t.id === trackId ? { ...t, clips: reorderedClips } : t
+              ),
+            }
+          : null
+      );
+      await refreshHistory(timeline.id);
+      toast.success(`Closed all gaps on track "${tr.name}"`);
+    } catch (err: any) {
+      alert(err?.message || 'Close gaps failed');
     }
   };
 
@@ -505,6 +1225,219 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
   };
 
   // ---------------------------------------------------------------------------
+  // Captions & Subtitles Handlers (P3.2)
+  // ---------------------------------------------------------------------------
+
+  const handleGenerateCaptions = async (presetId?: string, maxWords?: number, mediaAssetId?: string) => {
+    if (!currentProject || !timeline) return;
+    try {
+      setIsGeneratingCaptions(true);
+      const res = await generateTimelineCaptions(currentProject.id, timeline.id, {
+        preset_id: presetId || selectedPresetId || 'preset_tiktok_gold',
+        max_words_per_line: maxWords ?? captionMaxWords,
+        source_media_id: mediaAssetId || (selectedMediaForCaptions ? selectedMediaForCaptions : undefined),
+      });
+      const freshTl = await fetchTimeline(currentProject.id);
+      setTimeline(freshTl);
+      setShowCaptionsModal(false);
+      toast.success(`Created caption track with ${res.clips_count} animated caption clips.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to generate captions from transcript.');
+    } finally {
+      setIsGeneratingCaptions(false);
+    }
+  };
+
+  const handleMergeCaptions = async (clipId: string) => {
+    if (!currentProject || !timeline) return;
+    try {
+      const res = await mergeTimelineCaptions(currentProject.id, timeline.id, [clipId]);
+      const freshTl = await fetchTimeline(currentProject.id);
+      setTimeline(freshTl);
+      setSelectedClipId(res.id);
+      const wordCount = res.content_props?.words ? res.content_props.words.length : 0;
+      toast.success(`Merged caption clips successfully (${wordCount} words).`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to merge caption clips.');
+    }
+  };
+
+  const handleExportSidecar = (format: 'srt' | 'vtt') => {
+    if (!currentProject || !timeline) return;
+    const url = getExportCaptionSidecarUrl(currentProject.id, timeline.id, format);
+    window.open(url, '_blank');
+  };
+
+  // ---------------------------------------------------------------------------
+  // Transitions & Video Effects Handlers (P3.3)
+  // ---------------------------------------------------------------------------
+
+  const handleOpenTransitionModal = (
+    fromClip: TimelineClip,
+    toClip: TimelineClip,
+    existingTransition?: TimelineTransition
+  ) => {
+    setActiveTransitionPair({ fromClip, toClip, existingTransition });
+    setTransitionType(existingTransition?.transition_type || 'dissolve');
+    setTransitionDuration(existingTransition?.duration_seconds || existingTransition?.duration || 1.0);
+    setTransitionAlignment(existingTransition?.alignment || 'center');
+    setTransitionError(null);
+    setShowTransitionModal(true);
+  };
+
+  const handleSaveTransition = async () => {
+    if (!currentProject || !timeline || !activeTransitionPair) return;
+    try {
+      setSavingTransition(true);
+      setTransitionError(null);
+      if (activeTransitionPair.existingTransition) {
+        const updated = await updateTimelineTransition(
+          currentProject.id,
+          timeline.id,
+          activeTransitionPair.existingTransition.id,
+          {
+            transition_type: transitionType,
+            duration_seconds: transitionDuration,
+            duration: transitionDuration,
+            alignment: transitionAlignment,
+          }
+        );
+        setTimeline((prev) =>
+          prev
+            ? {
+                ...prev,
+                transitions: (prev.transitions || []).map((t) => (t.id === updated.id ? updated : t)),
+              }
+            : null
+        );
+        toast.success('Transition updated');
+      } else {
+        const created = await createTimelineTransition(
+          currentProject.id,
+          timeline.id,
+          {
+            track_id: activeTransitionPair.fromClip.track_id,
+            from_clip_id: activeTransitionPair.fromClip.id,
+            to_clip_id: activeTransitionPair.toClip.id,
+            transition_type: transitionType,
+            duration_seconds: transitionDuration,
+            duration: transitionDuration,
+            alignment: transitionAlignment,
+          }
+        );
+        setTimeline((prev) =>
+          prev
+            ? {
+                ...prev,
+                transitions: [...(prev.transitions || []), created],
+              }
+            : null
+        );
+        toast.success('Transition created');
+      }
+      await refreshHistory(timeline.id);
+      setShowTransitionModal(false);
+    } catch (err: any) {
+      setTransitionError(err?.message || 'Failed to save transition');
+    } finally {
+      setSavingTransition(false);
+    }
+  };
+
+  const handleDeleteTransition = async () => {
+    if (!currentProject || !timeline || !activeTransitionPair?.existingTransition) return;
+    try {
+      setSavingTransition(true);
+      setTransitionError(null);
+      await deleteTimelineTransition(
+        currentProject.id,
+        timeline.id,
+        activeTransitionPair.existingTransition.id
+      );
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              transitions: (prev.transitions || []).filter(
+                (t) => t.id !== activeTransitionPair.existingTransition!.id
+              ),
+            }
+          : null
+      );
+      toast.success('Transition removed');
+      await refreshHistory(timeline.id);
+      setShowTransitionModal(false);
+    } catch (err: any) {
+      setTransitionError(err?.message || 'Failed to delete transition');
+    } finally {
+      setSavingTransition(false);
+    }
+  };
+
+  const handleUpdateVideoProps = async (clipId: string, updatedProps: Partial<VideoProps>) => {
+    if (!currentProject || !timeline || !selectedClip) return;
+    const currentVideoProps = selectedClip.video_props || {
+      color_grading: { brightness: 0, contrast: 0, saturation: 0, gamma: 1.0, temperature: 0, tint: 0 },
+      effects: { blur: 0, sharpen: 0, vignette: 0, is_grayscale: false, preset_id: 'default' },
+      fade_in: 0,
+      fade_out: 0,
+    };
+    const newVideoProps: VideoProps = {
+      ...currentVideoProps,
+      ...updatedProps,
+      color_grading: {
+        ...(currentVideoProps.color_grading || {}),
+        ...(updatedProps.color_grading || {}),
+      },
+      effects: {
+        ...(currentVideoProps.effects || {}),
+        ...(updatedProps.effects || {}),
+      },
+    };
+
+    try {
+      const up = await updateTimelineClipProps(currentProject.id, timeline.id, clipId, {
+        clip_id: clipId,
+        video_props: newVideoProps,
+      });
+      setTimeline((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((tr) => ({
+                ...tr,
+                clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+              })),
+            }
+          : null
+      );
+      await refreshHistory(timeline.id);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to update video effects');
+    }
+  };
+
+  const handleApplyVideoPreset = (preset: VideoEffectPreset) => {
+    if (!selectedClip) return;
+    handleUpdateVideoProps(selectedClip.id, {
+      color_grading: preset.color_grading,
+      effects: preset.effects,
+    });
+    toast.success(`Applied preset: ${preset.name}`);
+  };
+
+  const handleResetVideoProps = () => {
+    if (!selectedClip) return;
+    handleUpdateVideoProps(selectedClip.id, {
+      color_grading: { brightness: 0, contrast: 0, saturation: 0, gamma: 1.0, temperature: 0, tint: 0 },
+      effects: { blur: 0, sharpen: 0, vignette: 0, is_grayscale: false, preset_id: 'default' },
+      fade_in: 0,
+      fade_out: 0,
+    });
+    toast.success('Reset video effects & color grading');
+  };
+
+  // ---------------------------------------------------------------------------
   // Timecode formatting helper
   // ---------------------------------------------------------------------------
 
@@ -623,6 +1556,37 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             <span>Delete</span>
           </button>
           <button
+            onClick={handleRippleDeleteSelected}
+            disabled={!selectedClipId}
+            title="Ripple Delete Selected Clip (Shift+Del)"
+            className={`flex items-center space-x-1 rounded px-2.5 py-1 text-xs transition-colors ${selectedClipId ? 'bg-rose-950/80 text-rose-200 border border-rose-800/60 hover:bg-rose-900' : 'bg-neutral-900 text-neutral-600 cursor-not-allowed'}`}
+            data-testid="timeline-ripple-delete"
+          >
+            <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+            <span>Ripple Del</span>
+          </button>
+          {selectedClip && selectedClip.linked_clip_id ? (
+            <button
+              onClick={handleUnlinkSelected}
+              title="Unlink Synchronized Partner Clip"
+              className="flex items-center space-x-1 rounded bg-indigo-950/80 border border-indigo-800/60 px-2.5 py-1 text-xs text-indigo-300 hover:bg-indigo-900"
+              data-testid="timeline-unlink-btn"
+            >
+              <Unlink className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Unlink</span>
+            </button>
+          ) : selectedClip ? (
+            <button
+              onClick={handleLinkSelectedPrompt}
+              title="Link with Video/Audio Clip"
+              className="flex items-center space-x-1 rounded bg-neutral-800 px-2.5 py-1 text-xs text-neutral-300 hover:bg-neutral-700"
+              data-testid="timeline-link-btn"
+            >
+              <Link2 className="h-3.5 w-3.5 text-amber-400" />
+              <span>Link</span>
+            </button>
+          ) : null}
+          <button
             onClick={handleAddTextOverlay}
             title="Add Text Overlay"
             className="flex items-center space-x-1 rounded bg-amber-600/20 px-2.5 py-1 text-xs text-amber-300 hover:bg-amber-600/30"
@@ -630,6 +1594,53 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             <Type className="h-3.5 w-3.5" />
             <span>Add Text</span>
           </button>
+          <button
+            onClick={handleOpenCandidatesPicker}
+            title="Add Discovered Highlight Candidates to Sequence"
+            className="flex items-center space-x-1 rounded bg-amber-500/20 px-2.5 py-1 text-xs text-amber-300 hover:bg-amber-500/30 border border-amber-500/30"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Add Highlights</span>
+          </button>
+          <button
+            onClick={handleValidateSequence}
+            title="Pre-export sequence validation & clip health check"
+            disabled={isValidating}
+            className="flex items-center space-x-1 rounded bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-700"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <span>{isValidating ? 'Validating...' : 'Validate Sequence'}</span>
+          </button>
+
+          <button
+            onClick={() => setShowCaptionsModal(true)}
+            title="Generate Animated Karaoke Captions from Speech Transcripts"
+            className="flex items-center space-x-1 rounded bg-violet-600/20 px-2.5 py-1 text-xs text-violet-300 hover:bg-violet-600/30 border border-violet-500/30"
+            data-testid="timeline-generate-captions-btn"
+          >
+            <Captions className="h-3.5 w-3.5 text-violet-400" />
+            <span>Auto Captions</span>
+          </button>
+          <div className="flex items-center space-x-1 bg-neutral-800/80 rounded p-0.5 border border-neutral-700/50">
+            <button
+              onClick={() => handleExportSidecar('srt')}
+              title="Export Subtitles as SubRip (.SRT)"
+              className="flex items-center space-x-1 rounded px-2 py-0.5 text-[10px] text-neutral-300 hover:text-white hover:bg-neutral-700"
+              data-testid="export-sidecar-srt-btn"
+            >
+              <FileText className="h-3 w-3 text-violet-400" />
+              <span>.SRT</span>
+            </button>
+            <button
+              onClick={() => handleExportSidecar('vtt')}
+              title="Export Subtitles as WebVTT (.VTT)"
+              className="flex items-center space-x-1 rounded px-2 py-0.5 text-[10px] text-neutral-300 hover:text-white hover:bg-neutral-700"
+              data-testid="export-sidecar-vtt-btn"
+            >
+              <FileText className="h-3 w-3 text-cyan-400" />
+              <span>.VTT</span>
+            </button>
+          </div>
 
           <div className="h-4 w-px bg-neutral-800" />
 
@@ -679,31 +1690,137 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
               aspectRatio === '9:16' ? 'h-[280px] w-[158px]' : 'h-[220px] w-[391px]'
             }`}
           >
-            {/* Visual representation of current playhead frame */}
-            <div className="text-center p-2">
-              <Film className="mx-auto h-8 w-8 text-neutral-700 mb-1" />
-              <p className="text-[10px] text-neutral-400 font-mono">
-                {selectedClip ? selectedClip.name : 'Sequence Preview'}
-              </p>
-              <p className="text-[9px] text-amber-500/80 font-mono mt-0.5">
-                {playheadTime.toFixed(2)}s
-              </p>
-            </div>
+            {activeMediaClip?.source_media_id ? (
+              <div className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden">
+                <video
+                  ref={videoRef}
+                  src={`/api/v1/media/${activeMediaClip.source_media_id}/stream`}
+                  className="w-full h-full object-cover transition-all"
+                  playsInline
+                  muted={isVideoMuted}
+                  style={{
+                    filter: videoPreviewFilter,
+                    transform: videoPreviewTransform,
+                  }}
+                  data-testid="timeline-preview-video"
+                />
+                {/* Vignette Overlay preview */}
+                {activeMediaClip.video_props?.effects?.vignette && activeMediaClip.video_props.effects.vignette > 0 ? (
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background: `radial-gradient(circle, transparent ${Math.max(15, 100 - activeMediaClip.video_props.effects.vignette)}%, rgba(0,0,0,${Math.min(0.9, (activeMediaClip.video_props.effects.vignette / 100) * 0.85)}) 100%)`,
+                    }}
+                    data-testid="preview-vignette-overlay"
+                  />
+                ) : null}
+                {/* Active Clip Title pill */}
+                <div className="absolute top-2 left-2 bg-black/70 px-1.5 py-0.5 rounded text-[9px] font-mono text-neutral-300 truncate max-w-[120px] pointer-events-none">
+                  Preview: {activeMediaClip.name}
+                </div>
+              </div>
+            ) : (
+              /* Fallback representation when no video clip is at playhead */
+              <div className="text-center p-2">
+                <Film className="mx-auto h-8 w-8 text-neutral-700 mb-1" />
+                <p className="text-[10px] text-neutral-400 font-mono">
+                  {selectedClip ? `Selected: ${selectedClip.name}` : 'Sequence Preview'}
+                </p>
+                <p className="text-[9px] text-amber-500/80 font-mono mt-0.5">
+                  {playheadTime.toFixed(2)}s
+                </p>
+              </div>
+            )}
 
             {/* Simulated overlays on canvas */}
             {timeline.tracks
               .filter((tr) => tr.is_visible && tr.track_type === 'overlay')
               .flatMap((tr) => tr.clips)
               .filter((cl) => cl.timeline_start <= playheadTime && playheadTime <= cl.timeline_end)
-              .map((ov) => (
-                <div
-                  key={ov.id}
-                  className="absolute bottom-6 left-2 right-2 rounded bg-black/60 px-2 py-1 text-center font-bold shadow text-white border border-amber-500/30 text-xs"
-                  style={{ color: ov.content_props.color || '#FFFFFF' }}
-                >
-                  {ov.content_props.text}
-                </div>
-              ))}
+              .map((ov) => {
+                if (ov.motion_props?.motion_graphics_preset_id || ov.motion_props?.title_text) {
+                  const mp = ov.motion_props;
+                  return (
+                    <div
+                      key={ov.id}
+                      className="absolute bottom-4 left-3 rounded px-2.5 py-1.5 shadow-lg border border-white/10 pointer-events-none flex flex-col justify-center animate-fadeIn z-20"
+                      style={{
+                        backgroundColor: mp.bg_color ? `${mp.bg_color}` : 'rgba(17, 24, 39, 0.9)',
+                      }}
+                      data-testid="canvas-lower-third-overlay"
+                    >
+                      <span className="font-bold text-xs leading-tight" style={{ color: mp.primary_color || '#FFFFFF' }}>
+                        {mp.title_text || ov.content_props?.text || ov.name}
+                      </span>
+                      {mp.subtitle_text ? (
+                        <span className="text-[10px] leading-tight font-medium" style={{ color: mp.accent_color || '#3B82F6' }}>
+                          {mp.subtitle_text}
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                }
+
+                const words = ov.content_props?.words;
+                const hasWords = words && words.length > 0;
+                const animPreset = ov.content_props?.animation_preset || 'karaoke_highlight';
+                const baseColor = ov.content_props?.color || '#FFFFFF';
+                const hlColor = ov.content_props?.highlight_color || '#FFD700';
+                const outlineColor = ov.content_props?.outline_color || '#000000';
+                const outlineWidth = ov.content_props?.outline_width ?? 2;
+                const textShadow = outlineWidth > 0
+                  ? `-${outlineWidth}px -${outlineWidth}px 0 ${outlineColor}, ${outlineWidth}px -${outlineWidth}px 0 ${outlineColor}, -${outlineWidth}px ${outlineWidth}px 0 ${outlineColor}, ${outlineWidth}px ${outlineWidth}px 0 ${outlineColor}`
+                  : undefined;
+
+                return (
+                  <div
+                    key={ov.id}
+                    className="absolute bottom-6 left-2 right-2 rounded bg-black/60 px-2 py-1 text-center font-bold shadow text-white border border-amber-500/30 text-xs pointer-events-none"
+                    style={{
+                      color: baseColor,
+                      textShadow,
+                      fontSize: ov.content_props?.font_size ? `${Math.max(10, Math.round(ov.content_props.font_size / 2.5))}px` : '12px',
+                    }}
+                    data-testid="canvas-caption-overlay"
+                  >
+                    {hasWords ? (
+                      <span className="inline-flex flex-wrap justify-center gap-x-1">
+                        {words.map((w, wIdx) => {
+                          const isActive = playheadTime >= w.start && playheadTime < w.end;
+                          const hasPassed = playheadTime >= w.end;
+                          const isHighlighted = isActive || (animPreset !== 'none' && hasPassed);
+
+                          let transform = 'scale(1)';
+                          if (isActive && animPreset === 'bounce') {
+                            transform = 'scale(1.22)';
+                          } else if (isActive && animPreset === 'pop') {
+                            transform = 'scale(1.3)';
+                          }
+
+                          return (
+                            <span
+                              key={wIdx}
+                              style={{
+                                color: isHighlighted ? hlColor : baseColor,
+                                transform,
+                                transition: 'transform 0.08s ease-out, color 0.08s ease-out',
+                                display: 'inline-block',
+                              }}
+                              className={isActive ? 'font-extrabold' : ''}
+                              data-active={isActive ? 'true' : undefined}
+                              data-testid="karaoke-word-span"
+                            >
+                              {w.word}
+                            </span>
+                          );
+                        })}
+                      </span>
+                    ) : (
+                      ov.content_props?.text
+                    )}
+                  </div>
+                );
+              })}
           </div>
 
           {/* Transport Controls */}
@@ -711,8 +1828,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             <button
               onClick={() => setIsPlaying(!isPlaying)}
               className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500 text-neutral-950 shadow hover:bg-amber-400 transition"
+              data-testid="timeline-play-toggle"
             >
               {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+            </button>
+            <button
+              onClick={() => setIsVideoMuted(!isVideoMuted)}
+              title={isVideoMuted ? 'Unmute Preview' : 'Mute Preview'}
+              className="p-1 rounded text-neutral-400 hover:text-white"
+            >
+              {isVideoMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
             <span className="text-xs font-mono text-neutral-400">
               {playheadTime.toFixed(2)}s
@@ -790,6 +1915,102 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     </div>
                   </div>
 
+                  {/* Sequence Reordering */}
+                  <div className="bg-neutral-800/60 p-2.5 rounded-lg border border-neutral-700/60 space-y-1.5">
+                    <span className="text-neutral-300 font-semibold block text-[11px] flex items-center justify-between">
+                      <span>Clip Sequencing</span>
+                      {selectedClip.candidate_id && (
+                        <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] px-1.5 py-0.5 rounded font-mono">
+                          Candidate
+                        </span>
+                      )}
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => handleMoveClip('left')}
+                        className="flex-1 flex items-center justify-center gap-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 py-1.5 rounded text-neutral-200 hover:text-white transition"
+                        title="Move clip earlier in timeline order"
+                      >
+                        <ArrowLeft className="h-3 w-3" />
+                        <span>Move Left</span>
+                      </button>
+                      <button
+                        onClick={() => handleMoveClip('right')}
+                        className="flex-1 flex items-center justify-center gap-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 py-1.5 rounded text-neutral-200 hover:text-white transition"
+                        title="Move clip later in timeline order"
+                      >
+                        <span>Move Right</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Source Trimming */}
+                  {selectedClip.clip_type === 'video' && (
+                    <div className="grid grid-cols-2 gap-2 bg-neutral-800/40 p-2 rounded-lg border border-neutral-700/50">
+                      <div>
+                        <label className="text-neutral-400 block mb-0.5 text-[10px]">Source In (s)</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={selectedClip.source_in}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            if (!isNaN(val)) {
+                              trimTimelineClip(currentProject.id, timeline.id, {
+                                clip_id: selectedClip.id,
+                                new_source_in: val,
+                              }).then((up: TimelineClip) => {
+                                setTimeline((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        tracks: prev.tracks.map((tr) => ({
+                                          ...tr,
+                                          clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                        })),
+                                      }
+                                    : null
+                                );
+                              });
+                            }
+                          }}
+                          className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-neutral-400 block mb-0.5 text-[10px]">Source Out (s)</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={selectedClip.source_out}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            if (!isNaN(val)) {
+                              trimTimelineClip(currentProject.id, timeline.id, {
+                                clip_id: selectedClip.id,
+                                new_source_out: val,
+                              }).then((up: TimelineClip) => {
+                                setTimeline((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        tracks: prev.tracks.map((tr) => ({
+                                          ...tr,
+                                          clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                        })),
+                                      }
+                                    : null
+                                );
+                              });
+                            }
+                          }}
+                          className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   {/* Volume Slider */}
                   <div>
                     <div className="flex justify-between text-neutral-400 mb-1">
@@ -821,6 +2042,106 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       }
                       className="w-full accent-amber-500"
                     />
+                  </div>
+
+                  {/* Audio Fades (In / Out) */}
+                  {(selectedClip.clip_type === 'audio' || selectedClip.clip_type === 'video') && (
+                    <div className="bg-neutral-800/40 p-2.5 rounded-lg border border-neutral-700/50 space-y-2">
+                      <span className="text-neutral-300 font-semibold block text-[11px]">Audio Fades & Pacing</span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade In (s)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max={getClipDuration(selectedClip)}
+                            value={selectedClip.audio_props?.fade_in || 0.0}
+                            onChange={(e) => {
+                              const val = Math.max(0, parseFloat(e.target.value) || 0);
+                              updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                audio_props: { ...selectedClip.audio_props, fade_in: val },
+                              }).then((up) => {
+                                setTimeline((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        tracks: prev.tracks.map((tr) => ({
+                                          ...tr,
+                                          clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                        })),
+                                      }
+                                    : null
+                                );
+                              });
+                            }}
+                            className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                            data-testid="clip-fade-in-input"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade Out (s)</label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max={getClipDuration(selectedClip)}
+                            value={selectedClip.audio_props?.fade_out || 0.0}
+                            onChange={(e) => {
+                              const val = Math.max(0, parseFloat(e.target.value) || 0);
+                              updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                audio_props: { ...selectedClip.audio_props, fade_out: val },
+                              }).then((up) => {
+                                setTimeline((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        tracks: prev.tracks.map((tr) => ({
+                                          ...tr,
+                                          clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                        })),
+                                      }
+                                    : null
+                                );
+                              });
+                            }}
+                            className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                            data-testid="clip-fade-out-input"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Linked Clip Status */}
+                  <div className="bg-neutral-800/40 p-2.5 rounded-lg border border-neutral-700/50 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-neutral-300 font-semibold">Clip Linking</span>
+                      <span className="text-[10px] font-mono text-neutral-400">
+                        {selectedClip.linked_clip_id ? 'Linked' : 'Independent'}
+                      </span>
+                    </div>
+                    {selectedClip.linked_clip_id ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-amber-300 font-mono truncate">
+                          🔗 Partner: {selectedClip.linked_clip_id}
+                        </span>
+                        <button
+                          onClick={handleUnlinkSelected}
+                          className="px-2 py-1 rounded bg-neutral-800 hover:bg-neutral-750 text-neutral-200 text-[10px] border border-neutral-700"
+                        >
+                          Unlink
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={handleLinkSelectedPrompt}
+                        className="w-full py-1.5 rounded bg-neutral-800 hover:bg-neutral-750 text-neutral-200 text-xs border border-neutral-700 flex items-center justify-center gap-1.5"
+                      >
+                        <Link2 className="h-3 w-3 text-amber-400" />
+                        <span>Pair with Video/Audio Clip</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Speed Slider */}
@@ -856,12 +2177,884 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     />
                   </div>
 
-                  {/* Text Overlay Properties */}
-                  {selectedClip.clip_type === 'text' && (
-                    <div className="border-t border-neutral-800 pt-3 space-y-3">
-                      <span className="font-semibold text-amber-400 block">Text Overlay</span>
+                  {/* Visual Effects & Color Grading (P3.3) */}
+                  {selectedClip.clip_type === 'video' && (
+                    <div className="border-t border-neutral-800 pt-3 space-y-3" data-testid="video-effects-inspector">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-1.5">
+                          <Palette className="h-4 w-4 text-amber-400" />
+                          <span className="font-semibold text-amber-300 text-xs">Visual Effects & Color Grading</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleResetVideoProps}
+                          className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-neutral-200 text-[10px] flex items-center space-x-1 border border-neutral-700/60"
+                          data-testid="btn-reset-video-effects"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>Reset</span>
+                        </button>
+                      </div>
+
+                      {/* Style Presets */}
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-medium text-neutral-400">Effect Presets</span>
+                        <div className="flex flex-wrap gap-1">
+                          {(videoEffectPresets.length > 0
+                            ? videoEffectPresets
+                            : [
+                                { id: 'default', name: 'Default', description: '', color_grading: { brightness: 0, contrast: 0, saturation: 0, gamma: 1.0, temperature: 0, tint: 0 }, effects: { blur: 0, sharpen: 0, vignette: 0, is_grayscale: false, preset_id: 'default' } },
+                                { id: 'cinematic_warm', name: 'Cinematic Warm', description: '', color_grading: { brightness: 5, contrast: 15, saturation: 10, gamma: 1.05, temperature: 25, tint: 5 }, effects: { blur: 0, sharpen: 1.0, vignette: 20, is_grayscale: false, preset_id: 'cinematic_warm' } },
+                                { id: 'noir_bw', name: 'Noir B&W', description: '', color_grading: { brightness: 0, contrast: 30, saturation: -100, gamma: 0.95, temperature: 0, tint: 0 }, effects: { blur: 0, sharpen: 1.5, vignette: 35, is_grayscale: true, preset_id: 'noir_bw' } },
+                                { id: 'vibrant_punch', name: 'Vibrant Punch', description: '', color_grading: { brightness: 0, contrast: 20, saturation: 35, gamma: 1.0, temperature: 5, tint: 0 }, effects: { blur: 0, sharpen: 1.2, vignette: 10, is_grayscale: false, preset_id: 'vibrant_punch' } },
+                                { id: 'moody_cool', name: 'Moody Cool', description: '', color_grading: { brightness: -5, contrast: 10, saturation: -15, gamma: 0.9, temperature: -30, tint: -10 }, effects: { blur: 0, sharpen: 0.8, vignette: 25, is_grayscale: false, preset_id: 'moody_cool' } },
+                                { id: 'cyberpunk', name: 'Cyberpunk', description: '', color_grading: { brightness: 5, contrast: 25, saturation: 40, gamma: 1.1, temperature: -20, tint: 30 }, effects: { blur: 0, sharpen: 2.0, vignette: 30, is_grayscale: false, preset_id: 'cyberpunk' } },
+                                { id: 'vintage_sepia', name: 'Vintage Sepia', description: '', color_grading: { brightness: -5, contrast: 10, saturation: -40, gamma: 1.0, temperature: 40, tint: 15 }, effects: { blur: 0.5, sharpen: 0, vignette: 30, is_grayscale: false, preset_id: 'vintage_sepia' } },
+                                { id: 'soft_focus', name: 'Soft Focus', description: '', color_grading: { brightness: 10, contrast: -10, saturation: -10, gamma: 1.1, temperature: 10, tint: 0 }, effects: { blur: 3.0, sharpen: 0, vignette: 15, is_grayscale: false, preset_id: 'soft_focus' } },
+                              ]
+                          ).map((preset) => {
+                            const isCurrent = (selectedClip.video_props?.effects?.preset_id || 'default') === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => handleApplyVideoPreset(preset as VideoEffectPreset)}
+                                className={`px-2 py-0.5 rounded text-[10px] transition border ${
+                                  isCurrent
+                                    ? 'bg-amber-500/20 border-amber-500/60 text-amber-300 font-semibold'
+                                    : 'bg-neutral-800/80 border-neutral-700/60 text-neutral-300 hover:text-white hover:bg-neutral-750'
+                                }`}
+                                data-testid={`preset-pill-${preset.id}`}
+                              >
+                                {preset.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Color Grading Sliders */}
+                      <div className="bg-neutral-850 p-2.5 rounded-lg border border-neutral-800 space-y-2">
+                        <span className="text-[10px] font-semibold text-neutral-300 block">Color Grading</span>
+
+                        {/* Brightness */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Brightness</span>
+                            <span className="font-mono">{selectedClip.video_props?.color_grading?.brightness ?? 0}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="-100"
+                            max="100"
+                            step="1"
+                            value={selectedClip.video_props?.color_grading?.brightness ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                color_grading: {
+                                  brightness: parseInt(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-brightness"
+                          />
+                        </div>
+
+                        {/* Contrast */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Contrast</span>
+                            <span className="font-mono">{selectedClip.video_props?.color_grading?.contrast ?? 0}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="-100"
+                            max="100"
+                            step="1"
+                            value={selectedClip.video_props?.color_grading?.contrast ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                color_grading: {
+                                  contrast: parseInt(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-contrast"
+                          />
+                        </div>
+
+                        {/* Saturation */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Saturation</span>
+                            <span className="font-mono">{selectedClip.video_props?.color_grading?.saturation ?? 0}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="-100"
+                            max="100"
+                            step="1"
+                            value={selectedClip.video_props?.color_grading?.saturation ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                color_grading: {
+                                  saturation: parseInt(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-saturation"
+                          />
+                        </div>
+
+                        {/* Gamma */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Gamma</span>
+                            <span className="font-mono">{(selectedClip.video_props?.color_grading?.gamma ?? 1.0).toFixed(2)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0.2"
+                            max="2.5"
+                            step="0.05"
+                            value={selectedClip.video_props?.color_grading?.gamma ?? 1.0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                color_grading: {
+                                  gamma: parseFloat(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-gamma"
+                          />
+                        </div>
+
+                        {/* Temperature */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Temperature (Cool ↔ Warm)</span>
+                            <span className="font-mono">{selectedClip.video_props?.color_grading?.temperature ?? 0}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="-100"
+                            max="100"
+                            step="1"
+                            value={selectedClip.video_props?.color_grading?.temperature ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                color_grading: {
+                                  temperature: parseInt(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-temperature"
+                          />
+                        </div>
+
+                        {/* Tint */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Tint (Green ↔ Magenta)</span>
+                            <span className="font-mono">{selectedClip.video_props?.color_grading?.tint ?? 0}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="-100"
+                            max="100"
+                            step="1"
+                            value={selectedClip.video_props?.color_grading?.tint ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                color_grading: {
+                                  tint: parseInt(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-tint"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Stylization & Blur/Vignette */}
+                      <div className="bg-neutral-850 p-2.5 rounded-lg border border-neutral-800 space-y-2">
+                        <span className="text-[10px] font-semibold text-neutral-300 block">Stylization & Effects</span>
+
+                        {/* Grayscale Toggle */}
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] text-neutral-400">Black & White (B&W)</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedClip.video_props?.effects?.is_grayscale)}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                effects: {
+                                  is_grayscale: e.target.checked,
+                                },
+                              })
+                            }
+                            className="accent-amber-500 rounded"
+                            data-testid="toggle-grayscale"
+                          />
+                        </div>
+
+                        {/* Blur */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Blur</span>
+                            <span className="font-mono">{(selectedClip.video_props?.effects?.blur ?? 0).toFixed(1)}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="20"
+                            step="0.5"
+                            value={selectedClip.video_props?.effects?.blur ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                effects: {
+                                  blur: parseFloat(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-blur"
+                          />
+                        </div>
+
+                        {/* Sharpen */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Sharpen</span>
+                            <span className="font-mono">{(selectedClip.video_props?.effects?.sharpen ?? 0).toFixed(1)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="5"
+                            step="0.2"
+                            value={selectedClip.video_props?.effects?.sharpen ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                effects: {
+                                  sharpen: parseFloat(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-sharpen"
+                          />
+                        </div>
+
+                        {/* Vignette */}
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                            <span>Vignette</span>
+                            <span className="font-mono">{selectedClip.video_props?.effects?.vignette ?? 0}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            step="1"
+                            value={selectedClip.video_props?.effects?.vignette ?? 0}
+                            onChange={(e) =>
+                              handleUpdateVideoProps(selectedClip.id, {
+                                effects: {
+                                  vignette: parseInt(e.target.value),
+                                },
+                              })
+                            }
+                            className="w-full accent-amber-500 h-1"
+                            data-testid="slider-vignette"
+                          />
+                        </div>
+                      </div>
+
+                      {/* In-Clip Video Fades */}
+                      <div className="bg-neutral-850 p-2.5 rounded-lg border border-neutral-800 space-y-2">
+                        <span className="text-[10px] font-semibold text-neutral-300 block">Video In-Clip Fades</span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade In (s)</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max={getClipDuration(selectedClip)}
+                              value={selectedClip.video_props?.fade_in || 0.0}
+                              onChange={(e) => {
+                                const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                handleUpdateVideoProps(selectedClip.id, {
+                                  fade_in: val,
+                                });
+                              }}
+                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                              data-testid="input-video-fade-in"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade Out (s)</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max={getClipDuration(selectedClip)}
+                              value={selectedClip.video_props?.fade_out || 0.0}
+                              onChange={(e) => {
+                                const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                handleUpdateVideoProps(selectedClip.id, {
+                                  fade_out: val,
+                                });
+                              }}
+                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                              data-testid="input-video-fade-out"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Transform, Speed Ramping & Motion Graphics Drawer (P3.4) */}
+                  {(selectedClip.clip_type === 'video' || selectedClip.clip_type === 'text' || selectedClip.clip_type === 'overlay') && (
+                    <div className="border-t border-neutral-800 pt-3 space-y-4" data-testid="transform-motion-drawer">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-1.5">
+                          <Sliders className="h-4 w-4 text-cyan-400" />
+                          <span className="font-semibold text-cyan-300 text-xs">Transform & Motion</span>
+                        </div>
+                        <span className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-950 border border-cyan-500/40 text-cyan-300 font-mono">
+                          P3.4 Motion
+                        </span>
+                      </div>
+
+                      {/* Section 1: Spatial Transform Keyframing */}
+                      {selectedClip.clip_type === 'video' && (
+                        <div className="space-y-2 bg-neutral-900/60 p-2.5 rounded border border-neutral-800">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-medium text-neutral-300">Spatial Keyframes</span>
+                            <button
+                              onClick={handleAddKeyframe}
+                              className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-medium flex items-center space-x-1 transition"
+                              data-testid="add-keyframe-btn"
+                            >
+                              <span>◆</span>
+                              <span>+ Keyframe</span>
+                            </button>
+                          </div>
+
+                          {/* Keyframe selector pills if any keyframes exist */}
+                          {selectedClip.motion_props?.keyframes && selectedClip.motion_props.keyframes.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {selectedClip.motion_props.keyframes.map((kf) => {
+                                const isSel = currentKeyframe?.id === kf.id;
+                                return (
+                                  <button
+                                    key={kf.id}
+                                    onClick={() => {
+                                      setSelectedKeyframeId(kf.id);
+                                      setPlayheadTime(selectedClip.timeline_start + kf.time_offset);
+                                    }}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-mono transition flex items-center space-x-1 border ${
+                                      isSel
+                                        ? 'bg-amber-500 text-neutral-950 font-bold border-white'
+                                        : 'bg-neutral-800 text-neutral-300 border-neutral-700 hover:border-neutral-500'
+                                    }`}
+                                    data-testid="keyframe-pill"
+                                  >
+                                    <span>◆</span>
+                                    <span>{kf.time_offset.toFixed(2)}s</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-[10px] text-neutral-500 italic">No keyframes on this clip. Click "+ Keyframe" to pin transform at playhead.</p>
+                          )}
+
+                          {/* Selected Keyframe Inspector */}
+                          {currentKeyframe && (
+                            <div className="pt-2 space-y-2 border-t border-neutral-800/80">
+                              <div className="flex items-center justify-between text-[10px] text-neutral-400">
+                                <span>Editing Keyframe at <strong className="text-white">{currentKeyframe.time_offset.toFixed(2)}s</strong></span>
+                                <button
+                                  onClick={() => handleDeleteKeyframe(currentKeyframe.id)}
+                                  className="text-red-400 hover:text-red-300 text-[10px] flex items-center space-x-1"
+                                  data-testid="delete-keyframe-btn"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>Remove</span>
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Position X ({currentKeyframe.x}px)</label>
+                                  <input
+                                    type="range"
+                                    min="-500"
+                                    max="500"
+                                    step="5"
+                                    value={currentKeyframe.x}
+                                    onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { x: parseFloat(e.target.value) || 0 })}
+                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                    data-testid="keyframe-pos-x"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Position Y ({currentKeyframe.y}px)</label>
+                                  <input
+                                    type="range"
+                                    min="-500"
+                                    max="500"
+                                    step="5"
+                                    value={currentKeyframe.y}
+                                    onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { y: parseFloat(e.target.value) || 0 })}
+                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                    data-testid="keyframe-pos-y"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Scale ({Math.round(currentKeyframe.scale * 100)}%)</label>
+                                  <input
+                                    type="range"
+                                    min="0.2"
+                                    max="3.0"
+                                    step="0.05"
+                                    value={currentKeyframe.scale}
+                                    onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { scale: parseFloat(e.target.value) || 1.0 })}
+                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                    data-testid="keyframe-scale"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Rotation ({currentKeyframe.rotation}°)</label>
+                                  <input
+                                    type="range"
+                                    min="-180"
+                                    max="180"
+                                    step="5"
+                                    value={currentKeyframe.rotation}
+                                    onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { rotation: parseFloat(e.target.value) || 0 })}
+                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                    data-testid="keyframe-rotation"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="text-neutral-400 block mb-0.5 text-[10px]">Transition Easing</label>
+                                <select
+                                  value={currentKeyframe.easing}
+                                  onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { easing: e.target.value as KeyframeEasing })}
+                                  className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                                  data-testid="keyframe-easing"
+                                >
+                                  <option value="linear">Linear</option>
+                                  <option value="ease_in">Ease In (Accelerate)</option>
+                                  <option value="ease_out">Ease Out (Decelerate)</option>
+                                  <option value="ease_in_out">Ease In-Out (Smooth)</option>
+                                </select>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Section 2: Speed Ramping Engine */}
+                      {selectedClip.clip_type === 'video' && (
+                        <div className="space-y-2 bg-neutral-900/60 p-2.5 rounded border border-neutral-800">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-medium text-neutral-300">Speed Ramping & Curve</span>
+                            {selectedClip.motion_props?.speed_segments && selectedClip.motion_props.speed_segments.length > 0 ? (
+                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono">
+                                {selectedClip.motion_props.speed_segments.length} segments
+                              </span>
+                            ) : (
+                              <span className="text-[9px] text-neutral-500 font-mono">{selectedClip.speed}x constant</span>
+                            )}
+                          </div>
+
+                          <div className="flex space-x-1.5">
+                            <select
+                              value={speedRampPreset}
+                              onChange={(e) => setSpeedRampPreset(e.target.value)}
+                              className="flex-1 rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                              data-testid="speed-ramp-preset"
+                            >
+                              <option value="hero">Hero Ramp (1.0x → 0.5x Slow-Mo → 1.5x)</option>
+                              <option value="bullet_time">Bullet Time (1.0x → 0.25x Matrix → 2.0x)</option>
+                              <option value="slow_motion">Smooth Slow-Mo (0.5x constant)</option>
+                              <option value="fast_forward">Fast Forward (2.0x constant)</option>
+                            </select>
+                            <button
+                              onClick={() => handleApplySpeedCurve(speedRampPreset)}
+                              className="px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-xs transition"
+                              data-testid="apply-speed-curve-btn"
+                            >
+                              Apply
+                            </button>
+                            <button
+                              onClick={handleClearSpeedCurve}
+                              className="px-2 py-1 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs border border-neutral-700 transition"
+                              title="Reset to 1.0x constant speed"
+                              data-testid="reset-speed-curve-btn"
+                            >
+                              Reset
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Section 3: Motion Graphics & Lower Thirds Templates */}
+                      <div className="space-y-2 bg-neutral-900/60 p-2.5 rounded border border-neutral-800">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-neutral-300">Motion Graphics & Lower Thirds</span>
+                          <span className="text-[9px] text-neutral-400 font-mono">libass</span>
+                        </div>
+
+                        <div>
+                          <label className="text-neutral-400 block mb-0.5 text-[10px]">Template Preset</label>
+                          <select
+                            value={selectedMotionPresetId}
+                            onChange={(e) => {
+                              setSelectedMotionPresetId(e.target.value);
+                              const p = motionPresets.find((mp) => mp.id === e.target.value);
+                              if (p) {
+                                try {
+                                  const d = JSON.parse(p.template_data_json);
+                                  if (d.title) setMotionTitle(d.title);
+                                  if (d.subtitle) setMotionSubtitle(d.subtitle);
+                                } catch {}
+                              }
+                            }}
+                            className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                            data-testid="motion-preset-select"
+                          >
+                            {motionPresets.length > 0 ? (
+                              motionPresets.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.category})
+                                </option>
+                              ))
+                            ) : (
+                              <>
+                                <option value="mg_preset_lower_third_minimal">Minimal Clean Lower Third</option>
+                                <option value="mg_preset_lower_third_gradient">Cyber Neon Lower Third</option>
+                                <option value="mg_preset_title_bold_center">Cinematic Bold Title</option>
+                                <option value="mg_preset_banner_breaking">Highlight Ribbon Banner</option>
+                              </>
+                            )}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Title Text</label>
+                            <input
+                              type="text"
+                              placeholder="Presenter Name / Title"
+                              value={motionTitle}
+                              onChange={(e) => setMotionTitle(e.target.value)}
+                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                              data-testid="motion-title-input"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Subtitle Text</label>
+                            <input
+                              type="text"
+                              placeholder="Role / Location"
+                              value={motionSubtitle}
+                              onChange={(e) => setMotionSubtitle(e.target.value)}
+                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                              data-testid="motion-subtitle-input"
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleApplyMotionPreset(selectedMotionPresetId)}
+                          className="w-full py-1.5 rounded bg-violet-600 hover:bg-violet-500 text-white font-medium text-xs transition flex items-center justify-center space-x-1"
+                          data-testid="apply-motion-preset-btn"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>Apply Motion Graphics Overlay</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Subtitle & Caption Styler / Text Overlay Properties (P3.2) */}
+                  {(selectedClip.clip_type === 'text' || selectedClip.clip_type === 'caption') && (
+                    <div className="border-t border-neutral-800 pt-3 space-y-3" data-testid="subtitle-styler-inspector">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-1.5">
+                          <Captions className="h-4 w-4 text-violet-400" />
+                          <span className="font-semibold text-violet-300 text-xs">
+                            {selectedClip.clip_type === 'caption' ? 'Subtitle & Caption Styler' : 'Text Overlay'}
+                          </span>
+                        </div>
+                        {selectedClip.clip_type === 'caption' && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-violet-950 border border-violet-500/40 text-violet-300 font-mono">
+                            P3.2 Karaoke
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Style Preset Selector Pills */}
+                      {captionPresets.length > 0 && (
+                        <div>
+                          <label className="text-neutral-400 block mb-1 text-[10px] font-semibold">Style Presets</label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {captionPresets.map((preset) => (
+                              <button
+                                key={preset.id}
+                                onClick={() => {
+                                  const updatedProps = {
+                                    ...selectedClip.content_props,
+                                    font_family: preset.font_family,
+                                    font_size: preset.font_size,
+                                    color: preset.color,
+                                    highlight_color: preset.highlight_color,
+                                    outline_color: preset.outline_color,
+                                    outline_width: preset.outline_width,
+                                    shadow_color: preset.shadow_color,
+                                    shadow_depth: preset.shadow_depth,
+                                    animation_preset: preset.animation_preset,
+                                    margin_v: preset.margin_v,
+                                  };
+                                  updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                    content_props: updatedProps,
+                                  }).then((up) => {
+                                    setTimeline((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            tracks: prev.tracks.map((tr) => ({
+                                              ...tr,
+                                              clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                            })),
+                                          }
+                                        : null
+                                    );
+                                  });
+                                }}
+                                className="px-2 py-1 rounded text-[10px] text-left border border-neutral-700 bg-neutral-850 hover:bg-neutral-800 transition flex items-center justify-between"
+                                title={`Apply ${preset.name} preset`}
+                              >
+                                <span className="text-neutral-200 truncate">{preset.name}</span>
+                                <div className="flex space-x-1 shrink-0 ml-1">
+                                  <span className="w-2 h-2 rounded-full border border-neutral-600" style={{ backgroundColor: preset.color }} />
+                                  <span className="w-2 h-2 rounded-full border border-neutral-600" style={{ backgroundColor: preset.highlight_color }} />
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Animation Preset Dropdown */}
                       <div>
-                        <label className="text-neutral-400 block mb-1">Text Content</label>
+                        <label className="text-neutral-400 block mb-1 text-[10px]">Animation Effect</label>
+                        <select
+                          value={selectedClip.content_props.animation_preset || 'karaoke_highlight'}
+                          onChange={(e) =>
+                            updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                              content_props: { ...selectedClip.content_props, animation_preset: e.target.value as CaptionAnimationPreset },
+                            }).then((up) => {
+                              setTimeline((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      tracks: prev.tracks.map((tr) => ({
+                                        ...tr,
+                                        clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                      })),
+                                    }
+                                  : null
+                              );
+                            })
+                          }
+                          className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-neutral-100 text-xs"
+                          data-testid="caption-animation-preset-select"
+                        >
+                          <option value="karaoke_highlight">Karaoke Highlight (Word by Word)</option>
+                          <option value="smooth_color">Smooth Color Sweep</option>
+                          <option value="bounce">Kinetic Word Bounce</option>
+                          <option value="pop">Kinetic Word Pop</option>
+                          <option value="none">Static (No Animation)</option>
+                        </select>
+                      </div>
+
+                      {/* Color Palette (Base, Highlight, Outline) */}
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-neutral-400 block mb-1 text-[10px]">Base Color</label>
+                          <div className="flex items-center space-x-1">
+                            <input
+                              type="color"
+                              value={selectedClip.content_props.color || '#FFFFFF'}
+                              onChange={(e) =>
+                                updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                  content_props: { ...selectedClip.content_props, color: e.target.value },
+                                }).then((up) => {
+                                  setTimeline((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          tracks: prev.tracks.map((tr) => ({
+                                            ...tr,
+                                            clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                          })),
+                                        }
+                                      : null
+                                  );
+                                })
+                              }
+                              className="h-6 w-8 rounded border border-neutral-700 bg-transparent cursor-pointer"
+                              data-testid="caption-base-color-picker"
+                            />
+                            <span className="text-[10px] text-neutral-400 font-mono truncate">{selectedClip.content_props.color || '#FFF'}</span>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-neutral-400 block mb-1 text-[10px]">Highlight</label>
+                          <div className="flex items-center space-x-1">
+                            <input
+                              type="color"
+                              value={selectedClip.content_props.highlight_color || '#FFD700'}
+                              onChange={(e) =>
+                                updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                  content_props: { ...selectedClip.content_props, highlight_color: e.target.value },
+                                }).then((up) => {
+                                  setTimeline((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          tracks: prev.tracks.map((tr) => ({
+                                            ...tr,
+                                            clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                          })),
+                                        }
+                                      : null
+                                  );
+                                })
+                              }
+                              className="h-6 w-8 rounded border border-neutral-700 bg-transparent cursor-pointer"
+                              data-testid="caption-highlight-color-picker"
+                            />
+                            <span className="text-[10px] text-neutral-400 font-mono truncate">{selectedClip.content_props.highlight_color || '#FFD700'}</span>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-neutral-400 block mb-1 text-[10px]">Outline</label>
+                          <div className="flex items-center space-x-1">
+                            <input
+                              type="color"
+                              value={selectedClip.content_props.outline_color || '#000000'}
+                              onChange={(e) =>
+                                updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                  content_props: { ...selectedClip.content_props, outline_color: e.target.value },
+                                }).then((up) => {
+                                  setTimeline((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          tracks: prev.tracks.map((tr) => ({
+                                            ...tr,
+                                            clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                          })),
+                                        }
+                                      : null
+                                  );
+                                })
+                              }
+                              className="h-6 w-8 rounded border border-neutral-700 bg-transparent cursor-pointer"
+                              data-testid="caption-outline-color-picker"
+                            />
+                            <span className="text-[10px] text-neutral-400 font-mono truncate">{selectedClip.content_props.outline_color || '#000'}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Font Size & Margin V */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-neutral-400 block mb-1 text-[10px]">Font Size ({selectedClip.content_props.font_size || 48}pt)</label>
+                          <input
+                            type="range"
+                            min="12"
+                            max="72"
+                            value={Math.max(12, Math.min(72, selectedClip.content_props.font_size || 48))}
+                            onChange={(e) => {
+                              const rawVal = parseInt(e.target.value, 10);
+                              const clampedVal = Math.max(12, Math.min(72, isNaN(rawVal) ? 48 : rawVal));
+                              updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                content_props: { ...selectedClip.content_props, font_size: clampedVal },
+                              }).then((up) => {
+                                setTimeline((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        tracks: prev.tracks.map((tr) => ({
+                                          ...tr,
+                                          clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                        })),
+                                      }
+                                    : null
+                                );
+                              });
+                            }}
+                            className="w-full accent-violet-500 h-1"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-neutral-400 block mb-1 text-[10px]">Outline ({selectedClip.content_props.outline_width ?? 2}px)</label>
+                          <input
+                            type="range"
+                            min="0"
+                            max="6"
+                            step="0.5"
+                            value={selectedClip.content_props.outline_width ?? 2}
+                            onChange={(e) =>
+                              updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
+                                content_props: { ...selectedClip.content_props, outline_width: parseFloat(e.target.value) },
+                              }).then((up) => {
+                                setTimeline((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        tracks: prev.tracks.map((tr) => ({
+                                          ...tr,
+                                          clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
+                                        })),
+                                      }
+                                    : null
+                                );
+                              })
+                            }
+                            className="w-full accent-violet-500 h-1"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Text Content */}
+                      <div>
+                        <label className="text-neutral-400 block mb-1 text-[10px]">Text Content</label>
                         <textarea
                           rows={2}
                           value={selectedClip.content_props.text}
@@ -883,33 +3076,41 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                             })
                           }
                           className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-neutral-100 text-xs"
+                          data-testid="caption-text-content-input"
                         />
                       </div>
-                      <div className="flex items-center space-x-2">
-                        <label className="text-neutral-400">Color:</label>
-                        <input
-                          type="color"
-                          value={selectedClip.content_props.color || '#FFFFFF'}
-                          onChange={(e) =>
-                            updateTimelineClipProps(currentProject.id, timeline.id, selectedClip.id, {
-                              content_props: { ...selectedClip.content_props, color: e.target.value },
-                            }).then((up) => {
-                              setTimeline((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      tracks: prev.tracks.map((tr) => ({
-                                        ...tr,
-                                        clips: tr.clips.map((c) => (c.id === up.id ? up : c)),
-                                      })),
-                                    }
-                                  : null
-                              );
-                            })
-                          }
-                          className="h-6 w-8 rounded border border-neutral-700 bg-transparent cursor-pointer"
-                        />
-                      </div>
+
+                      {/* Word Timing List */}
+                      {selectedClip.content_props.words && selectedClip.content_props.words.length > 0 && (
+                        <div className="bg-neutral-850 p-2 rounded border border-neutral-800 space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-semibold text-neutral-300">Word Timings ({selectedClip.content_props.words.length} words)</span>
+                            <span className="text-neutral-500 font-mono">Conditioned</span>
+                          </div>
+                          <div className="max-h-28 overflow-y-auto space-y-1 text-[10px] font-mono pr-1">
+                            {selectedClip.content_props.words.map((w, idx) => (
+                              <div key={idx} className="flex items-center justify-between bg-neutral-900/80 px-1.5 py-0.5 rounded text-neutral-300">
+                                <span className="font-sans font-medium text-violet-300">{w.word}</span>
+                                <span className="text-neutral-500">
+                                  {w.start.toFixed(2)}s → {w.end.toFixed(2)}s ({((w.end - w.start) * 1000).toFixed(0)}ms)
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Merge with Next Caption button */}
+                      {selectedClip.clip_type === 'caption' && (
+                        <button
+                          onClick={() => handleMergeCaptions(selectedClip.id)}
+                          className="w-full py-1 rounded bg-violet-950/60 hover:bg-violet-900/60 border border-violet-700/50 text-violet-200 text-xs flex items-center justify-center space-x-1 transition"
+                          data-testid="merge-caption-btn"
+                        >
+                          <Captions className="h-3 w-3 text-violet-400" />
+                          <span>Merge with Next Caption Clip</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </>
@@ -1081,18 +3282,23 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                             <p className="text-neutral-300 text-[10px]">{m.plan.explanation}</p>
 
                             {/* Operations list */}
-                            <div className="space-y-1">
+                            <div className="space-y-1.5">
                               {m.plan.operations.map((op, idx) => (
-                                <div key={idx} className="rounded bg-neutral-800 px-2 py-1 text-[10px] text-neutral-300">
-                                  • {op.description}
+                                <div key={idx} className="rounded bg-neutral-800/90 border border-neutral-700/60 p-1.5 text-[10px] text-neutral-300 space-y-1">
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-mono text-[9px] font-semibold text-amber-400 bg-amber-950/60 border border-amber-800/60 px-1.5 py-0.5 rounded">
+                                      {op.command_type}
+                                    </span>
+                                  </div>
+                                  <p className="text-neutral-200">• {op.description}</p>
                                 </div>
                               ))}
                             </div>
 
                             {/* Warnings */}
                             {m.plan.warnings.length > 0 && (
-                              <div className="flex items-start text-amber-400/90 text-[10px]">
-                                <AlertTriangle className="mr-1 h-3.5 w-3.5 shrink-0" />
+                              <div className="flex items-start text-amber-400/90 text-[10px] bg-amber-950/40 border border-amber-500/30 rounded p-1.5">
+                                <AlertTriangle className="mr-1.5 h-3.5 w-3.5 shrink-0 text-amber-400 mt-0.5" />
                                 <span>{m.plan.warnings.join(' ')}</span>
                               </div>
                             )}
@@ -1101,13 +3307,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                             <div className="flex space-x-2 pt-1">
                               <button
                                 onClick={() => handleApprovePlan(m.plan!.id)}
-                                className="flex-1 rounded bg-amber-500 py-1 text-center font-semibold text-neutral-950 hover:bg-amber-400"
+                                className="flex-1 rounded bg-amber-500 py-1.5 text-center font-semibold text-neutral-950 hover:bg-amber-400 transition"
                               >
                                 Approve & Execute
                               </button>
                               <button
                                 onClick={() => handleRejectPlan(m.plan!.id)}
-                                className="rounded bg-neutral-800 px-3 py-1 text-neutral-400 hover:text-white"
+                                className="rounded bg-neutral-800 hover:bg-neutral-700 px-3 py-1.5 text-neutral-400 hover:text-white transition"
                               >
                                 Reject
                               </button>
@@ -1128,22 +3334,34 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   {/* Suggestions Chips */}
                   <div className="border-t border-neutral-800 p-2 flex flex-wrap gap-1.5 bg-neutral-900/60">
                     <button
-                      onClick={() => handleSendAIMessage('Split clip at playhead')}
-                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300"
+                      onClick={() => handleSendAIMessage('Assemble teaser from highlights')}
+                      className="rounded-full bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2.5 py-0.5 text-[10px] transition"
                     >
-                      Split at playhead
+                      ✨ Assemble teaser
+                    </button>
+                    <button
+                      onClick={() => handleSendAIMessage('Remove silences and tighten dialogue pacing')}
+                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
+                    >
+                      ⚡ Tighten pacing
+                    </button>
+                    <button
+                      onClick={() => handleSendAIMessage('Split clip at playhead')}
+                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
+                    >
+                      ✂️ Split at playhead
                     </button>
                     <button
                       onClick={() => handleSendAIMessage('Add text overlay "Watch this!"')}
-                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300"
+                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
                     >
-                      Add text overlay
+                      💬 Add text overlay
                     </button>
                     <button
                       onClick={() => handleSendAIMessage('Shorten this clip')}
-                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300"
+                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
                     >
-                      Shorten clip
+                      ⏱️ Shorten clip
                     </button>
                   </div>
 
@@ -1202,6 +3420,20 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
           </div>
 
           <div className="flex items-center space-x-4">
+            {/* Ripple Mode Toggle */}
+            <button
+              onClick={() => setRippleMode(!rippleMode)}
+              className={`flex items-center space-x-1 rounded px-2 py-0.5 text-xs font-semibold border transition ${
+                rippleMode
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                  : 'bg-neutral-800 border-neutral-700 text-neutral-400 hover:text-white'
+              }`}
+              title="Toggle Ripple Editing mode (shifts subsequent clips when editing/deleting)"
+              data-testid="timeline-ripple-toggle"
+            >
+              <span>Ripple: {rippleMode ? 'ON' : 'OFF'}</span>
+            </button>
+
             {/* Snapping */}
             <button
               onClick={() => setSnapping(!snapping)}
@@ -1235,65 +3467,149 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
         {/* Tracks + Lanes Container */}
         <div className="flex flex-1 overflow-x-auto overflow-y-auto" ref={timelineContainerRef}>
           {/* Track Headers (Fixed left column) */}
-          <div className="w-48 shrink-0 border-r border-neutral-800 bg-neutral-900/90 z-20">
+          <div className="w-64 shrink-0 border-r border-neutral-800 bg-neutral-900/95 z-20">
             {/* Ruler header spacer */}
-            <div className="h-6 border-b border-neutral-800 bg-neutral-900 px-3 flex items-center text-[10px] text-neutral-500">
-              TRACKS
+            <div className="h-6 border-b border-neutral-800 bg-neutral-900 px-3 flex items-center justify-between text-[10px] text-neutral-500">
+              <span>TRACKS</span>
+              <span>AUDIO MIX</span>
             </div>
 
             {/* Headers for each track */}
             {timeline.tracks.map((tr) => (
               <div
                 key={tr.id}
-                className="flex h-14 items-center justify-between border-b border-neutral-800 px-3 hover:bg-neutral-800/40"
+                className="flex flex-col justify-center h-16 border-b border-neutral-800 px-3 hover:bg-neutral-800/40 space-y-1"
               >
-                <div className="flex items-center space-x-2 truncate">
-                  {tr.track_type === 'video' ? (
-                    <Film className="h-3.5 w-3.5 text-blue-400 shrink-0" />
-                  ) : tr.track_type === 'audio' ? (
-                    <Volume2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  ) : (
-                    <Type className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  )}
-                  <span className="text-xs font-medium truncate text-neutral-200">{tr.name}</span>
+                {/* Row 1: Track title + Solo / Mute / Lock / Add / Delete */}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-1.5 truncate max-w-[120px]">
+                    {tr.track_type === 'video' ? (
+                      <Film className="h-3.5 w-3.5 text-blue-400 shrink-0" />
+                    ) : tr.track_type === 'audio' ? (
+                      <Volume2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                    ) : tr.track_subtype === 'caption' || tr.name.toLowerCase().includes('caption') ? (
+                      <Captions className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                    ) : (
+                      <Type className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    )}
+                    <span className="text-xs font-semibold truncate text-neutral-200">{tr.name}</span>
+                    {(tr.track_subtype === 'caption' || tr.name.toLowerCase().includes('caption')) && (
+                      <span className="text-[9px] px-1 py-0.2 rounded bg-violet-950 border border-violet-600/50 text-violet-300 font-mono" data-testid="caption-track-badge">
+                        CC
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center space-x-1">
+                    {/* Solo Button (S) */}
+                    <button
+                      onClick={() => handleToggleTrackSolo(tr)}
+                      title="Solo Track (S) - isolations matrix"
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase transition ${
+                        tr.is_solo ? 'bg-amber-500 text-neutral-950 font-extrabold shadow' : 'bg-neutral-800 text-neutral-400 hover:text-white'
+                      }`}
+                      data-testid="track-solo-btn"
+                    >
+                      S
+                    </button>
+                    {/* Mute Button (M) */}
+                    <button
+                      onClick={() => handleToggleTrackMute(tr)}
+                      title="Mute Track (M)"
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase transition ${
+                        tr.is_muted ? 'bg-red-500 text-white font-extrabold shadow' : 'bg-neutral-800 text-neutral-400 hover:text-white'
+                      }`}
+                      data-testid="track-mute-btn"
+                    >
+                      M
+                    </button>
+                    <button
+                      onClick={() => handleToggleTrackLock(tr)}
+                      title={tr.is_locked ? 'Unlock Track' : 'Lock Track'}
+                      className={`p-1 hover:text-white ${tr.is_locked ? 'text-amber-400' : 'text-neutral-500'}`}
+                    >
+                      {tr.is_locked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+                    </button>
+                    <button
+                      onClick={() => handleToggleTrackVisibility(tr)}
+                      title={tr.is_visible ? 'Hide Track' : 'Show Track'}
+                      className={`p-1 hover:text-white ${tr.is_visible ? 'text-neutral-400' : 'text-neutral-600'}`}
+                    >
+                      {tr.is_visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setTargetTrackForAdd(tr.id);
+                        setShowMediaModal(true);
+                      }}
+                      title="Add Media to Track"
+                      className="p-1 text-neutral-400 hover:text-amber-400"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                    <button
+                      onClick={() => handleDeleteTrack(tr.id)}
+                      title="Delete Track"
+                      className="p-1 text-neutral-500 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
 
-                {/* Track control buttons */}
-                <div className="flex items-center space-x-1">
+                {/* Row 2: Gain Fader + Pan / Ducking + Pack */}
+                <div className="flex items-center justify-between space-x-2 text-[10px]">
+                  {/* Volume Slider */}
+                  <div className="flex items-center space-x-1 min-w-0" title={`Track Volume: ${Math.round((tr.volume ?? 1.0) * 100)}%`}>
+                    <span className="text-[9px] text-neutral-500 font-mono">Vol</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="2"
+                      step="0.05"
+                      value={tr.volume ?? 1.0}
+                      onChange={(e) => handleUpdateTrackVolume(tr, parseFloat(e.target.value))}
+                      className="w-12 accent-amber-500 h-1"
+                      data-testid="track-volume-slider"
+                    />
+                  </div>
+
+                  {/* Pan Slider */}
+                  <div className="flex items-center space-x-1 min-w-0" title={`Pan: ${(tr.pan ?? 0) === 0 ? 'C' : (tr.pan ?? 0) < 0 ? `L${Math.round(Math.abs(tr.pan ?? 0) * 100)}` : `R${Math.round((tr.pan ?? 0) * 100)}`}`}>
+                    <span className="text-[9px] text-neutral-500 font-mono">Pan</span>
+                    <input
+                      type="range"
+                      min="-1"
+                      max="1"
+                      step="0.1"
+                      value={tr.pan ?? 0.0}
+                      onChange={(e) => handleUpdateTrackPan(tr, parseFloat(e.target.value))}
+                      className="w-10 accent-amber-500 h-1"
+                      data-testid="track-pan-slider"
+                    />
+                  </div>
+
+                  {/* Ducking toggle on audio tracks */}
+                  {tr.track_type === 'audio' && (
+                    <button
+                      onClick={() => handleToggleTrackDucking(tr)}
+                      title={tr.ducking_enabled ? `Sidechain Ducking Active (against ${tr.ducking_source_track_id || 'Voice'})` : 'Enable Sidechain Ducking'}
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-mono border transition ${
+                        tr.ducking_enabled ? 'bg-indigo-600 text-white border-indigo-400 font-bold' : 'bg-neutral-800 text-neutral-400 border-neutral-700 hover:text-white'
+                      }`}
+                      data-testid="track-ducking-toggle"
+                    >
+                      Duck
+                    </button>
+                  )}
+
+                  {/* Close Gaps (Pack) button */}
                   <button
-                    onClick={() => handleToggleTrackMute(tr)}
-                    className={`p-1 hover:text-white ${tr.is_muted ? 'text-red-400' : 'text-neutral-500'}`}
+                    onClick={() => handleCloseGapsOnTrack(tr.id)}
+                    title="Close empty gaps between clips on this track"
+                    className="text-[9px] text-neutral-400 hover:text-amber-400 px-1 py-0.5 rounded bg-neutral-800/80 hover:bg-neutral-700 border border-neutral-700"
                   >
-                    {tr.is_muted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
-                  </button>
-                  <button
-                    onClick={() => handleToggleTrackLock(tr)}
-                    className={`p-1 hover:text-white ${tr.is_locked ? 'text-amber-400' : 'text-neutral-500'}`}
-                  >
-                    {tr.is_locked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-                  </button>
-                  <button
-                    onClick={() => handleToggleTrackVisibility(tr)}
-                    className={`p-1 hover:text-white ${tr.is_visible ? 'text-neutral-400' : 'text-neutral-600'}`}
-                  >
-                    {tr.is_visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setTargetTrackForAdd(tr.id);
-                      setShowMediaModal(true);
-                    }}
-                    title="Add Media to Track"
-                    className="p-1 text-neutral-400 hover:text-amber-400"
-                  >
-                    <Plus className="h-3 w-3" />
-                  </button>
-                  <button
-                    onClick={() => handleDeleteTrack(tr.id)}
-                    title="Delete Track"
-                    className="p-1 text-neutral-500 hover:text-red-400"
-                  >
-                    <Trash2 className="h-3 w-3" />
+                    Pack
                   </button>
                 </div>
               </div>
@@ -1336,19 +3652,22 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             {timeline.tracks.map((tr) => (
               <div
                 key={tr.id}
-                className="h-14 border-b border-neutral-850 relative flex items-center"
+                className="h-16 border-b border-neutral-850 relative flex items-center"
               >
                 {/* Clips in this track */}
                 {tr.clips.map((clip) => {
                   const left = clip.timeline_start * zoomLevel;
                   const width = Math.max(12, getClipDuration(clip) * zoomLevel);
                   const isSelected = clip.id === selectedClipId;
+                  const hasLink = Boolean(clip.linked_clip_id);
 
                   let bgColor = 'bg-blue-900/80 border-blue-500/50 text-blue-100';
                   if (clip.clip_type === 'audio') {
                     bgColor = 'bg-emerald-950/80 border-emerald-500/50 text-emerald-100';
                   } else if (clip.clip_type === 'text') {
                     bgColor = 'bg-amber-950/80 border-amber-500/50 text-amber-100';
+                  } else if (clip.clip_type === 'caption') {
+                    bgColor = 'bg-violet-950/85 border-violet-500/60 text-violet-100';
                   }
 
                   return (
@@ -1363,14 +3682,144 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                         isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-neutral-950' : ''
                       }`}
                       style={{ left: `${left}px`, width: `${width}px` }}
+                      data-testid={clip.clip_type === 'caption' ? "caption-clip-element" : "timeline-clip-element"}
                     >
-                      <span className="truncate font-medium text-[11px]">{clip.name}</span>
-                      <span className="text-[9px] opacity-70 shrink-0 ml-1 font-mono">
-                        {getClipDuration(clip).toFixed(1)}s
-                      </span>
+                      {/* Waveform Canvas for audio and video clips */}
+                      {(clip.clip_type === 'audio' || clip.clip_type === 'video') && clip.source_media_id && (
+                        <AudioWaveformCanvas
+                          mediaAssetId={clip.source_media_id}
+                          projectId={currentProject?.id}
+                          duration={getClipDuration(clip)}
+                          sourceIn={clip.source_in}
+                          sourceOut={clip.source_out}
+                          width={width}
+                          height={58}
+                          volume={clip.volume}
+                          color={clip.clip_type === 'audio' ? 'rgba(52, 211, 153, 0.45)' : 'rgba(96, 165, 250, 0.35)'}
+                        />
+                      )}
+
+                      {/* Spatial Keyframe markers on clip lane (P3.4) */}
+                      {clip.motion_props?.keyframes && clip.motion_props.keyframes.length > 0 && (
+                        <div className="absolute inset-0 pointer-events-none z-15 overflow-hidden">
+                          {clip.motion_props.keyframes.map((kf) => {
+                            const clipDur = Math.max(0.01, getClipDuration(clip));
+                            const kfPct = Math.min(100, Math.max(0, (kf.time_offset / clipDur) * 100));
+                            return (
+                              <span
+                                key={kf.id}
+                                style={{ left: `${kfPct}%` }}
+                                className="absolute top-0.5 -translate-x-1/2 text-[9px] text-amber-300 font-bold"
+                                title={`Keyframe at ${kf.time_offset.toFixed(2)}s`}
+                                data-testid="keyframe-marker"
+                              >
+                                ◆
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Clip details */}
+                      <div className="relative z-10 flex items-center justify-between w-full pointer-events-none">
+                        <div className="flex items-center space-x-1 truncate">
+                          {hasLink && (
+                            <span
+                              title={`Linked to ${clip.linked_clip_id}`}
+                              className="text-amber-400 font-mono text-[10px]"
+                              data-testid="linked-clip-indicator"
+                            >
+                              🔗
+                            </span>
+                          )}
+                          {clip.clip_type === 'caption' && (
+                            <span
+                              className="text-[9px] px-1 py-0.2 rounded bg-violet-800/60 border border-violet-500/40 text-violet-200 font-mono shrink-0"
+                              data-testid="caption-word-count-badge"
+                            >
+                              {clip.content_props?.words ? `${clip.content_props.words.length}w` : 'CC'}
+                            </span>
+                          )}
+                          {clip.video_props && (clip.video_props.effects?.blur || clip.video_props.effects?.sharpen || clip.video_props.effects?.vignette || clip.video_props.effects?.is_grayscale || clip.video_props.color_grading?.brightness || clip.video_props.color_grading?.contrast || clip.video_props.color_grading?.temperature) ? (
+                            <span
+                              className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono shrink-0"
+                              title="Color grading / effects applied"
+                              data-testid="clip-fx-badge"
+                            >
+                              FX
+                            </span>
+                          ) : null}
+                          {clip.motion_props?.speed_segments && clip.motion_props.speed_segments.length > 0 ? (
+                            <span
+                              className="text-[9px] px-1 py-0.2 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-mono shrink-0"
+                              title="Speed curve ramping applied"
+                              data-testid="clip-speed-curve-badge"
+                            >
+                              ⚡{clip.motion_props.speed_segments.length}s
+                            </span>
+                          ) : null}
+                          <span className="truncate font-medium text-[11px]">{clip.name}</span>
+                        </div>
+                        <span className="text-[9px] opacity-70 shrink-0 ml-1 font-mono">
+                          {getClipDuration(clip).toFixed(1)}s
+                        </span>
+                      </div>
                     </div>
                   );
                 })}
+
+                {/* Transition indicators / Cut points on video track (P3.3) */}
+                {tr.track_type === 'video' && (() => {
+                  const sortedClips = [...tr.clips].sort((a, b) => a.timeline_start - b.timeline_start);
+                  return sortedClips.map((clipA, idx) => {
+                    if (idx >= sortedClips.length - 1) return null;
+                    const clipB = sortedClips[idx + 1];
+                    const gap = clipB.timeline_start - clipA.timeline_end;
+                    if (Math.abs(gap) > 0.3) return null;
+
+                    const cutX = clipA.timeline_end * zoomLevel;
+                    const transition = (timeline.transitions || []).find(
+                      (t) => t.from_clip_id === clipA.id && t.to_clip_id === clipB.id
+                    );
+
+                    return (
+                      <div
+                        key={`trans-${clipA.id}-${clipB.id}`}
+                        style={{ left: `${cutX - 18}px` }}
+                        className="absolute top-1/2 -translate-y-1/2 z-20 flex items-center justify-center pointer-events-auto"
+                      >
+                        {transition ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenTransitionModal(clipA, clipB, transition);
+                            }}
+                            className="px-1.5 py-0.5 rounded-full bg-amber-500 hover:bg-amber-400 text-neutral-950 font-mono text-[9px] font-bold shadow flex items-center space-x-1 border border-amber-300 transition"
+                            title={`Transition: ${transition.transition_type} (${(transition.duration_seconds || transition.duration || 1.0).toFixed(1)}s)`}
+                            data-testid={`transition-badge-${transition.id}`}
+                          >
+                            <Zap className="h-2.5 w-2.5 fill-current" />
+                            <span className="capitalize">{transition.transition_type}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenTransitionModal(clipA, clipB);
+                            }}
+                            className="w-5 h-5 rounded-full bg-neutral-850 hover:bg-amber-500 border border-neutral-600 hover:border-amber-400 text-neutral-400 hover:text-neutral-950 flex items-center justify-center text-[10px] font-bold shadow transition"
+                            title="Add Transition between clips"
+                            data-testid={`add-transition-btn-${clipA.id}-${clipB.id}`}
+                          >
+                            +
+                          </button>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             ))}
           </div>
@@ -1402,6 +3851,536 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
               {mediaAssets.length === 0 && (
                 <p className="text-center text-xs text-neutral-500 py-4">No media assets in project.</p>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Highlights Candidate Picker Modal (P2.4) */}
+      {showCandidatesModal && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-xl max-w-xl w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-neutral-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-400" />
+                <span className="font-semibold text-neutral-100 text-sm">Add Discovered Highlights to Timeline</span>
+              </div>
+              <button
+                onClick={() => setShowCandidatesModal(false)}
+                className="text-neutral-400 hover:text-white p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-xs text-neutral-400">
+              Select AI-discovered moments from this project to sequence directly on the primary video track.
+            </div>
+
+            {loadingCandidates ? (
+              <div className="py-8 text-center text-xs text-neutral-400 space-y-2">
+                <Sparkles className="w-5 h-5 text-amber-400 animate-spin mx-auto" />
+                <p>Loading candidate highlights...</p>
+              </div>
+            ) : projectCandidates.length === 0 ? (
+              <div className="py-8 text-center text-xs text-neutral-500">
+                No highlight candidates discovered for this project yet. Run analysis or short discovery first.
+              </div>
+            ) : (
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                {projectCandidates.map((cand) => {
+                  const isChecked = selectedCandIds.has(cand.id);
+                  const score = Math.round(cand.quality_score * 100);
+                  const dur = Math.max(0, cand.end_time - cand.start_time);
+                  return (
+                    <div
+                      key={cand.id}
+                      className={`flex items-center justify-between p-3 rounded-lg border transition ${
+                        isChecked
+                          ? 'bg-amber-500/10 border-amber-500/40 text-neutral-100'
+                          : 'bg-neutral-850 border-neutral-800 text-neutral-200 hover:border-neutral-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            setSelectedCandIds((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(cand.id);
+                              else next.delete(cand.id);
+                              return next;
+                            });
+                          }}
+                          className="accent-amber-500 rounded"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-medium text-xs truncate">
+                            {cand.suggested_title || cand.title || 'Highlight Moment'}
+                          </p>
+                          <div className="flex items-center gap-2 text-[10px] text-neutral-400 mt-0.5">
+                            <span className="font-mono">{cand.start_time.toFixed(1)}s → {cand.end_time.toFixed(1)}s</span>
+                            <span>•</span>
+                            <span className="font-mono">{dur.toFixed(1)}s</span>
+                            <span>•</span>
+                            <span className="text-amber-400 font-semibold">{score}% score</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleAddCandidateClip(cand)}
+                        className="px-2.5 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700 text-amber-300 font-medium ml-3 shrink-0 transition"
+                      >
+                        + Add Single
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex justify-between items-center pt-3 border-t border-neutral-800">
+              <span className="text-xs text-neutral-400">
+                {selectedCandIds.size} candidate(s) selected
+              </span>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setShowCandidatesModal(false)}
+                  className="px-3 py-1.5 text-xs rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                >
+                  Close
+                </button>
+                <button
+                  onClick={handleAddBatchCandidates}
+                  disabled={selectedCandIds.size === 0}
+                  className="px-4 py-1.5 text-xs rounded bg-amber-500 text-neutral-950 font-semibold hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                  Add Selected Batch ({selectedCandIds.size})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sequence Validation Modal (P2.4) */}
+      {showValidationModal && validationResult && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+          <div className="bg-neutral-900 border border-neutral-800 rounded-xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-neutral-800 pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                <span className="font-semibold text-neutral-100 text-sm">Sequence Validation & Export Readiness</span>
+              </div>
+              <button
+                onClick={() => setShowValidationModal(false)}
+                className="text-neutral-400 hover:text-white p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Status Banner */}
+            <div
+              className={`p-3 rounded-lg border flex items-center gap-3 ${
+                validationResult.is_valid
+                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                  : 'bg-red-950/40 border-red-500/40 text-red-200'
+              }`}
+            >
+              {validationResult.is_valid ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
+              )}
+              <div className="text-xs">
+                <p className="font-semibold">
+                  {validationResult.is_valid
+                    ? 'Sequence is Valid & Authoritative for Export'
+                    : 'Sequence Has Validation Errors'}
+                </p>
+                <p className="opacity-80 text-[11px] mt-0.5">
+                  {validationResult.is_valid
+                    ? `${validationResult.clip_count} clips sequenced • Total duration: ${validationResult.total_duration.toFixed(2)}s • Media files verified on disk.`
+                    : 'Resolve issues below before rendering.'}
+                </p>
+              </div>
+            </div>
+
+            {/* Errors List */}
+            {validationResult.errors.length > 0 && (
+              <div className="bg-red-950/20 border border-red-500/30 rounded-lg p-3 space-y-1 text-xs">
+                <span className="font-semibold text-red-400 block">Errors:</span>
+                {validationResult.errors.map((err, idx) => (
+                  <p key={idx} className="text-red-300 font-mono text-[11px]">• {err}</p>
+                ))}
+              </div>
+            )}
+
+            {/* Warnings List */}
+            {validationResult.warnings.length > 0 && (
+              <div className="bg-amber-950/20 border border-amber-500/30 rounded-lg p-3 space-y-1 text-xs">
+                <span className="font-semibold text-amber-400 block">Warnings:</span>
+                {validationResult.warnings.map((warn, idx) => (
+                  <p key={idx} className="text-amber-300 font-mono text-[11px]">• {warn}</p>
+                ))}
+              </div>
+            )}
+
+            {/* Clips Sequence Table */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold text-neutral-300 block">Sequence Breakdown:</span>
+              <div className="max-h-56 overflow-y-auto border border-neutral-800 rounded-lg">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="bg-neutral-800/80 text-neutral-400 font-mono">
+                    <tr>
+                      <th className="p-2">#</th>
+                      <th className="p-2">Name</th>
+                      <th className="p-2">Timeline Start → End</th>
+                      <th className="p-2">Duration</th>
+                      <th className="p-2">Source Bounds</th>
+                      <th className="p-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-800 font-mono text-neutral-300">
+                    {validationResult.clips.map((clip, idx) => (
+                      <tr key={clip.clip_id} className="hover:bg-neutral-800/40">
+                        <td className="p-2 text-neutral-500">{idx + 1}</td>
+                        <td className="p-2 font-sans font-medium text-neutral-200 truncate max-w-[140px]" title={clip.name}>
+                          {clip.name}
+                        </td>
+                        <td className="p-2">{clip.timeline_start.toFixed(2)}s → {clip.timeline_end.toFixed(2)}s</td>
+                        <td className="p-2 text-amber-400">{clip.duration.toFixed(2)}s</td>
+                        <td className="p-2 text-neutral-400">{clip.source_in.toFixed(2)}s → {clip.source_out.toFixed(2)}s</td>
+                        <td className="p-2">
+                          {clip.is_valid ? (
+                            <span className="text-emerald-400 font-sans text-[10px]">Valid</span>
+                          ) : (
+                            <span className="text-red-400 font-sans text-[10px]" title={clip.validation_error || 'Error'}>
+                              Invalid
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-neutral-800">
+              <button
+                onClick={() => setShowValidationModal(false)}
+                className="px-3 py-1.5 text-xs rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+              >
+                Close
+              </button>
+              {validationResult.is_valid && (
+                <button
+                  onClick={() => {
+                    setShowValidationModal(false);
+                    handleRenderTimeline();
+                  }}
+                  className="px-4 py-1.5 text-xs rounded bg-gradient-to-r from-amber-500 to-amber-600 text-neutral-950 font-bold hover:from-amber-400 hover:to-amber-500 shadow transition"
+                >
+                  Proceed to Render Sequence
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Auto Captions Modal (P3.2) */}
+      {showCaptionsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          data-testid="captions-generator-modal"
+        >
+          <div className="w-full max-w-md rounded-xl border border-violet-500/30 bg-neutral-900 p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="p-1.5 rounded-lg bg-violet-600/20 text-violet-400">
+                  <Captions className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-neutral-100">Generate Dynamic Karaoke Captions</h3>
+                  <p className="text-[11px] text-neutral-400">Word-level conditioned subtitle clips with kinetic animations</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowCaptionsModal(false)}
+                className="text-neutral-400 hover:text-white text-xs"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Media Asset Selection */}
+            {mediaAssets.length > 0 && (
+              <div>
+                <label className="text-neutral-300 block mb-1 text-xs font-medium">Source Speech Media</label>
+                <select
+                  value={selectedMediaForCaptions}
+                  onChange={(e) => setSelectedMediaForCaptions(e.target.value)}
+                  className="w-full rounded bg-neutral-800 border border-neutral-700 px-2.5 py-1.5 text-neutral-200 text-xs"
+                  data-testid="caption-source-media-select"
+                >
+                  <option value="">Auto-detect from Sequence Media</option>
+                  {mediaAssets.map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.original_filename || asset.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Style Preset Selector */}
+            <div>
+              <label className="text-neutral-300 block mb-1.5 text-xs font-medium">Style Preset</label>
+              <div className="grid grid-cols-2 gap-2">
+                {captionPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setSelectedPresetId(preset.id)}
+                    className={`p-2 rounded-lg border text-left transition text-xs flex flex-col justify-between ${
+                      selectedPresetId === preset.id
+                        ? 'bg-violet-950/40 border-violet-500 text-violet-200'
+                        : 'bg-neutral-800/60 border-neutral-700/60 text-neutral-400 hover:text-neutral-200 hover:border-neutral-600'
+                    }`}
+                    data-testid={`preset-choice-${preset.id}`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-semibold text-[11px] text-neutral-200">{preset.name}</span>
+                      <div className="flex space-x-1">
+                        <span className="w-2.5 h-2.5 rounded-full border border-neutral-700" style={{ backgroundColor: preset.color }} />
+                        <span className="w-2.5 h-2.5 rounded-full border border-neutral-700" style={{ backgroundColor: preset.highlight_color }} />
+                      </div>
+                    </div>
+                    <span className="text-[10px] opacity-75">{preset.animation_preset}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Words per Line */}
+            <div>
+              <div className="flex justify-between text-xs text-neutral-300 mb-1">
+                <span>Max Words per Caption Block</span>
+                <span className="font-mono text-violet-400">{captionMaxWords} words</span>
+              </div>
+              <input
+                type="range"
+                min="2"
+                max="8"
+                step="1"
+                value={captionMaxWords}
+                onChange={(e) => setCaptionMaxWords(parseInt(e.target.value))}
+                className="w-full accent-violet-500 h-1"
+                data-testid="caption-max-words-slider"
+              />
+              <span className="text-[10px] text-neutral-500 mt-0.5 block">
+                Short chunks (2–4 words) create high-engagement viral subtitle pacing.
+              </span>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setShowCaptionsModal(false)}
+                className="px-3 py-1.5 text-xs rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleGenerateCaptions(selectedPresetId, captionMaxWords, selectedMediaForCaptions)}
+                disabled={isGeneratingCaptions}
+                className="px-4 py-1.5 text-xs rounded bg-gradient-to-r from-violet-600 to-indigo-600 text-white font-bold hover:from-violet-500 hover:to-indigo-500 shadow flex items-center space-x-1.5 disabled:opacity-50"
+                data-testid="confirm-generate-captions-btn"
+              >
+                {isGeneratingCaptions ? (
+                  <span>Generating Captions...</span>
+                ) : (
+                  <>
+                    <Captions className="h-3.5 w-3.5" />
+                    <span>Generate Captions</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Transition Modal (P3.3) */}
+      {showTransitionModal && activeTransitionPair && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          data-testid="transition-editor-modal"
+        >
+          <div className="w-full max-w-md rounded-xl border border-amber-500/30 bg-neutral-900 p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
+                  <Zap className="h-5 w-5 fill-current" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-neutral-100">
+                    {activeTransitionPair.existingTransition ? 'Edit Transition' : 'Add Cut Transition'}
+                  </h3>
+                  <p className="text-[11px] text-neutral-400">
+                    Between <span className="text-amber-300 font-medium truncate max-w-[100px] inline-block align-bottom">{activeTransitionPair.fromClip.name}</span> and <span className="text-amber-300 font-medium truncate max-w-[100px] inline-block align-bottom">{activeTransitionPair.toClip.name}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowTransitionModal(false)}
+                className="text-neutral-400 hover:text-white text-xs"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Transition Error Message */}
+            {transitionError && (
+              <div className="p-2 rounded bg-red-950/40 border border-red-500/40 text-red-300 text-xs flex items-center space-x-1.5">
+                <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
+                <span>{transitionError}</span>
+              </div>
+            )}
+
+            {/* Transition Type Selector */}
+            <div>
+              <label className="text-neutral-300 block mb-1.5 text-xs font-medium">Transition Style</label>
+              <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                {(supportedTransitions.length > 0
+                  ? supportedTransitions
+                  : [
+                      { id: 'dissolve', name: 'Cross Dissolve', description: 'Smooth alpha cross-dissolve' },
+                      { id: 'fade', name: 'Fade', description: 'Direct opacity crossfade' },
+                      { id: 'fadeblack', name: 'Fade to Black', description: 'Fade through solid black' },
+                      { id: 'fadewhite', name: 'Fade to White', description: 'Fade through solid white' },
+                      { id: 'wipeleft', name: 'Wipe Left', description: 'Linear wipe left' },
+                      { id: 'wiperight', name: 'Wipe Right', description: 'Linear wipe right' },
+                      { id: 'slideup', name: 'Slide Up', description: 'Push incoming clip upward' },
+                      { id: 'slidedown', name: 'Slide Down', description: 'Push incoming clip downward' },
+                      { id: 'circlecrop', name: 'Circle Crop', description: 'Iris circle expanding transition' },
+                      { id: 'hblur', name: 'Horizontal Blur', description: 'Whip pan directional horizontal blur' },
+                    ]
+                ).map((t: any) => {
+                  const tid = (t.type || t.id) as TransitionType;
+                  return (
+                    <button
+                      key={tid}
+                      type="button"
+                      onClick={() => setTransitionType(tid)}
+                      className={`p-2 rounded-lg border text-left transition text-xs flex items-center justify-between ${
+                        transitionType === tid
+                          ? 'bg-amber-500/20 border-amber-500 text-amber-200'
+                          : 'bg-neutral-800/60 border-neutral-700/60 text-neutral-400 hover:text-neutral-200 hover:border-neutral-600'
+                      }`}
+                      data-testid={`transition-choice-${tid}`}
+                    >
+                      <span className="font-semibold text-[11px] text-neutral-200">{t.name}</span>
+                      {transitionType === tid && <CheckCircle2 className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Transition Duration */}
+            <div>
+              <div className="flex justify-between text-xs text-neutral-300 mb-1">
+                <span>Duration</span>
+                <span className="font-mono text-amber-400">{transitionDuration.toFixed(2)}s</span>
+              </div>
+              <input
+                type="range"
+                min="0.1"
+                max={Math.min(
+                  5.0,
+                  Math.max(0.5, getClipDuration(activeTransitionPair.fromClip), getClipDuration(activeTransitionPair.toClip))
+                )}
+                step="0.05"
+                value={transitionDuration}
+                onChange={(e) => setTransitionDuration(parseFloat(e.target.value))}
+                className="w-full accent-amber-500 h-1"
+                data-testid="transition-duration-slider"
+              />
+            </div>
+
+            {/* Alignment */}
+            <div>
+              <label className="text-neutral-300 block mb-1 text-xs font-medium">Cut Alignment</label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'center', label: 'Center Cut' },
+                  { id: 'start', label: 'Start at Cut' },
+                  { id: 'end', label: 'End at Cut' },
+                ].map((align) => (
+                  <button
+                    key={align.id}
+                    type="button"
+                    onClick={() => setTransitionAlignment(align.id as TransitionAlignment)}
+                    className={`py-1.5 px-2 rounded border text-xs text-center transition ${
+                      transitionAlignment === align.id
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-300 font-semibold'
+                        : 'bg-neutral-850 border-neutral-750 text-neutral-400 hover:text-neutral-200'
+                    }`}
+                    data-testid={`transition-alignment-${align.id}`}
+                  >
+                    {align.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Modal Actions */}
+            <div className="flex items-center justify-between pt-2 border-t border-neutral-800">
+              <div>
+                {activeTransitionPair.existingTransition && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteTransition}
+                    disabled={savingTransition}
+                    className="px-2.5 py-1.5 rounded bg-red-950/60 hover:bg-red-900 border border-red-700/60 text-red-300 text-xs flex items-center space-x-1 transition disabled:opacity-50"
+                    data-testid="delete-transition-btn"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTransitionModal(false)}
+                  className="px-3 py-1.5 text-xs rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveTransition}
+                  disabled={savingTransition}
+                  className="px-4 py-1.5 text-xs rounded bg-gradient-to-r from-amber-500 to-amber-600 text-neutral-950 font-bold hover:from-amber-400 hover:to-amber-500 shadow flex items-center space-x-1.5 disabled:opacity-50"
+                  data-testid="save-transition-btn"
+                >
+                  {savingTransition ? (
+                    <span>Saving...</span>
+                  ) : (
+                    <>
+                      <Zap className="h-3.5 w-3.5 fill-current" />
+                      <span>{activeTransitionPair.existingTransition ? 'Update Transition' : 'Apply Transition'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from starlette.requests import ClientDisconnect
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
@@ -233,18 +234,26 @@ async def upload_media_file(
     att_id = attempt_id or request.headers.get("x-upload-attempt-id")
     req_vid = require_video or request.headers.get("x-require-video", "").lower() == "true"
 
-    rec = await pipeline.import_uploaded_media(
-        project_id=project_id,
-        upload_file=file,
-        generate_proxy_now=generate_proxy,
-        generate_thumbnail_now=generate_thumbnail,
-        expected_size=exp_size,
-        expected_sha256=exp_sha,
-        attempt_id=att_id,
-        test_fail_registration=test_fail_registration,
-        test_fail_publication=test_fail_publication,
-        require_video=req_vid,
-    )
+    try:
+        rec = await pipeline.import_uploaded_media(
+            project_id=project_id,
+            upload_file=file,
+            generate_proxy_now=generate_proxy,
+            generate_thumbnail_now=generate_thumbnail,
+            expected_size=exp_size,
+            expected_sha256=exp_sha,
+            attempt_id=att_id,
+            test_fail_registration=test_fail_registration,
+            test_fail_publication=test_fail_publication,
+            require_video=req_vid,
+        )
+    except ClientDisconnect:
+        logger.info(
+            "Client disconnected during upload for project '%s', file '%s'",
+            project_id,
+            getattr(file, "filename", "unknown"),
+        )
+        raise
     if test_delay_seconds > 0:
         import asyncio
         await asyncio.sleep(test_delay_seconds)
@@ -312,6 +321,20 @@ async def upload_media_batch(
                 )
             )
             succeeded_count += 1
+        except ClientDisconnect:
+            logger.info("Client disconnected during batch upload of item '%s'", fname)
+            items.append(
+                MediaBatchUploadItemResult(
+                    filename=fname,
+                    success=False,
+                    media_id=None,
+                    asset=None,
+                    error="Client disconnected during upload",
+                    error_code="CLIENT_DISCONNECTED",
+                )
+            )
+            failed_count += 1
+            break
         except Exception as exc:
             err_msg = str(exc)
             err_code = getattr(exc, "code", "UPLOAD_FAILED")
@@ -854,18 +877,26 @@ async def upload_media_file_global(
     else:
         target_pid = project_id
 
-    rec = await pipeline.import_uploaded_media(
-        project_id=target_pid,
-        upload_file=file,
-        generate_proxy_now=generate_proxy,
-        generate_thumbnail_now=generate_thumbnail,
-        expected_size=exp_size,
-        expected_sha256=exp_sha,
-        attempt_id=att_id,
-        test_fail_registration=test_fail_registration,
-        test_fail_publication=test_fail_publication,
-        require_video=True,
-    )
+    try:
+        rec = await pipeline.import_uploaded_media(
+            project_id=target_pid,
+            upload_file=file,
+            generate_proxy_now=generate_proxy,
+            generate_thumbnail_now=generate_thumbnail,
+            expected_size=exp_size,
+            expected_sha256=exp_sha,
+            attempt_id=att_id,
+            test_fail_registration=test_fail_registration,
+            test_fail_publication=test_fail_publication,
+            require_video=True,
+        )
+    except ClientDisconnect:
+        logger.info(
+            "Client disconnected during global upload for file '%s' (project: %s)",
+            getattr(file, "filename", "unknown"),
+            target_pid,
+        )
+        raise
     if test_delay_seconds > 0:
         import asyncio
         await asyncio.sleep(test_delay_seconds)
@@ -942,6 +973,20 @@ async def upload_media_batch_global(
                 )
             )
             succeeded_count += 1
+        except ClientDisconnect:
+            logger.info("Client disconnected during batch upload of item '%s'", fname)
+            items.append(
+                MediaBatchUploadItemResult(
+                    filename=fname,
+                    success=False,
+                    media_id=None,
+                    asset=None,
+                    error="Client disconnected during upload",
+                    error_code="CLIENT_DISCONNECTED",
+                )
+            )
+            failed_count += 1
+            break
         except Exception as exc:
             err_msg = str(exc)
             err_code = getattr(exc, "code", "UPLOAD_FAILED")

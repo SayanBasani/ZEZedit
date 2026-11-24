@@ -1,0 +1,28 @@
+{
+  "milestone": "P2.3",
+  "audit_subject": "Visionquest.mkv (1920x804, 2.39:1 aspect ratio)",
+  "framing_evaluations": {
+    "math_parity": {
+      "status": "VERIFIED",
+      "findings": "Crop calculation calculate_crop_dimensions applies floor-even rounding (round_to_even). For 1920x804 source targeting 9:16 portrait, crop_w=452, crop_h=804. Evaluator FramingEngine.interpolate_crop_at and FFmpeg ReframingRenderer piecewise expressions match 100%."
+    },
+    "scene_cut_awareness": {
+      "status": "VERIFIED",
+      "findings": "Moving-average temporal smoothing isolates scene segments across video_scenes boundaries. Transitions snap instantly without panning blur or camera whip across cuts."
+    },
+    "subject_preservation": {
+      "status": "VERIFIED",
+      "findings": "Single-subject tracking centers bounding box horizontally with 15% headroom. Two-person dialogue encompasses both speakers when feasible or alternates with smooth decay. Group composition expands to encompass multi-subject center of mass."
+    },
+    "manual_overrides_lineage": {
+      "status": "VERIFIED",
+      "findings": "Manual overrides generate non-destructive revisions in reframing_revisions (rev_ee37fecd669d -> rev_642559758847). Rendered artifact ref_93fc86b39022_rev2.mp4 produced without mutating original AI plan."
+    },
+    "defensive_guards": {
+      "status": "VERIFIED",
+      "missing_media_guard": "Rejected missing file with HTTP 400 MEDIA_FILE_MISSING.",
+      "quota_guard": "Enforces preflight storage checks for temporary analysis and rendered output.",
+      "path_traversal_guard": "Enforces canonical path containment via resolve_contained_path on video streaming routes."
+    }
+  }
+}

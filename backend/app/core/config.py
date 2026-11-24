@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     max_concurrent_jobs: int = 1
     ffmpeg_threads: int = 4
+    default_acceleration_mode: str = "cpu"  # "cpu", "auto", "qsv", "nvenc", "amf"
     max_memory_mb: int = 8192
 
     # Large-file ingestion and streaming configuration (P1.3)
