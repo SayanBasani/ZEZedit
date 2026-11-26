@@ -14,6 +14,9 @@ from app.core.errors import AppError, MediaFileMissingError, NotFoundError, Proc
 from app.core.storage import StorageLayout
 from app.models.export import (
     AudioConfig,
+    BulkDeleteExportsRequest,
+    BulkDeleteExportsResponse,
+    BulkExportDownloadRequest,
     CaptionConfig,
     ExportBatchItem,
     ExportBatchRecord,
@@ -376,6 +379,47 @@ def cancel_export(
         return service.cancel_export_render(project_id=project_id, export_id=export_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+def _cleanup_temp_file(p: Path) -> None:
+    try:
+        p.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+@router.post("/bulk-delete", response_model=BulkDeleteExportsResponse)
+@router.delete("/bulk", response_model=BulkDeleteExportsResponse)
+def bulk_delete_exports(
+    project_id: str,
+    payload: BulkDeleteExportsRequest,
+    service: ExportService = Depends(get_export_service),
+) -> BulkDeleteExportsResponse:
+    """Delete multiple export records and their output video files."""
+    res = service.bulk_delete_exports(project_id=project_id, export_ids=payload.export_ids)
+    return BulkDeleteExportsResponse(**res)
+
+
+@router.post("/download-zip")
+def download_exports_zip(
+    project_id: str,
+    payload: BulkExportDownloadRequest,
+    background_tasks: BackgroundTasks,
+    service: ExportService = Depends(get_export_service),
+):
+    """Package selected export videos into a single downloadable ZIP archive."""
+    try:
+        zip_path, filename = service.create_exports_zip(project_id, payload.export_ids)
+        background_tasks.add_task(_cleanup_temp_file, zip_path)
+        return FileResponse(
+            path=str(zip_path),
+            filename=filename,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except Exception as exc:
+        logger.error("Failed to generate exports ZIP archive: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.delete("/{export_id}")

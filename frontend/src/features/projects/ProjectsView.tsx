@@ -1,7 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Archive, FolderPlus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Archive,
+  CheckSquare,
+  FolderPlus,
+  RefreshCw,
+  ShieldAlert,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   archiveProject,
+  bulkDeleteProjects,
   createProject,
   deleteProject,
   fetchProjects,
@@ -18,12 +29,25 @@ export const ProjectsView: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
+  // Multi-selection state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+
   const loadProjects = async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await fetchProjects(showArchived);
       setProjects(res.items);
+      // Clean up selections that no longer exist
+      setSelectedIds((prev) => {
+        const next = new Set<string>();
+        for (const item of res.items) {
+          if (prev.has(item.id)) next.add(item.id);
+        }
+        return next;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch projects');
     } finally {
@@ -34,6 +58,26 @@ export const ProjectsView: React.FC = () => {
   useEffect(() => {
     void loadProjects();
   }, [showArchived]);
+
+  const toggleSelectProject = (projectId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) {
+        next.delete(projectId);
+      } else {
+        next.add(projectId);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAll = () => {
+    if (selectedIds.size === projects.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(projects.map((p) => p.id)));
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,11 +112,40 @@ export const ProjectsView: React.FC = () => {
     if (!window.confirm('Delete this project permanently? This cannot be undone.')) return;
     try {
       await deleteProject(projectId);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(projectId);
+        return next;
+      });
       await loadProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
     }
   };
+
+  const handleExecuteBulkDelete = async () => {
+    if (selectedIds.size === 0) return;
+    setIsBulkDeleting(true);
+    setError(null);
+    try {
+      const res = await bulkDeleteProjects(Array.from(selectedIds));
+      if (res.failed_project_ids.length > 0) {
+        setError(
+          `Deleted ${res.total_deleted} project(s). Could not delete: ${res.failed_project_ids.join(', ')}`
+        );
+      }
+      setSelectedIds(new Set());
+      setIsConfirmModalOpen(false);
+      await loadProjects();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk deletion failed');
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
+  const allSelected = projects.length > 0 && selectedIds.size === projects.length;
+  const isIndeterminate = selectedIds.size > 0 && selectedIds.size < projects.length;
 
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-6">
@@ -81,7 +154,7 @@ export const ProjectsView: React.FC = () => {
         <div>
           <h1 className="text-xl font-semibold text-white">Project Management</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Persistent SQLite-backed projects with activity tracking and archiving.
+            Persistent SQLite-backed projects with multi-select bulk operations and safe cascade deletion.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -106,8 +179,65 @@ export const ProjectsView: React.FC = () => {
       </div>
 
       {error && (
-        <div className="p-3 bg-red-950/60 border border-red-800/50 rounded-xl text-red-200 text-xs">
-          {error}
+        <div className="p-3 bg-red-950/60 border border-red-800/50 rounded-xl text-red-200 text-xs flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="text-red-400 hover:text-red-200">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Multi-Selection Bulk Action Bar */}
+      {projects.length > 0 && (
+        <div className="p-3 bg-surface border border-border rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleSelectAll}
+              className="flex items-center gap-2 text-xs font-medium text-slate-200 hover:text-white transition px-2 py-1 rounded bg-slate-800/60 hover:bg-slate-800 border border-border"
+            >
+              {allSelected ? (
+                <CheckSquare className="w-4 h-4 text-indigo-400" />
+              ) : isIndeterminate ? (
+                <div className="w-4 h-4 rounded border border-indigo-400 bg-indigo-500/20 flex items-center justify-center">
+                  <div className="w-2 h-0.5 bg-indigo-400" />
+                </div>
+              ) : (
+                <Square className="w-4 h-4 text-slate-500" />
+              )}
+              <span>{allSelected ? 'Deselect All' : 'Select All Projects'}</span>
+            </button>
+
+            <span className="text-xs text-slate-400 font-mono">
+              {selectedIds.size > 0 ? (
+                <span className="text-indigo-400 font-semibold">
+                  {selectedIds.size} of {projects.length} selected
+                </span>
+              ) : (
+                <span>0 selected</span>
+              )}
+            </span>
+          </div>
+
+          {selectedIds.size > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200 rounded-lg hover:bg-slate-800 transition"
+              >
+                Clear Selection
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsConfirmModalOpen(true)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-500 text-white shadow-xs transition flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedIds.size})</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -152,57 +282,151 @@ export const ProjectsView: React.FC = () => {
             No projects found. Create your first project above.
           </div>
         ) : (
-          projects.map((proj) => (
-            <div
-              key={proj.id}
-              className="p-4 bg-surface border border-border rounded-xl flex items-center justify-between gap-4 hover:border-slate-700 transition"
-            >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-white">{proj.name}</h3>
-                  <span
-                    className={`px-2 py-0.2 rounded-full text-[10px] font-mono ${
-                      proj.status === 'active'
-                        ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/40'
-                        : 'bg-slate-800 text-slate-400 border border-slate-700'
-                    }`}
+          projects.map((proj) => {
+            const isSelected = selectedIds.has(proj.id);
+            return (
+              <div
+                key={proj.id}
+                className={`p-4 bg-surface border rounded-xl flex items-center justify-between gap-4 transition ${
+                  isSelected
+                    ? 'border-indigo-500/80 bg-indigo-950/20'
+                    : 'border-border hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {/* Selection Checkbox */}
+                  <button
+                    type="button"
+                    onClick={() => toggleSelectProject(proj.id)}
+                    className="p-1 rounded text-slate-400 hover:text-indigo-400 transition"
+                    title={isSelected ? 'Deselect project' : 'Select project'}
                   >
-                    {proj.status}
-                  </span>
-                </div>
-                {proj.description && (
-                  <p className="text-xs text-slate-400">{proj.description}</p>
-                )}
-                <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono">
-                  <span>ID: {proj.id}</span>
-                  <span>•</span>
-                  <span>Created: {new Date(proj.created_at).toLocaleDateString()}</span>
-                  <span>•</span>
-                  <span>Folder: storage/media/{proj.storage_subdir}</span>
-                </div>
-              </div>
+                    {isSelected ? (
+                      <CheckSquare className="w-4 h-4 text-indigo-400" />
+                    ) : (
+                      <Square className="w-4 h-4 text-slate-600 hover:text-slate-400" />
+                    )}
+                  </button>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => handleArchiveToggle(proj)}
-                  className="px-2.5 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-border transition flex items-center gap-1.5"
-                  title={proj.status === 'active' ? 'Archive' : 'Restore'}
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  {proj.status === 'active' ? 'Archive' : 'Restore'}
-                </button>
-                <button
-                  onClick={() => handleDelete(proj.id)}
-                  className="p-1.5 text-slate-400 hover:text-red-400 rounded-lg hover:bg-slate-800 transition"
-                  title="Delete project"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold text-white truncate">{proj.name}</h3>
+                      <span
+                        className={`px-2 py-0.2 rounded-full text-[10px] font-mono ${
+                          proj.status === 'active'
+                            ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/40'
+                            : 'bg-slate-800 text-slate-400 border border-slate-700'
+                        }`}
+                      >
+                        {proj.status}
+                      </span>
+                    </div>
+                    {proj.description && (
+                      <p className="text-xs text-slate-400 truncate">{proj.description}</p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 font-mono">
+                      <span>ID: {proj.id}</span>
+                      <span>•</span>
+                      <span>Created: {new Date(proj.created_at).toLocaleDateString()}</span>
+                      <span>•</span>
+                      <span>Folder: storage/media/{proj.storage_subdir}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => handleArchiveToggle(proj)}
+                    className="px-2.5 py-1 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-border transition flex items-center gap-1.5"
+                    title={proj.status === 'active' ? 'Archive' : 'Restore'}
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">
+                      {proj.status === 'active' ? 'Archive' : 'Restore'}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => handleDelete(proj.id)}
+                    className="p-1.5 text-slate-400 hover:text-red-400 rounded-lg hover:bg-slate-800 transition"
+                    title="Delete project"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
+
+      {/* Bulk Delete Safe Confirmation Modal */}
+      {isConfirmModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl border border-red-800/50 bg-slate-900 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-full bg-red-950 text-red-400 border border-red-800/40 shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Permanently Delete {selectedIds.size} Project{selectedIds.size > 1 ? 's' : ''}?
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  This action is permanent and cannot be undone. Please review the resource impact below.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs text-slate-300">
+              <div className="font-semibold text-slate-200">Will be permanently deleted:</div>
+              <ul className="list-disc list-inside space-y-1 text-slate-400 text-[11px]">
+                <li>All project metadata and activity event logs</li>
+                <li>Exclusive timeline edits, audio tracks, keyframes, and transitions</li>
+                <li>AI conversations and prompt editing plans</li>
+                <li>Rendered export videos belonging exclusively to these projects</li>
+                <li>Project workspace folders in storage</li>
+              </ul>
+
+              <div className="pt-2 border-t border-slate-800 flex items-center gap-2 text-[11px] text-emerald-400">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>
+                  <strong>Safe Resource Protection:</strong> Shared media files and shared character studio profiles
+                  referenced by other projects will NOT be deleted.
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsConfirmModalOpen(false)}
+                disabled={isBulkDeleting}
+                className="px-4 py-2 text-xs rounded-lg border border-border bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteBulkDelete}
+                disabled={isBulkDeleting}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-500 text-white transition flex items-center gap-2 shadow-xs disabled:opacity-50"
+              >
+                {isBulkDeleting ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting Projects...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Yes, Permanently Delete {selectedIds.size} Project{selectedIds.size > 1 ? 's' : ''}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

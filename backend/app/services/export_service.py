@@ -409,6 +409,85 @@ class ExportService:
             conn.execute("DELETE FROM exports WHERE id = ? AND project_id = ?", (export_id, project_id))
         return True
 
+    def bulk_delete_exports(self, project_id: str, export_ids: List[str]) -> Dict[str, Any]:
+        """Delete multiple export records and their output video files."""
+        deleted: List[str] = []
+        failed: List[str] = []
+        for exp_id in export_ids:
+            try:
+                self.delete_export(project_id, exp_id)
+                deleted.append(exp_id)
+            except Exception as exc:
+                logger.warning("Failed to delete export %s: %s", exp_id, exc)
+                failed.append(exp_id)
+        return {
+            "deleted_export_ids": deleted,
+            "failed_export_ids": failed,
+            "total_deleted": len(deleted),
+        }
+
+    def create_exports_zip(self, project_id: str, export_ids: List[str]) -> tuple[Path, str]:
+        """Package specified export video files into a temporary ZIP archive."""
+        import zipfile
+        import json
+        import re
+        import uuid
+        from datetime import datetime, timezone
+
+        layout = StorageLayout.from_root(self.settings.storage_root)
+        zip_temp_dir = layout.temp / "zip_downloads"
+        zip_temp_dir.mkdir(parents=True, exist_ok=True)
+
+        archive_name = f"zezedit_project_{project_id[:8]}_exports_{uuid.uuid4().hex[:6]}.zip"
+        zip_path = zip_temp_dir / archive_name
+
+        storage_root = self.settings.storage_root.resolve()
+        included_files = []
+        skipped_files = []
+
+        with zipfile.ZipFile(zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for exp_id in export_ids:
+                try:
+                    exp = self.get_export(project_id, exp_id)
+                    if not exp.output_path:
+                        skipped_files.append({"id": exp_id, "reason": "No output path recorded"})
+                        continue
+                    file_path = Path(exp.output_path).resolve()
+                    if not file_path.exists() or not file_path.is_file():
+                        skipped_files.append({"id": exp_id, "reason": f"File missing at {file_path}"})
+                        continue
+                    if not file_path.is_relative_to(storage_root):
+                        skipped_files.append({"id": exp_id, "reason": "File outside storage root"})
+                        continue
+
+                    clean_title = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', exp.title or 'short').strip('_')
+                    arcname = f"{clean_title}_{exp.id[:6]}.mp4"
+                    zf.write(file_path, arcname=arcname)
+                    included_files.append({
+                        "id": exp.id,
+                        "title": exp.title,
+                        "arcname": arcname,
+                        "aspect_ratio": exp.target_aspect_ratio,
+                        "duration_seconds": exp.duration_seconds,
+                        "size_bytes": exp.file_size_bytes,
+                    })
+                except Exception as exc:
+                    skipped_files.append({"id": exp_id, "reason": str(exc)})
+
+            manifest = {
+                "project_id": project_id,
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+                "total_requested": len(export_ids),
+                "total_included": len(included_files),
+                "total_skipped": len(skipped_files),
+                "included_videos": included_files,
+                "skipped": skipped_files,
+            }
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+        return zip_path, archive_name
+
+
     def cancel_export_render(self, project_id: str, export_id: str) -> Dict[str, Any]:
         """Cancel an ongoing render job and terminate the FFmpeg process."""
         export = self.get_export(project_id, export_id)

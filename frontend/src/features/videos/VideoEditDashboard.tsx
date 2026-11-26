@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -25,9 +26,11 @@ import {
   RotateCcw,
   Scissors,
   Search,
+  Share2,
   ShieldCheck,
   Sliders,
   Sparkles,
+  Square,
   Trash2,
   Volume2,
   VolumeX,
@@ -38,13 +41,16 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import { GenerateShortModal, GenerateShortsModalConfig } from './GenerateShortModal';
+import { SocialPublishModal } from '../social';
 import { TimelineEditor } from '../timeline/TimelineEditor';
 import {
   addCandidateToTimeline,
   addCandidatesBatchToTimeline,
+  bulkDeleteExports,
   cancelJob,
   deleteCandidate,
   deleteExport,
+  downloadExportsZip,
   discoverHighlights,
   fetchAnalysisCacheInfo,
   fetchAnalysisRun,
@@ -109,12 +115,14 @@ export type VideoDashboardTab =
 export interface VideoEditDashboardProps {
   assetId: string;
   projectId?: string;
+  socialPublishingEnabled?: boolean;
   onBack: () => void;
 }
 
 export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   assetId,
   projectId = 'default',
+  socialPublishingEnabled = false,
   onBack,
 }) => {
   // Navigation & Tab State
@@ -214,6 +222,14 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const [videoSortBy, setVideoSortBy] = useState<'newest' | 'oldest' | 'duration_desc' | 'duration_asc' | 'title'>('newest');
   const [videoPage, setVideoPage] = useState<number>(1);
   const VIDEOS_PER_PAGE = 12;
+
+  // Multi-selection & Social Publishing State for rendered videos
+  const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(new Set());
+  const [isBulkDeletingVideos, setIsBulkDeletingVideos] = useState(false);
+  const [isDownloadingZip, setIsDownloadingZip] = useState(false);
+  const [isBulkDeleteVideoModalOpen, setIsBulkDeleteVideoModalOpen] = useState(false);
+  const [activePublishVideo, setActivePublishVideo] = useState<ExportItem | null>(null);
+
 
   // Reset all video-specific state immediately when assetId changes to prevent stale data bleed
   useEffect(() => {
@@ -817,6 +833,63 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       await loadIntelligenceData();
     } catch (err: any) {
       alert(`Delete error: ${err.message || 'Failed to delete export'}`);
+    }
+  };
+
+  const toggleSelectVideo = (videoId: string) => {
+    setSelectedVideoIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(videoId)) {
+        next.delete(videoId);
+      } else {
+        next.add(videoId);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllVideos = () => {
+    const visibleIds = filteredAndSortedRenderedVideos.map((v) => v.id);
+    const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedVideoIds.has(id));
+    setSelectedVideoIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleIds.forEach((id) => next.delete(id));
+      } else {
+        visibleIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleExecuteBulkDeleteVideos = async () => {
+    if (selectedVideoIds.size === 0) return;
+    setIsBulkDeletingVideos(true);
+    const effPid = asset?.project_id || projectId || 'default';
+    try {
+      const res = await bulkDeleteExports(effPid, Array.from(selectedVideoIds));
+      setExportSuccessToast(`Successfully deleted ${res.total_deleted} rendered video(s).`);
+      setTimeout(() => setExportSuccessToast(null), 4000);
+      setSelectedVideoIds(new Set());
+      setIsBulkDeleteVideoModalOpen(false);
+      await loadIntelligenceData();
+    } catch (err: any) {
+      alert(`Bulk delete error: ${err.message || 'Failed to delete videos'}`);
+    } finally {
+      setIsBulkDeletingVideos(false);
+    }
+  };
+
+  const handleDownloadSelectedZip = async () => {
+    if (selectedVideoIds.size === 0) return;
+    setIsDownloadingZip(true);
+    const effPid = asset?.project_id || projectId || 'default';
+    try {
+      await downloadExportsZip(effPid, Array.from(selectedVideoIds));
+    } catch (err: any) {
+      alert(`Download ZIP error: ${err.message || 'Failed to generate ZIP archive'}`);
+    } finally {
+      setIsDownloadingZip(false);
     }
   };
 
@@ -1953,6 +2026,81 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               </div>
             </div>
 
+            {/* Bulk Selection Action Toolbar */}
+            {renderedVideos.length > 0 && (
+              <div className="p-3 rounded-xl border border-border bg-surface flex flex-wrap items-center justify-between gap-3 shadow-xs">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllVideos}
+                    className="flex items-center gap-2 text-xs font-medium text-text-primary hover:text-white transition px-2.5 py-1 rounded bg-surface-subtle hover:bg-surface-hover border border-border"
+                  >
+                    {filteredAndSortedRenderedVideos.length > 0 &&
+                    filteredAndSortedRenderedVideos.every((v) => selectedVideoIds.has(v.id)) ? (
+                      <CheckSquare className="w-3.5 h-3.5 text-indigo-400" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5 text-text-muted" />
+                    )}
+                    <span>
+                      {filteredAndSortedRenderedVideos.length > 0 &&
+                      filteredAndSortedRenderedVideos.every((v) => selectedVideoIds.has(v.id))
+                        ? 'Deselect All Filtered'
+                        : `Select All Filtered (${filteredAndSortedRenderedVideos.length})`}
+                    </span>
+                  </button>
+
+                  <span className="text-xs text-text-muted font-mono">
+                    {selectedVideoIds.size > 0 ? (
+                      <span className="text-indigo-400 font-semibold">
+                        {selectedVideoIds.size} of {renderedVideos.length} selected
+                      </span>
+                    ) : (
+                      <span>0 selected</span>
+                    )}
+                  </span>
+                </div>
+
+                {selectedVideoIds.size > 0 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedVideoIds(new Set())}
+                      className="px-2.5 py-1 text-xs text-text-muted hover:text-text-primary rounded-lg hover:bg-surface-subtle transition"
+                    >
+                      Clear Selection
+                    </button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={isDownloadingZip}
+                      onClick={handleDownloadSelectedZip}
+                      className="text-xs"
+                      leftIcon={
+                        isDownloadingZip ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )
+                      }
+                    >
+                      {isDownloadingZip
+                        ? 'Packaging ZIP...'
+                        : `Download Selected (ZIP ${selectedVideoIds.size})`}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setIsBulkDeleteVideoModalOpen(true)}
+                      className="text-xs text-red-400 border-red-500/30 hover:bg-red-500/10"
+                      leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+                    >
+                      Delete Selected ({selectedVideoIds.size})
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Video Cards Grid with Inline Playback */}
             {filteredAndSortedRenderedVideos.length === 0 ? (
               <EmptyState
@@ -2080,7 +2228,28 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                                 </div>
                               )}
 
-                              <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/80 text-[10px] font-mono text-text-primary border border-white/10">
+                              {/* Selection Checkbox */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleSelectVideo(video.id);
+                                }}
+                                className={`absolute top-2 left-2 z-20 p-1 rounded-md transition ${
+                                  selectedVideoIds.has(video.id)
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'bg-black/70 text-slate-300 hover:text-white border border-white/20'
+                                }`}
+                                title={selectedVideoIds.has(video.id) ? 'Deselect video' : 'Select video'}
+                              >
+                                {selectedVideoIds.has(video.id) ? (
+                                  <CheckSquare className="w-3.5 h-3.5 text-white" />
+                                ) : (
+                                  <Square className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+
+                              <div className="absolute top-2 left-9 px-2 py-0.5 rounded-full bg-black/80 text-[10px] font-mono text-text-primary border border-white/10">
                                 {video.target_aspect_ratio}
                               </div>
 
@@ -2181,6 +2350,19 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                             >
                               <Download className="w-3.5 h-3.5" />
                             </a>
+
+                            {socialPublishingEnabled && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-xs text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10 px-2"
+                                onClick={() => setActivePublishVideo(video)}
+                                title="Publish to Social Platforms (YouTube, Instagram, Facebook)"
+                                leftIcon={<Share2 className="w-3.5 h-3.5" />}
+                              >
+                                Publish
+                              </Button>
+                            )}
 
                             <Button
                               variant="ghost"
@@ -3161,6 +3343,76 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             : 15
         }
       />
+
+      {/* Bulk Delete Videos Modal */}
+      {isBulkDeleteVideoModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-red-800/50 bg-slate-900 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-full bg-red-950 text-red-400 border border-red-800/40 shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Delete {selectedVideoIds.size} Rendered Video{selectedVideoIds.size > 1 ? 's' : ''}?
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  This permanently deletes the selected output MP4 video files from disk.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs text-slate-300">
+              <div className="flex items-center gap-2 text-emerald-400 text-[11px] font-semibold">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Safe Deletion Guarantee</span>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Your original source video, highlight candidate scripts, timeline edits, and project configuration will remain 100% safe and intact.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsBulkDeleteVideoModalOpen(false)}
+                disabled={isBulkDeletingVideos}
+                className="px-4 py-2 text-xs rounded-lg border border-border bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteBulkDeleteVideos}
+                disabled={isBulkDeletingVideos}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-500 text-white transition flex items-center gap-2 shadow-xs disabled:opacity-50"
+              >
+                {isBulkDeletingVideos ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting Videos...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Yes, Delete {selectedVideoIds.size} Video{selectedVideoIds.size > 1 ? 's' : ''}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Social Publishing Modal (gated by ZEZEDIT_SOCIAL_PUBLISHING_ENABLED) */}
+      {socialPublishingEnabled && (
+        <SocialPublishModal
+          isOpen={!!activePublishVideo}
+          onClose={() => setActivePublishVideo(null)}
+          projectId={asset?.project_id || projectId || 'default'}
+          video={activePublishVideo}
+        />
+      )}
     </div>
   );
 };

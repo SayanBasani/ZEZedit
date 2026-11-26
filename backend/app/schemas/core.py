@@ -45,6 +45,17 @@ class ProjectEventResponse(BaseModel):
     created_at: str
 
 
+class BulkDeleteProjectsRequest(BaseModel):
+    project_ids: List[str] = Field(..., min_length=1)
+    confirmation: bool = Field(default=False)
+
+
+class BulkDeleteProjectsResponse(BaseModel):
+    deleted_project_ids: List[str]
+    failed_project_ids: List[str] = Field(default_factory=list)
+    total_deleted: int
+
+
 # ==================== MEDIA ASSETS ====================
 
 class MediaAssetCreateRequest(BaseModel):

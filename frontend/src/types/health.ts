@@ -45,6 +45,7 @@ export interface HealthResponse {
   dispatcher_initialized?: boolean;
   frontend_build_available?: boolean;
   whisper_available?: boolean;
+  social_publishing_enabled?: boolean;
 }
 
 export interface SystemInfoResponse {

@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
-from app.api.v1 import api_v1_router
+from app.api.v1 import build_api_v1_router
 from app.api.v1.health import get_health
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
@@ -234,7 +234,22 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
 
         poller_task = asyncio.create_task(_queue_poller())
 
+        # Optional Social Publishing worker initialization (strictly gated by feature flag)
+        social_coordinator = None
+        if getattr(settings, "social_publishing_enabled", False):
+            from app.social.jobs import SocialJobCoordinator
+
+            social_coordinator = SocialJobCoordinator(settings)
+            social_coordinator.start()
+        app.state.social_worker_initialized = bool(
+            social_coordinator and social_coordinator.is_initialized
+        )
+
         yield
+
+        if social_coordinator is not None:
+            social_coordinator.stop()
+        app.state.social_worker_initialized = False
 
         poller_task.cancel()
         try:
@@ -265,6 +280,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     app.state.starting = True
     app.state.ready = False
     app.state.dispatcher_initialized = True
+    app.state.social_worker_initialized = False
 
     register_exception_handlers(app)
 
@@ -277,7 +293,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
     )
     app.add_middleware(LargeUploadPreflightMiddleware, settings=settings)
 
-    app.include_router(api_v1_router, prefix="/api/v1")
+    app.include_router(build_api_v1_router(settings), prefix="/api/v1")
 
     # Authoritative root-level health endpoint
     app.add_api_route(
@@ -305,6 +321,23 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         assets_dir = frontend_dist / "assets"
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.api_route(
+            "/api/{full_path:path}",
+            methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+            include_in_schema=False,
+        )
+        async def api_not_found_fallback(full_path: str):
+            """Ensure unmounted or disabled API paths always return JSON 404, never 405 or HTML."""
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "error": {
+                        "code": "NOT_FOUND",
+                        "message": f"API endpoint '/api/{full_path}' not found or disabled.",
+                    }
+                },
+            )
 
         @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
         async def serve_spa_frontend(full_path: str):

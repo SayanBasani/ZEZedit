@@ -290,3 +290,19 @@ class ExportRecord:
     encoder_used: Optional[str] = None
     encode_fps: Optional[float] = None
     acceleration_mode: Optional[str] = None
+    sha256: Optional[str] = None
+
+
+class BulkDeleteExportsRequest(BaseModel):
+    export_ids: List[str] = Field(..., min_length=1, description="List of export IDs to delete")
+
+
+class BulkDeleteExportsResponse(BaseModel):
+    deleted_export_ids: List[str]
+    failed_export_ids: List[str] = Field(default_factory=list)
+    total_deleted: int
+
+
+class BulkExportDownloadRequest(BaseModel):
+    export_ids: List[str] = Field(..., min_length=1, description="List of export IDs to package into ZIP archive")
+

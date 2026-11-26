@@ -191,6 +191,7 @@ async def get_health(request: Request) -> HealthResponse:
         dispatcher_initialized=dispatcher_initialized,
         frontend_build_available=frontend_build_available,
         whisper_available=whisper_available,
+        social_publishing_enabled=bool(getattr(settings, "social_publishing_enabled", False)),
     )
 
 

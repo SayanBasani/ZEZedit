@@ -1,5 +1,7 @@
 """API v1 router aggregation."""
 
+from typing import Optional
+
 from fastapi import APIRouter
 
 from app.api.v1.ai_providers import router as ai_providers_router
@@ -18,29 +20,45 @@ from app.api.v1.projects import router as projects_router
 from app.api.v1.reframing import global_reframing_router, router as reframing_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.timeline import global_timeline_router, global_waveform_router, router as timeline_router
+from app.core.config import Settings, get_settings
+from app.social.config import is_social_publishing_enabled
 
-api_v1_router = APIRouter()
-api_v1_router.include_router(health_router, tags=["health"])
-api_v1_router.include_router(projects_router)
-api_v1_router.include_router(media_router)
-api_v1_router.include_router(global_media_router)
-api_v1_router.include_router(global_waveform_router)
-api_v1_router.include_router(global_timeline_router)
-api_v1_router.include_router(analysis_router)
-api_v1_router.include_router(global_analysis_router)
-api_v1_router.include_router(highlights_router)
-api_v1_router.include_router(global_highlights_router)
-api_v1_router.include_router(clip_edits_router)
-api_v1_router.include_router(reframing_router)
-api_v1_router.include_router(global_reframing_router)
-api_v1_router.include_router(exports_router)
-api_v1_router.include_router(timeline_router)
-api_v1_router.include_router(characters_router)
-api_v1_router.include_router(global_characters_router)
-api_v1_router.include_router(jobs_router)
-api_v1_router.include_router(processes_router)
-api_v1_router.include_router(ai_providers_router)
-api_v1_router.include_router(docs_router)
-api_v1_router.include_router(settings_router)
-api_v1_router.include_router(backups_router)
-api_v1_router.include_router(maintenance_router)
+
+def build_api_v1_router(settings: Optional[Settings] = None) -> APIRouter:
+    """Build API v1 router, mounting optional subsystems only when enabled."""
+    cfg = settings or get_settings()
+    router = APIRouter()
+    router.include_router(health_router, tags=["health"])
+    router.include_router(projects_router)
+    router.include_router(media_router)
+    router.include_router(global_media_router)
+    router.include_router(global_waveform_router)
+    router.include_router(global_timeline_router)
+    router.include_router(analysis_router)
+    router.include_router(global_analysis_router)
+    router.include_router(highlights_router)
+    router.include_router(global_highlights_router)
+    router.include_router(clip_edits_router)
+    router.include_router(reframing_router)
+    router.include_router(global_reframing_router)
+    router.include_router(exports_router)
+    router.include_router(timeline_router)
+    router.include_router(characters_router)
+    router.include_router(global_characters_router)
+    router.include_router(jobs_router)
+    router.include_router(processes_router)
+    router.include_router(ai_providers_router)
+    router.include_router(docs_router)
+    router.include_router(settings_router)
+    router.include_router(backups_router)
+    router.include_router(maintenance_router)
+
+    if is_social_publishing_enabled(cfg):
+        from app.social.router import router as social_router
+
+        router.include_router(social_router)
+
+    return router
+
+
+api_v1_router = build_api_v1_router()

@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.core.config import Settings, get_settings
 from app.core.storage import StorageLayout
 from app.schemas.core import (
+    BulkDeleteProjectsRequest,
+    BulkDeleteProjectsResponse,
     ProjectCreateRequest,
     ProjectEventResponse,
     ProjectListResponse,
@@ -90,6 +92,17 @@ def restore_project(
 ) -> ProjectResponse:
     rec = service.restore_project(project_id)
     return ProjectResponse(**rec.__dict__)
+
+
+@router.post("/bulk-delete", response_model=BulkDeleteProjectsResponse)
+@router.delete("/bulk", response_model=BulkDeleteProjectsResponse)
+def bulk_delete_projects(
+    req: BulkDeleteProjectsRequest,
+    service: ProjectService = Depends(get_project_service),
+) -> BulkDeleteProjectsResponse:
+    """Permanently delete multiple projects and their child assets."""
+    res = service.bulk_delete_projects(project_ids=req.project_ids, confirmation=req.confirmation)
+    return BulkDeleteProjectsResponse(**res)
 
 
 @router.delete("/{project_id}", status_code=204)

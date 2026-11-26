@@ -223,6 +223,19 @@ export function deleteProject(projectId: string): Promise<void> {
   return request<void>(`/projects/${projectId}?confirmation=true`, { method: 'DELETE' });
 }
 
+export function bulkDeleteProjects(
+  projectIds: string[]
+): Promise<{ deleted_project_ids: string[]; failed_project_ids: string[]; total_deleted: number }> {
+  return request<{ deleted_project_ids: string[]; failed_project_ids: string[]; total_deleted: number }>(
+    `/projects/bulk-delete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ project_ids: projectIds, confirmation: true }),
+    }
+  );
+}
+
+
 // ==================== MEDIA ASSETS ====================
 function buildMediaQueryParams(params?: MediaListQueryParams): string {
   if (!params) return '';
@@ -2105,6 +2118,46 @@ export function deleteExport(
   );
 }
 
+export function bulkDeleteExports(
+  projectId: string,
+  exportIds: string[]
+): Promise<{ deleted_export_ids: string[]; failed_export_ids: string[]; total_deleted: number }> {
+  return request<{ deleted_export_ids: string[]; failed_export_ids: string[]; total_deleted: number }>(
+    `/projects/${projectId}/exports/bulk-delete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ export_ids: exportIds }),
+    }
+  );
+}
+
+export async function downloadExportsZip(projectId: string, exportIds: string[]): Promise<void> {
+  const response = await fetch(`${API_BASE}/projects/${projectId}/exports/download-zip`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ export_ids: exportIds }),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new ApiClientError(
+      (errorData as any)?.detail || 'Failed to download ZIP archive',
+      'ZIP_DOWNLOAD_FAILED'
+    );
+  }
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `zezedit_project_${projectId.slice(0, 8)}_videos.zip`;
+  document.body.appendChild(a);
+  a.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+}
+
+
 export function getExportVideoUrl(projectId: string, exportId: string): string {
   return `${API_BASE}/projects/${projectId}/exports/${exportId}/video`;
 }
@@ -3039,6 +3092,513 @@ export function probeHardwareAcceleration(): Promise<import('../types/system').H
     method: 'POST',
   });
 }
+
+// ==================== SOCIAL PUBLISHING & ACCOUNTS ====================
+
+export function fetchSocialPlatforms(): Promise<import('../types/social').SocialPlatformInfo[]> {
+  return request<import('../types/social').SocialPlatformInfo[]>('/social/platforms');
+}
+
+export function fetchSocialConfigStatus(): Promise<import('../types/social').SocialConfigStatusResponse> {
+  return request<import('../types/social').SocialConfigStatusResponse>('/social/config/status');
+}
+
+export function fetchYouTubePreflight(): Promise<import('../types/social').YouTubePreflightResponse> {
+  return request<import('../types/social').YouTubePreflightResponse>('/social/config/preflight/youtube');
+}
+
+export function fetchSocialTroubleshooting(): Promise<import('../types/social').TroubleshootingItem[]> {
+  return request<import('../types/social').TroubleshootingItem[]>('/social/troubleshooting');
+}
+
+export function startSocialOAuth(
+  payload: import('../types/social').OAuthStartRequest
+): Promise<import('../types/social').OAuthStartResponse> {
+  return request<import('../types/social').OAuthStartResponse>('/social/oauth/start', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchOAuthSessionStatus(
+  sessionId: string
+): Promise<import('../types/social').OAuthSessionStatusResponse> {
+  return request<import('../types/social').OAuthSessionStatusResponse>(`/social/oauth/sessions/${sessionId}`);
+}
+
+export function finalizeSocialOAuthSession(
+  sessionId: string,
+  payload: import('../types/social').OAuthFinalizeRequest
+): Promise<import('../types/social').OAuthFinalizeResponse> {
+  return request<import('../types/social').OAuthFinalizeResponse>(
+    `/social/oauth/sessions/${sessionId}/finalize`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function fetchSocialAccounts(): Promise<import('../types/social').SocialAccountResponse[]> {
+  return request<import('../types/social').SocialAccountResponse[]>('/social/accounts');
+}
+
+export function updateSocialAccount(
+  accountId: string,
+  payload: import('../types/social').SocialAccountUpdateRequest
+): Promise<import('../types/social').SocialAccountResponse> {
+  return request<import('../types/social').SocialAccountResponse>(`/social/accounts/${accountId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function validateSocialAccount(
+  accountId: string
+): Promise<import('../types/social').SocialAccountResponse> {
+  return request<import('../types/social').SocialAccountResponse>(`/social/accounts/${accountId}/validate`, {
+    method: 'POST',
+  });
+}
+
+export function fetchDestinationPreferences(): Promise<
+  import('../types/social').DestinationPreferencesResponse
+> {
+  return request<import('../types/social').DestinationPreferencesResponse>(
+    '/social/destinations/preferences'
+  );
+}
+
+export function updateDestinationPreferences(payload: {
+  preference_mode?: import('../types/social').DestinationPreferenceMode;
+  last_selected_account_ids?: string[];
+}): Promise<import('../types/social').DestinationPreferencesResponse> {
+  return request<import('../types/social').DestinationPreferencesResponse>(
+    '/social/destinations/preferences',
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function fetchDestinationSession(): Promise<
+  import('../types/social').DestinationSessionResponse
+> {
+  return request<import('../types/social').DestinationSessionResponse>(
+    '/social/destinations/session'
+  );
+}
+
+export function validateDestinationSelection(
+  payload: import('../types/social').DestinationSelectionValidationRequest
+): Promise<import('../types/social').DestinationSelectionValidationResponse> {
+  return request<import('../types/social').DestinationSelectionValidationResponse>(
+    '/social/destinations/validate',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function generateSocialMetadata(payload: {
+  project_id: string;
+  export_id: string;
+  platforms: Array<'youtube' | 'instagram' | 'facebook'>;
+  topic?: string;
+  tone?: string;
+  audience?: string;
+  publishing_context?: string;
+  force_overwrite?: boolean;
+}): Promise<import('../types/social').SocialMetadataDraftResponse[]> {
+  return request<import('../types/social').SocialMetadataDraftResponse[]>(
+    '/social/metadata/generate',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    20000
+  );
+}
+
+export function fetchSocialMetadataDrafts(
+  exportId: string
+): Promise<import('../types/social').SocialMetadataDraftResponse[]> {
+  return request<import('../types/social').SocialMetadataDraftResponse[]>(
+    `/social/metadata/${exportId}`
+  );
+}
+
+export function updateSocialMetadataDraft(
+  exportId: string,
+  platform: string,
+  payload: { project_id: string; metadata: Record<string, any> }
+): Promise<import('../types/social').SocialMetadataDraftResponse> {
+  return request<import('../types/social').SocialMetadataDraftResponse>(
+    `/social/metadata/${exportId}/${platform}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function selectSocialMetadataVariant(
+  exportId: string,
+  platform: string,
+  payload: { project_id: string; variant_id: 'recommended' | 'alt_1' | 'alt_2' | 'alt_3' }
+): Promise<import('../types/social').SocialMetadataDraftResponse> {
+  return request<import('../types/social').SocialMetadataDraftResponse>(
+    `/social/metadata/${exportId}/${platform}/select-variant`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function regenerateSocialMetadata(
+  exportId: string,
+  platform: string,
+  payload: {
+    project_id: string;
+    field_name?: string;
+    topic?: string;
+    tone?: string;
+    audience?: string;
+    publishing_context?: string;
+    force_overwrite?: boolean;
+  }
+): Promise<import('../types/social').SocialMetadataDraftResponse> {
+  return request<import('../types/social').SocialMetadataDraftResponse>(
+    `/social/metadata/${exportId}/${platform}/regenerate`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    20000
+  );
+}
+
+export function restoreSocialMetadataRecommended(
+  exportId: string,
+  platform: string,
+  projectId: string
+): Promise<import('../types/social').SocialMetadataDraftResponse> {
+  return request<import('../types/social').SocialMetadataDraftResponse>(
+    `/social/metadata/${exportId}/${platform}/restore?project_id=${encodeURIComponent(projectId)}`,
+    { method: 'POST' }
+  );
+}
+
+export function reviewSocialMetadata(
+  exportId: string,
+  platform: string,
+  payload: {
+    project_id: string;
+    run_ai_review?: boolean;
+    force_refresh?: boolean;
+  }
+): Promise<import('../types/social').SocialMetadataDraftResponse> {
+  return request<import('../types/social').SocialMetadataDraftResponse>(
+    `/social/metadata/${exportId}/${platform}/review`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    20000
+  );
+}
+
+export function acknowledgeSocialMetadataReview(
+  exportId: string,
+  platform: string,
+  payload: {
+    project_id: string;
+    acknowledged: boolean;
+  }
+): Promise<import('../types/social').SocialMetadataDraftResponse> {
+  return request<import('../types/social').SocialMetadataDraftResponse>(
+    `/social/metadata/${exportId}/${platform}/acknowledge`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function fetchSocialReviewContract(
+  exportId: string,
+  projectId: string,
+  platforms?: string[]
+): Promise<import('../types/social').ExportReviewContractResponse> {
+  const query = new URLSearchParams({ project_id: projectId });
+  (platforms || []).forEach((p) => query.append('platforms', p));
+  return request<import('../types/social').ExportReviewContractResponse>(
+    `/social/metadata/${exportId}/review-contract?${query.toString()}`
+  );
+}
+
+export function connectSocialAccount(
+  payload: import('../types/social').SocialAccountConnectRequest
+): Promise<import('../types/social').SocialAccountResponse> {
+  return request<import('../types/social').SocialAccountResponse>('/social/accounts/connect', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function disconnectSocialAccount(
+  accountId: string
+): Promise<{ account_id: string; deleted: boolean }> {
+  return request<{ account_id: string; deleted: boolean }>(`/social/accounts/${accountId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function publishVideoToSocial(
+  payload: import('../types/social').SocialPublishRequest
+): Promise<import('../types/social').SocialPublishResponse> {
+  return request<import('../types/social').SocialPublishResponse>(
+    '/social/publish',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    180000 // 3-minute timeout for synchronous media upload
+  );
+}
+
+export function fetchManualFallbackData(
+  payload: import('../types/social').ManualFallbackDataRequest
+): Promise<import('../types/social').ManualFallbackDataResponse> {
+  return request<import('../types/social').ManualFallbackDataResponse>('/social/manual-fallback', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchPublicationHistory(
+  projectId?: string,
+  exportId?: string
+): Promise<import('../types/social').SocialPublicationRecord[]> {
+  const query = new URLSearchParams();
+  if (projectId) query.set('project_id', projectId);
+  if (exportId) query.set('export_id', exportId);
+  const qStr = query.toString() ? `?${query.toString()}` : '';
+  return request<import('../types/social').SocialPublicationRecord[]>(`/social/history${qStr}`);
+}
+
+export function checkPublishDuplicates(
+  exportId: string,
+  projectId?: string
+): Promise<import('../types/social').DuplicateCheckResponse> {
+  const params = new URLSearchParams({ export_id: exportId });
+  if (projectId) {
+    params.set('project_id', projectId);
+  }
+  return request<import('../types/social').DuplicateCheckResponse>(
+    `/social/publishing/duplicate-check?${params.toString()}`
+  );
+}
+
+export function submitMultiPublishRequest(
+  payload: import('../types/social').MultiPublishSubmitRequest
+): Promise<import('../types/social').PublishRequestResponse> {
+  return request<import('../types/social').PublishRequestResponse>(
+    '/social/publishing/submit',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    30000 // 30-second timeout for atomic job creation
+  );
+}
+
+export function fetchPublishRequestStatus(
+  requestId: string
+): Promise<import('../types/social').PublishRequestResponse> {
+  return request<import('../types/social').PublishRequestResponse>(
+    `/social/publishing/requests/${requestId}`
+  );
+}
+
+export function listExportPublishRequests(
+  exportId: string
+): Promise<import('../types/social').PublishRequestResponse[]> {
+  return request<import('../types/social').PublishRequestResponse[]>(
+    `/social/publishing/exports/${exportId}/requests`
+  );
+}
+
+export function retryPublishJob(
+  jobId: string
+): Promise<import('../types/social').PublishJobResponse> {
+  return request<import('../types/social').PublishJobResponse>(
+    `/social/publishing/jobs/${jobId}/retry`,
+    { method: 'POST' }
+  );
+}
+
+export function reconcilePublishJob(
+  jobId: string
+): Promise<import('../types/social').PublishJobResponse> {
+  return request<import('../types/social').PublishJobResponse>(
+    `/social/publishing/jobs/${jobId}/reconcile`,
+    { method: 'POST' }
+  );
+}
+
+export function syncPublishJob(
+  jobId: string
+): Promise<import('../types/social').JobSyncResponse> {
+  return request<import('../types/social').JobSyncResponse>(
+    `/social/publishing/jobs/${jobId}/sync`,
+    { method: 'POST' }
+  );
+}
+
+export function syncPublishRequest(
+  requestId: string
+): Promise<import('../types/social').RequestSyncResponse> {
+  return request<import('../types/social').RequestSyncResponse>(
+    `/social/publishing/requests/${requestId}/sync`,
+    { method: 'POST' }
+  );
+}
+
+export function cancelPublishJob(
+  jobId: string
+): Promise<import('../types/social').PublishJobResponse> {
+  return request<import('../types/social').PublishJobResponse>(
+    `/social/publishing/jobs/${jobId}/cancel`,
+    { method: 'POST' }
+  );
+}
+
+export function fetchPublishingHistory(params?: {
+  project_id?: string;
+  export_id?: string;
+  platform?: string;
+  status?: string;
+  account_id?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<import('../types/social').PublishingHistoryListResponse> {
+  const query = new URLSearchParams();
+  if (params?.project_id) query.set('project_id', params.project_id);
+  if (params?.export_id) query.set('export_id', params.export_id);
+  if (params?.platform) query.set('platform', params.platform);
+  if (params?.status) query.set('status', params.status);
+  if (params?.account_id) query.set('account_id', params.account_id);
+  if (params?.search) query.set('search', params.search);
+  if (params?.limit !== undefined) query.set('limit', String(params.limit));
+  if (params?.offset !== undefined) query.set('offset', String(params.offset));
+  const qs = query.toString();
+  return request<import('../types/social').PublishingHistoryListResponse>(
+    `/social/publishing/history${qs ? `?${qs}` : ''}`
+  );
+}
+
+export function fetchPublishingJobDetail(
+  jobId: string
+): Promise<import('../types/social').PublishingJobDetailResponse> {
+  return request<import('../types/social').PublishingJobDetailResponse>(
+    `/social/publishing/jobs/${jobId}/details`
+  );
+}
+
+export function checkJobRetryEligibility(
+  jobId: string
+): Promise<import('../types/social').RetryEligibilityResponse> {
+  return request<import('../types/social').RetryEligibilityResponse>(
+    `/social/publishing/jobs/${jobId}/retry-eligibility`
+  );
+}
+
+export function confirmManualSocialUpload(payload: {
+  project_id: string;
+  export_id: string;
+  platform: 'youtube' | 'instagram' | 'facebook';
+  account_id?: string;
+  notes?: string;
+}): Promise<{ publication_id: string; status: string; published_at: string }> {
+  return request('/social/publishing/manual-confirm', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// ==================== STAGE 8B: SOCIAL PLATFORM CONFIGURATION ====================
+
+export function fetchConfigurationCenterStatus(): Promise<import('../types/social').ConfigurationCenterStatusResponse> {
+  return request<import('../types/social').ConfigurationCenterStatusResponse>('/social/configuration/status');
+}
+
+export function fetchConfigurationPlatforms(): Promise<import('../types/social').PlatformConfigSummary[]> {
+  return request<import('../types/social').PlatformConfigSummary[]>('/social/configuration/platforms');
+}
+
+export function fetchConfigurationPlatform(platform: string): Promise<import('../types/social').PlatformConfigSummary> {
+  return request<import('../types/social').PlatformConfigSummary>(`/social/configuration/platforms/${platform}`);
+}
+
+export function savePlatformCredentials(
+  platform: string,
+  payload: import('../types/social').PlatformCredentialSaveRequest
+): Promise<import('../types/social').PlatformConfigSummary> {
+  return request<import('../types/social').PlatformConfigSummary>(`/social/configuration/platforms/${platform}`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function togglePlatformConfiguration(
+  platform: string,
+  payload: import('../types/social').PlatformToggleRequest
+): Promise<import('../types/social').PlatformConfigSummary> {
+  return request<import('../types/social').PlatformConfigSummary>(`/social/configuration/platforms/${platform}/toggle`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchPlatformRemovalImpact(platform: string): Promise<import('../types/social').PlatformRemovalImpactResponse> {
+  return request<import('../types/social').PlatformRemovalImpactResponse>(`/social/configuration/platforms/${platform}/removal-impact`);
+}
+
+export function removePlatformCredentials(
+  platform: string,
+  force: boolean = false
+): Promise<import('../types/social').PlatformRemovalImpactResponse> {
+  return request<import('../types/social').PlatformRemovalImpactResponse>(
+    `/social/configuration/platforms/${platform}?force=${force}`,
+    { method: 'DELETE' }
+  );
+}
+
+export function testPlatformConfiguration(platform: string): Promise<import('../types/social').PlatformValidationResponse> {
+  return request<import('../types/social').PlatformValidationResponse>(`/social/configuration/platforms/${platform}/test`, {
+    method: 'POST',
+  });
+}
+
+export function importCredentialsFromEnv(
+  payload?: import('../types/social').EnvImportRequest
+): Promise<import('../types/social').EnvImportResultResponse> {
+  return request<import('../types/social').EnvImportResultResponse>('/social/configuration/import-env', {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+export function fetchConfigurationGuides(): Promise<import('../types/social').SetupGuideSection[]> {
+  return request<import('../types/social').SetupGuideSection[]>('/social/configuration/guides');
+}
+
+
 
 
 

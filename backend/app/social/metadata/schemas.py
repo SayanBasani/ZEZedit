@@ -1,0 +1,201 @@
+"""Pydantic schemas for Stage 4 AI Social Metadata Assistant and Stage 5 Risk Review."""
+
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field
+
+MetadataPlatform = Literal["youtube", "instagram", "facebook"]
+ReviewStatus = Literal["passed", "warning", "needs_review", "blocked"]
+IssueCategory = Literal[
+    "technical",
+    "accuracy",
+    "hashtags",
+    "sensitive_content",
+    "copyright",
+    "platform_policy",
+    "evidence",
+]
+RuleSourceType = Literal[
+    "technical_requirement",
+    "published_policy",
+    "advisory_best_practice",
+    "internal_heuristic",
+]
+ConfidenceLevel = Literal["high", "medium", "low", "uncertain"]
+
+REVIEW_DISCLAIMER = (
+    "Risk review is informational only and does not constitute legal advice, "
+    "copyright clearance, monetization eligibility, or guaranteed platform policy compliance."
+)
+
+
+class ClipEvidenceBundle(BaseModel):
+    """Clip-scoped factual evidence extracted from cached ZEZEdit analysis records."""
+
+    export_id: str
+    project_id: str
+    media_asset_id: str
+    candidate_id: Optional[str] = None
+    clip_start_time: float = 0.0
+    clip_end_time: float = 0.0
+    duration_seconds: float = 0.0
+    aspect_ratio: str = "9:16"
+    export_title: str = ""
+    candidate_title: Optional[str] = None
+    candidate_description: Optional[str] = None
+    highlight_reason: Optional[str] = None
+    language: Optional[str] = None
+    transcript_segments: List[Dict[str, Any]] = Field(default_factory=list)
+    scene_descriptions: List[Dict[str, Any]] = Field(default_factory=list)
+    detected_entities: List[str] = Field(default_factory=list)
+    thumbnail_ref: Optional[str] = None
+    missing_evidence: List[str] = Field(default_factory=list)
+
+
+class MetadataVariant(BaseModel):
+    variant_id: str  # recommended | alt_1 | alt_2
+    style_label: str
+    metadata: Dict[str, Any]
+
+
+class RiskReviewIssue(BaseModel):
+    """Explainable, structured risk-review finding (Stage 5)."""
+
+    issue_id: str = ""
+    rule_id: str = ""
+    code: str
+    category: IssueCategory = "platform_policy"
+    severity: ReviewStatus
+    status: ReviewStatus = "warning"
+    platform: Optional[MetadataPlatform] = None
+    affected_field: Optional[str] = None
+    matched_text: Optional[str] = None
+    evidence_reference: Optional[str] = None
+    message: str
+    short_explanation: str = ""
+    reason: str = ""
+    suggestion: Optional[str] = None
+    suggested_remediation: Optional[str] = None
+    suggested_replacement: Optional[str] = None
+    confidence: ConfidenceLevel = "medium"
+    human_review_recommended: bool = False
+    is_uncertain_risk: bool = True
+    rule_source_type: RuleSourceType = "internal_heuristic"
+    source_url: Optional[str] = None
+    verified_date: Optional[str] = None
+
+
+class MetadataValidationResult(BaseModel):
+    status: ReviewStatus = "passed"
+    status_explanation: str = "No issues were detected by the checks performed."
+    is_valid: bool = True
+    character_counts: Dict[str, int] = Field(default_factory=dict)
+    character_limits: Dict[str, int] = Field(default_factory=dict)
+    warnings: List[str] = Field(default_factory=list)
+    errors: List[str] = Field(default_factory=list)
+    risk_issues: List[RiskReviewIssue] = Field(default_factory=list)
+    warning_count: int = 0
+    needs_review_count: int = 0
+    blocked_count: int = 0
+    policy_config_version: str = "2026-11-25.1"
+    metadata_hash: str = ""
+    evidence_hash: str = ""
+    review_cache_key: str = ""
+    review_mode: str = "deterministic"
+    cached: bool = False
+    reviewed_at: Optional[str] = None
+    acknowledged_by_user: bool = False
+    acknowledged_at: Optional[str] = None
+    acknowledged_metadata_hash: Optional[str] = None
+    disclaimer: str = REVIEW_DISCLAIMER
+
+
+class MetadataGenerateRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    export_id: str = Field(..., min_length=1)
+    platforms: List[MetadataPlatform] = Field(default_factory=lambda: ["youtube", "instagram", "facebook"])
+    topic: Optional[str] = Field(None, max_length=300)
+    tone: Optional[str] = Field(None, max_length=100)
+    audience: Optional[str] = Field(None, max_length=150)
+    publishing_context: Optional[str] = Field(None, max_length=500)
+    force_overwrite: bool = False
+
+
+class MetadataDraftUpdateRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    metadata: Dict[str, Any]
+
+
+class MetadataSelectVariantRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    variant_id: Literal["recommended", "alt_1", "alt_2"]
+
+
+class MetadataRegenerateRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    field_name: Optional[str] = Field(None, max_length=60)
+    topic: Optional[str] = Field(None, max_length=300)
+    tone: Optional[str] = Field(None, max_length=100)
+    audience: Optional[str] = Field(None, max_length=150)
+    publishing_context: Optional[str] = Field(None, max_length=500)
+    force_overwrite: bool = False
+
+
+class MetadataReviewRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    run_ai_review: bool = False
+    force_refresh: bool = False
+
+
+class MetadataAcknowledgeRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    acknowledged: bool = True
+
+
+class PlatformReviewContract(BaseModel):
+    """Reusable contract for future Stage 6 publishing readiness checks."""
+
+    platform: MetadataPlatform
+    review_exists: bool
+    status: ReviewStatus
+    reviewed_metadata_hash: str = ""
+    current_metadata_hash: str = ""
+    reviewed_evidence_hash: str = ""
+    current_evidence_hash: str = ""
+    is_stale: bool = False
+    unresolved_warnings_count: int = 0
+    needs_review_count: int = 0
+    has_blocking_issues: bool = False
+    user_acknowledged: bool = False
+    acknowledgement_valid: bool = False
+    blocking_reasons: List[str] = Field(default_factory=list)
+    disclaimer: str = REVIEW_DISCLAIMER
+
+
+class ExportReviewContractResponse(BaseModel):
+    export_id: str
+    project_id: str
+    overall_status: ReviewStatus
+    any_blocked: bool
+    any_needs_review: bool
+    any_stale: bool
+    platforms: List[PlatformReviewContract] = Field(default_factory=list)
+    disclaimer: str = REVIEW_DISCLAIMER
+
+
+class SocialMetadataDraftResponse(BaseModel):
+    id: str
+    project_id: str
+    export_id: str
+    platform: MetadataPlatform
+    recommended: Dict[str, Any]
+    alternatives: List[MetadataVariant] = Field(default_factory=list)
+    current: Dict[str, Any]
+    active_variant_id: str
+    is_user_edited: bool
+    provider_name: Optional[str] = None
+    model_name: Optional[str] = None
+    generation_mode: str
+    evidence: ClipEvidenceBundle
+    validation: MetadataValidationResult
+    created_at: str
+    updated_at: str

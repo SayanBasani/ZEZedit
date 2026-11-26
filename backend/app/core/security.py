@@ -133,3 +133,4 @@ def safe_delete_directory(
 
     if resolved_target.exists() and resolved_target.is_dir():
         shutil.rmtree(resolved_target)
+

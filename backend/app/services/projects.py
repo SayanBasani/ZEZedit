@@ -178,10 +178,35 @@ class ProjectService:
                 message="Project deletion requires explicit confirmation parameter.",
                 status_code=400,
             )
-        self.get_project(project_id)
+        project = self.get_project(project_id)
+        storage_root = self.settings.storage_root.resolve()
+
         with sqlite_session(self.db_path) as conn:
-            # Query all media assets belonging to this project before deletion
             tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+
+            # Cancel active jobs associated with this project
+            if "jobs" in tables:
+                conn.execute(
+                    "UPDATE jobs SET status = 'cancelled', updated_at = ? WHERE project_id = ? AND status IN ('queued', 'running')",
+                    (datetime.now(timezone.utc).isoformat(), project_id),
+                )
+
+            # Clean up generated export video files belonging exclusively to this project
+            if "exports" in tables:
+                exports = conn.execute(
+                    "SELECT output_path FROM exports WHERE project_id = ?",
+                    (project_id,),
+                ).fetchall()
+                for exp in exports:
+                    if exp["output_path"]:
+                        ep = Path(exp["output_path"])
+                        try:
+                            if ep.exists() and ep.resolve().is_relative_to(storage_root):
+                                ep.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+
+            # Query all media assets belonging to this project before deletion
             stored_file_ids = set()
             if "media_assets" in tables:
                 assets = conn.execute(
@@ -209,15 +234,50 @@ class ProjectService:
                             (rem, now, sf_id),
                         )
                     else:
-                        sf = conn.execute("SELECT storage_path, is_external FROM stored_media_files WHERE id = ?", (sf_id,)).fetchone()
+                        sf = conn.execute(
+                            "SELECT storage_path, is_external FROM stored_media_files WHERE id = ?", (sf_id,)
+                        ).fetchone()
                         if sf and not sf["is_external"]:
                             p = Path(sf["storage_path"])
                             if p.is_file():
                                 try:
-                                    p.unlink(missing_ok=True)
+                                    if p.resolve().is_relative_to(storage_root):
+                                        p.unlink(missing_ok=True)
                                 except Exception:
                                     pass
                         conn.execute("DELETE FROM stored_media_files WHERE id = ?", (sf_id,))
+
+        # Clean up project directories inside storage root safely
+        from app.core.security import safe_delete_directory
+        try:
+            proj_dir = storage_root / "projects" / project_id
+            if proj_dir.is_dir():
+                safe_delete_directory(proj_dir, storage_root / "projects", storage_root)
+        except Exception:
+            pass
+
+    def bulk_delete_projects(self, project_ids: List[str], confirmation: bool = False) -> dict:
+        """Permanently delete multiple projects and their child assets."""
+        if not confirmation:
+            raise AppError(
+                code="CONFIRMATION_REQUIRED",
+                message="Bulk project deletion requires explicit confirmation parameter.",
+                status_code=400,
+            )
+        deleted: List[str] = []
+        failed: List[str] = []
+        for pid in project_ids:
+            try:
+                self.delete_project(pid, confirmation=True)
+                deleted.append(pid)
+            except Exception:
+                failed.append(pid)
+        return {
+            "deleted_project_ids": deleted,
+            "failed_project_ids": failed,
+            "total_deleted": len(deleted),
+        }
+
 
     def get_events(self, project_id: str, limit: int = 50) -> List[ProjectEventRecord]:
         """Fetch project activity event history."""

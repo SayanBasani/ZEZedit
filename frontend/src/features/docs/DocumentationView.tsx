@@ -3,9 +3,13 @@ import {
   BookOpen,
   ChevronRight,
   Clock,
+  Facebook,
+  Instagram,
   Lightbulb,
   Search,
+  Sparkles,
   Tag,
+  Youtube,
 } from 'lucide-react';
 import {
   fetchDocArticleDetail,
@@ -13,6 +17,7 @@ import {
   fetchDocCategories,
 } from '../../services/apiClient';
 import { DocArticle, DocArticleDetail, DocCategory } from '../../types/system';
+import { PlatformSetupGuideModal } from '../social/PlatformSetupGuideModal';
 
 export const DocumentationView: React.FC = () => {
   const [categories, setCategories] = useState<DocCategory[]>([]);
@@ -21,6 +26,7 @@ export const DocumentationView: React.FC = () => {
   const [selectedArticleId, setSelectedArticleId] = useState<string>('architecture-overview');
   const [articleDetail, setArticleDetail] = useState<DocArticleDetail | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [interactivePlatform, setInteractivePlatform] = useState<string | null>(null);
 
   useEffect(() => {
     const loadCategories = async () => {
@@ -184,6 +190,72 @@ export const DocumentationView: React.FC = () => {
                 ))}
               </div>
 
+              {/* Interactive Guide Banner for Social Publishing */}
+              {articleDetail.category === 'social-publishing' && (
+                <div className="p-4 rounded-xl border border-indigo-500/30 bg-indigo-950/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="font-semibold text-xs text-indigo-300 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Interactive Setup Assistant & Checklist Available</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Walk through step-by-step developer account setup with one-click copy buttons and preflight verification.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {articleDetail.id === 'youtube-shorts-guide' && (
+                      <button
+                        onClick={() => setInteractivePlatform('youtube')}
+                        className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-sm"
+                      >
+                        <Youtube className="w-3.5 h-3.5" />
+                        <span>Launch YouTube Guide</span>
+                      </button>
+                    )}
+                    {articleDetail.id === 'instagram-reels-guide' && (
+                      <button
+                        onClick={() => setInteractivePlatform('instagram')}
+                        className="px-3 py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-sm"
+                      >
+                        <Instagram className="w-3.5 h-3.5" />
+                        <span>Launch Instagram Guide</span>
+                      </button>
+                    )}
+                    {articleDetail.id === 'facebook-reels-guide' && (
+                      <button
+                        onClick={() => setInteractivePlatform('facebook')}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-sm"
+                      >
+                        <Facebook className="w-3.5 h-3.5" />
+                        <span>Launch Facebook Guide</span>
+                      </button>
+                    )}
+                    {articleDetail.id === 'social-publishing-complete-guide' && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => setInteractivePlatform('youtube')}
+                          className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                        >
+                          YouTube
+                        </button>
+                        <button
+                          onClick={() => setInteractivePlatform('instagram')}
+                          className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                        >
+                          Instagram
+                        </button>
+                        <button
+                          onClick={() => setInteractivePlatform('facebook')}
+                          className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                        >
+                          Facebook
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Article Content Rendered */}
               <div className="prose prose-invert prose-slate max-w-none text-text-secondary text-sm leading-relaxed space-y-4">
                 {articleDetail.markdown_content.split('\n\n').map((block, idx) => {
@@ -247,6 +319,16 @@ export const DocumentationView: React.FC = () => {
             </div>
           ) : (
             <div className="py-16 text-center text-text-muted">Select an article to view instructions.</div>
+          )}
+          {interactivePlatform && (
+            <PlatformSetupGuideModal
+              platformId={interactivePlatform}
+              onClose={() => setInteractivePlatform(null)}
+              onOpenDeveloperSettings={() => {
+                setInteractivePlatform(null);
+                window.location.href = '/social/settings';
+              }}
+            />
           )}
         </div>
       </div>

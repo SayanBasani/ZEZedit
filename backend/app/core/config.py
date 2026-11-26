@@ -55,6 +55,18 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    # Isolated Social Publishing subsystem configuration (disabled by default)
+    social_publishing_enabled: bool = False
+    social_encryption_key: str = ""
+    social_public_base_url: str = "http://127.0.0.1:8000"
+    social_frontend_base_url: str = "http://127.0.0.1:5173"
+    social_google_client_id: str = ""
+    social_google_client_secret: str = ""
+    social_meta_app_id: str = ""
+    social_meta_app_secret: str = ""
+    social_instagram_app_id: str = ""
+    social_instagram_app_secret: str = ""
+
     @property
     def cors_origin_list(self) -> List[str]:
         """Return trimmed list of permitted CORS origins."""

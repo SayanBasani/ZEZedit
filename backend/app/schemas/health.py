@@ -62,6 +62,7 @@ class HealthResponse(BaseModel):
     dispatcher_initialized: bool = True
     frontend_build_available: bool = False
     whisper_available: bool = True
+    social_publishing_enabled: bool = False
 
 
 class SystemInfoResponse(BaseModel):

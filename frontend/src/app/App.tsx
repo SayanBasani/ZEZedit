@@ -7,10 +7,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Film,
+  Key,
   LayoutDashboard,
   Menu,
   Moon,
   Settings as SettingsIcon,
+  Share2,
   Shield,
   Sparkles,
   Sun,
@@ -28,6 +30,7 @@ import { AIProviderManager } from '../features/providers/AIProviderManager';
 import { DocumentationView } from '../features/docs/DocumentationView';
 import { ShortVideoGeneratorLibrary } from '../features/videos/ShortVideoGeneratorLibrary';
 import { VideoEditDashboard } from '../features/videos/VideoEditDashboard';
+import { SocialAccountsPage, SocialConfigurationCenter } from '../features/social';
 import { TimelineEditor } from '../features/timeline/TimelineEditor';
 import {
   fetchHealth,
@@ -56,6 +59,8 @@ export type NavSection =
   | 'docs'
   | 'characters'
   | 'exports'
+  | 'social-accounts'
+  | 'social-settings'
   | 'settings'
   | 'diagnostics';
 
@@ -149,6 +154,8 @@ export const App: React.FC = () => {
       else if (path === '/timeline') setActiveTab('timeline');
       else if (path === '/processes' || path === '/queue') setActiveTab('queue');
       else if (path === '/ai-providers') setActiveTab('ai-providers');
+      else if (path === '/social/accounts') setActiveTab('social-accounts');
+      else if (path === '/social/settings') setActiveTab('social-settings');
       else if (path === '/settings') setActiveTab('settings');
       else if (path === '/' || path === '/dashboard') setActiveTab('dashboard');
     };
@@ -334,6 +341,33 @@ export const App: React.FC = () => {
             }}
           />
 
+          {Boolean(health?.social_publishing_enabled) && (
+            <>
+              <SidebarNavButton
+                active={activeTab === 'social-accounts'}
+                collapsed={sidebarCollapsed}
+                icon={<Share2 className="w-4 h-4" />}
+                label="Social Accounts"
+                onClick={() => {
+                  setActiveTab('social-accounts');
+                  window.history.pushState(null, '', '/social/accounts');
+                  setMobileMenuOpen(false);
+                }}
+              />
+              <SidebarNavButton
+                active={activeTab === 'social-settings'}
+                collapsed={sidebarCollapsed}
+                icon={<Key className="w-4 h-4" />}
+                label="Social Config"
+                onClick={() => {
+                  setActiveTab('social-settings');
+                  window.history.pushState(null, '', '/social/settings');
+                  setMobileMenuOpen(false);
+                }}
+              />
+            </>
+          )}
+
           {/* 5. System & Settings */}
           <div className="pt-2.5 pb-0.5">
             {!sidebarCollapsed && (
@@ -435,6 +469,10 @@ export const App: React.FC = () => {
                 ? 'AI Provider Manager'
                 : activeTab === 'docs'
                 ? 'Studio Documentation'
+                : activeTab === 'social-accounts'
+                ? 'Social Accounts Center'
+                : activeTab === 'social-settings'
+                ? 'Social Platform Configuration Center'
                 : activeTab === 'settings'
                 ? 'Studio Settings'
                 : 'Diagnostics & Health'}
@@ -527,6 +565,7 @@ export const App: React.FC = () => {
               <VideoEditDashboard
                 assetId={studioAssetId || selectedMediaAsset?.id || projectMedia[0]?.id || ''}
                 projectId={selectedMediaAsset?.project_id || 'default'}
+                socialPublishingEnabled={Boolean(health?.social_publishing_enabled)}
                 onBack={() => {
                   setActiveTab('videos');
                   window.history.pushState(null, '', '/videos');
@@ -569,6 +608,29 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'ai-providers' && <AIProviderManager />}
+
+          {activeTab === 'social-accounts' && (
+            <SocialAccountsPage
+              onNavigateToSettings={() => {
+                setActiveTab('social-settings');
+                window.history.pushState(null, '', '/social/settings');
+              }}
+              onNavigateToDocs={() => {
+                setActiveTab('docs');
+                window.history.pushState(null, '', '/docs');
+              }}
+            />
+          )}
+
+          {activeTab === 'social-settings' && (
+            <SocialConfigurationCenter
+              socialPublishingEnabled={Boolean(health?.social_publishing_enabled)}
+              onNavigateToAccounts={() => {
+                setActiveTab('social-accounts');
+                window.history.pushState(null, '', '/social/accounts');
+              }}
+            />
+          )}
 
           {activeTab === 'docs' && <DocumentationView />}
 

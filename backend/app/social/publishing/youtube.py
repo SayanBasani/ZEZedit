@@ -1,0 +1,470 @@
+"""Official YouTube Data API v3 resumable upload & processing-status connector.
+
+References (verified 2026-11-25):
+- https://developers.google.com/youtube/data/reference/rest/v3/videos/insert
+- https://developers.google.com/youtube/data/guides/uploading_a_video
+- https://developers.google.com/youtube/data/guides/implementation/videos
+"""
+
+import time
+from typing import Optional
+
+import httpx
+
+from app.social.publishing.base import (
+    ProgressCallback,
+    PublishContext,
+    PublishExecutionResult,
+    PublishingConnector,
+    StatusSyncResult,
+    classify_http_failure,
+)
+from app.social.publishing.errors import PublishingPlatformError
+
+YOUTUBE_UPLOAD_INIT_URL = (
+    "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
+)
+YOUTUBE_VIDEOS_LIST_URL = "https://www.googleapis.com/youtube/v3/videos"
+YOUTUBE_REQUIRED_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+ALLOWED_PRIVACY_VALUES = {"public", "unlisted", "private"}
+
+
+class YouTubePublishingConnector(PublishingConnector):
+    platform_id = "youtube"
+
+    def validate_capabilities(self, ctx: PublishContext) -> None:
+        if not ctx.account_external_id:
+            raise PublishingPlatformError(
+                category="account_ineligible",
+                code="YT_CHANNEL_ID_MISSING",
+                message="Connected YouTube account is missing a channel ID. Please reconnect your channel.",
+                retry_strategy="manual_intervention_required",
+            )
+        if ctx.scopes and YOUTUBE_REQUIRED_SCOPE not in ctx.scopes and "https://www.googleapis.com/auth/youtube" not in ctx.scopes:
+            raise PublishingPlatformError(
+                category="permission_denied",
+                code="YT_UPLOAD_SCOPE_MISSING",
+                message="YouTube upload permission (youtube.upload scope) is missing. Reconnect and grant upload access.",
+                retry_strategy="manual_intervention_required",
+            )
+
+    def validate_metadata(self, ctx: PublishContext) -> None:
+        title = str(ctx.metadata.get("title") or "").strip()
+        if not title:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_TITLE_REQUIRED",
+                message="YouTube Shorts requires a non-empty title.",
+                retry_strategy="permanent_failure",
+            )
+        if len(title) > 100:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_TITLE_TOO_LONG",
+                message=f"YouTube title exceeds 100 characters ({len(title)} chars).",
+                retry_strategy="permanent_failure",
+            )
+        if "<" in title or ">" in title:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_TITLE_INVALID_CHARS",
+                message="YouTube title cannot contain '<' or '>' characters.",
+                retry_strategy="permanent_failure",
+            )
+
+        desc = str(ctx.metadata.get("description") or "").strip()
+        if len(desc) > 5000:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_DESCRIPTION_TOO_LONG",
+                message=f"YouTube description exceeds 5,000 characters ({len(desc)} chars).",
+                retry_strategy="permanent_failure",
+            )
+        try:
+            desc.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_DESCRIPTION_INVALID_UTF8",
+                message=f"YouTube description contains invalid UTF-8 bytes: {exc}",
+                retry_strategy="permanent_failure",
+            ) from exc
+
+        # Validate video search tags combined 500-character budget
+        raw_tags = ctx.metadata.get("tags")
+        if raw_tags is None:
+            raw_tags = ctx.metadata.get("hashtags") or []
+        if isinstance(raw_tags, str):
+            tags_list = [p.strip() for p in raw_tags.split(",") if p.strip()]
+        elif isinstance(raw_tags, list):
+            tags_list = [str(p).strip() for p in raw_tags if str(p).strip()]
+        else:
+            tags_list = []
+        tags_total_chars = sum(len(t.lstrip("#")) for t in tags_list)
+        if tags_total_chars > 500:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_TAGS_BUDGET_EXCEEDED",
+                message=f"Combined YouTube tags ({tags_total_chars} chars) exceed 500-character budget.",
+                retry_strategy="permanent_failure",
+            )
+
+        if ctx.privacy_status not in ALLOWED_PRIVACY_VALUES:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_INVALID_PRIVACY",
+                message=f"Unsupported YouTube privacy status '{ctx.privacy_status}'.",
+                retry_strategy="permanent_failure",
+            )
+
+    def init_upload(self, ctx: PublishContext) -> str:
+        if ctx.remote_session_id:
+            return ctx.remote_session_id
+
+        title = str(ctx.metadata.get("title") or "").strip()
+        desc = str(ctx.metadata.get("description") or "").strip()
+
+        # Extract video tags: use explicit tags first; preserve search tags without #; no silent truncation
+        raw_tags = ctx.metadata.get("tags")
+        if raw_tags is None:
+            raw_tags = ctx.metadata.get("hashtags") or []
+        if isinstance(raw_tags, str):
+            tags_list = [p.strip() for p in raw_tags.split(",") if p.strip()]
+        elif isinstance(raw_tags, list):
+            tags_list = [str(p).strip() for p in raw_tags if str(p).strip()]
+        else:
+            tags_list = []
+        tags = [t.lstrip("#") for t in tags_list if t.lstrip("#")]
+
+        payload = {
+            "snippet": {
+                "title": title,
+                "description": desc,
+                "tags": tags,
+                "categoryId": "22",
+            },
+            "status": {
+                "privacyStatus": ctx.privacy_status,
+                "selfDeclaredMadeForKids": False,
+            },
+        }
+        headers = {
+            "Authorization": f"Bearer {ctx.access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Length": str(ctx.file_size_bytes),
+            "X-Upload-Content-Type": "video/mp4",
+        }
+
+        client = self._client()
+        try:
+            resp = client.post(YOUTUBE_UPLOAD_INIT_URL, json=payload, headers=headers)
+        except httpx.TimeoutException as exc:
+            raise PublishingPlatformError(
+                category="network_error",
+                code="YT_INIT_TIMEOUT",
+                message="YouTube resumable upload initialization timed out.",
+                retry_strategy="safe_automatic_retry",
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise PublishingPlatformError(
+                category="network_error",
+                code="YT_INIT_NETWORK_ERROR",
+                message=f"Network error initializing YouTube upload: {type(exc).__name__}",
+                retry_strategy="safe_automatic_retry",
+            ) from exc
+        finally:
+            self._close_if_owned(client)
+
+        if resp.status_code not in (200, 201):
+            raise classify_http_failure(platform="youtube", status_code=resp.status_code, body_text=resp.text)
+
+        location = resp.headers.get("Location") or resp.headers.get("location")
+        if not location:
+            raise PublishingPlatformError(
+                category="platform_unavailable",
+                code="YT_MISSING_UPLOAD_LOCATION",
+                message="YouTube did not return a resumable upload Location URI.",
+                retry_strategy="safe_automatic_retry",
+            )
+        return location
+
+    def execute_upload(
+        self,
+        ctx: PublishContext,
+        session_id: str,
+        progress_cb: Optional[ProgressCallback] = None,
+    ) -> str:
+        if ctx.remote_media_id:
+            return ctx.remote_media_id
+
+        total = ctx.file_size_bytes
+        chunk_size = max(256 * 1024, ctx.chunk_size_bytes)
+        offset = 0
+        video_id: Optional[str] = None
+
+        client = self._client()
+        try:
+            with open(ctx.video_file, "rb") as fh:
+                while offset < total:
+                    chunk = fh.read(chunk_size)
+                    if not chunk:
+                        break
+                    end = offset + len(chunk) - 1
+                    is_final = (end + 1) >= total
+                    headers = {
+                        "Content-Length": str(len(chunk)),
+                        "Content-Range": f"bytes {offset}-{end}/{total}",
+                        "Content-Type": "video/mp4",
+                    }
+                    try:
+                        resp = client.put(session_id, content=chunk, headers=headers)
+                    except httpx.TimeoutException as exc:
+                        if is_final:
+                            raise PublishingPlatformError(
+                                category="outcome_unknown",
+                                code="YT_FINAL_CHUNK_TIMEOUT",
+                                message="YouTube upload timed out on the final chunk; remote video may already be created.",
+                                retry_strategy="reconcile_remote_status_first",
+                                remote_session_id=session_id,
+                            ) from exc
+                        raise PublishingPlatformError(
+                            category="upload_interrupted",
+                            code="YT_CHUNK_TIMEOUT",
+                            message="YouTube upload chunk timed out; session can be resumed.",
+                            retry_strategy="resume_upload",
+                            remote_session_id=session_id,
+                        ) from exc
+                    except httpx.HTTPError as exc:
+                        raise PublishingPlatformError(
+                            category="upload_interrupted",
+                            code="YT_UPLOAD_NETWORK_ERROR",
+                            message=f"Network error during YouTube upload: {type(exc).__name__}",
+                            retry_strategy="resume_upload",
+                            remote_session_id=session_id,
+                        ) from exc
+
+                    if resp.status_code == 308:
+                        offset = end + 1
+                        if progress_cb:
+                            pct = round((offset / total) * 100.0, 1) if total > 0 else None
+                            progress_cb(offset, total, pct, "uploading")
+                        continue
+                    elif resp.status_code in (200, 201):
+                        offset = end + 1
+                        if progress_cb:
+                            progress_cb(offset, total, 100.0, "uploading")
+                        try:
+                            data = resp.json()
+                            video_id = data.get("id")
+                        except Exception:
+                            video_id = None
+                        break
+                    else:
+                        raise classify_http_failure(
+                            platform="youtube",
+                            status_code=resp.status_code,
+                            body_text=resp.text,
+                            during_final_commit=is_final,
+                            remote_session_id=session_id,
+                        )
+        finally:
+            self._close_if_owned(client)
+
+        if not video_id:
+            raise PublishingPlatformError(
+                category="outcome_unknown",
+                code="YT_MISSING_VIDEO_ID",
+                message="YouTube upload completed without a confirmed video ID.",
+                retry_strategy="reconcile_remote_status_first",
+                remote_session_id=session_id,
+            )
+        return video_id
+
+    def complete_publication(
+        self,
+        ctx: PublishContext,
+        session_id: str,
+        media_id: str,
+        progress_cb: Optional[ProgressCallback] = None,
+    ) -> PublishExecutionResult:
+        """Poll YouTube `videos.list` `processingDetails,status` to confirm transcoding succeeded."""
+        client = self._client()
+        last_proc = "processing"
+        try:
+            for attempt in range(ctx.max_poll_attempts):
+                if attempt > 0 and ctx.poll_interval_seconds > 0:
+                    time.sleep(ctx.poll_interval_seconds)
+                try:
+                    resp = client.get(
+                        YOUTUBE_VIDEOS_LIST_URL,
+                        params={"id": media_id, "part": "processingDetails,status"},
+                        headers={"Authorization": f"Bearer {ctx.access_token}"},
+                    )
+                except httpx.HTTPError as exc:
+                    raise PublishingPlatformError(
+                        category="outcome_unknown",
+                        code="YT_STATUS_POLL_ERROR",
+                        message=f"YouTube upload succeeded (id={media_id}), but status polling failed: {type(exc).__name__}",
+                        retry_strategy="reconcile_remote_status_first",
+                        remote_session_id=session_id,
+                        remote_media_id=media_id,
+                    ) from exc
+
+                if resp.status_code != 200:
+                    raise classify_http_failure(
+                        platform="youtube",
+                        status_code=resp.status_code,
+                        body_text=resp.text,
+                        during_final_commit=True,
+                        remote_session_id=session_id,
+                        remote_media_id=media_id,
+                    )
+
+                items = resp.json().get("items") or []
+                if not items:
+                    continue
+                item = items[0]
+                proc = item.get("processingDetails") or {}
+                status_obj = item.get("status") or {}
+                proc_status = proc.get("processingStatus") or "processing"
+                upload_status = status_obj.get("uploadStatus") or "uploaded"
+                last_proc = proc_status
+
+                if progress_cb:
+                    progress_cb(ctx.file_size_bytes, ctx.file_size_bytes, None, "processing")
+
+                if proc_status == "succeeded" or upload_status == "processed":
+                    return PublishExecutionResult(
+                        status="published",
+                        remote_session_id=session_id,
+                        remote_media_id=media_id,
+                        remote_publication_id=media_id,
+                        published_url=f"https://www.youtube.com/watch?v={media_id}",
+                        processing_state="succeeded",
+                    )
+                if proc_status in ("failed", "terminated") or upload_status in ("failed", "rejected"):
+                    reason = proc.get("processingFailureReason") or status_obj.get("rejectionReason") or proc_status
+                    raise PublishingPlatformError(
+                        category="processing_failed",
+                        code="YT_PROCESSING_FAILED",
+                        message=f"YouTube rejected or failed to process the video ({reason}).",
+                        retry_strategy="permanent_failure",
+                        remote_session_id=session_id,
+                        remote_media_id=media_id,
+                    )
+        finally:
+            self._close_if_owned(client)
+
+        # Timed out polling while upload already succeeded -> outcome_unknown (reconcile later)
+        return PublishExecutionResult(
+            status="outcome_unknown",
+            remote_session_id=session_id,
+            remote_media_id=media_id,
+            remote_publication_id=None,
+            published_url=None,
+            processing_state=last_proc,
+        )
+
+    def reconcile_status(self, ctx: PublishContext) -> Optional[PublishExecutionResult]:
+        if not ctx.remote_media_id:
+            return None
+        return self.complete_publication(ctx, ctx.remote_session_id or "", ctx.remote_media_id)
+
+    def get_remote_status(self, ctx: PublishContext) -> StatusSyncResult:
+        if not ctx.remote_media_id:
+            return StatusSyncResult(
+                remote_processing_status="not_submitted",
+                remote_publication_status="not_published",
+                visibility_status="unknown",
+                remote_session_id=ctx.remote_session_id,
+            )
+        client = self._client()
+        try:
+            resp = client.get(
+                YOUTUBE_VIDEOS_LIST_URL,
+                params={"id": ctx.remote_media_id, "part": "snippet,status,processingDetails"},
+                headers={"Authorization": f"Bearer {ctx.access_token}"},
+            )
+            if resp.status_code == 404:
+                return StatusSyncResult(
+                    remote_processing_status="unknown",
+                    remote_publication_status="deleted",
+                    visibility_status="unknown",
+                    remote_media_id=ctx.remote_media_id,
+                )
+            if resp.status_code != 200:
+                err_detail = resp.text[:200]
+                return StatusSyncResult(
+                    remote_processing_status="unknown",
+                    remote_publication_status="unknown",
+                    visibility_status="unknown",
+                    remote_media_id=ctx.remote_media_id,
+                    sync_error=f"HTTP {resp.status_code}: {err_detail}",
+                )
+            items = resp.json().get("items") or []
+            if not items:
+                return StatusSyncResult(
+                    remote_processing_status="unknown",
+                    remote_publication_status="not_published",
+                    visibility_status="unknown",
+                    remote_media_id=ctx.remote_media_id,
+                    sync_error="Video ID not found in YouTube account",
+                )
+            item = items[0]
+            proc = item.get("processingDetails") or {}
+            st = item.get("status") or {}
+            proc_status_raw = str(proc.get("processingStatus") or "").lower()
+            upload_status_raw = str(st.get("uploadStatus") or "").lower()
+            privacy_raw = str(st.get("privacyStatus") or "").lower()
+
+            if proc_status_raw == "succeeded" or upload_status_raw == "processed":
+                remote_proc = "processed"
+            elif proc_status_raw in ("processing", "") and upload_status_raw in ("uploaded", ""):
+                remote_proc = "processing"
+            elif proc_status_raw in ("failed", "terminated") or upload_status_raw in ("failed", "rejected"):
+                remote_proc = "processing_failed"
+            else:
+                remote_proc = "processing"
+
+            if upload_status_raw == "rejected":
+                remote_pub = "rejected"
+            elif upload_status_raw == "deleted":
+                remote_pub = "deleted"
+            elif remote_proc == "processed" or upload_status_raw == "processed":
+                remote_pub = "published"
+            elif upload_status_raw in ("uploaded",):
+                remote_pub = "not_published"
+            else:
+                remote_pub = "published" if remote_proc == "processed" else "not_published"
+
+            if privacy_raw in ("private", "unlisted", "public"):
+                vis = privacy_raw
+            else:
+                vis = "unknown"
+
+            pub_url = f"https://www.youtube.com/watch?v={ctx.remote_media_id}"
+            return StatusSyncResult(
+                remote_processing_status=remote_proc,
+                remote_publication_status=remote_pub,
+                visibility_status=vis,
+                remote_session_id=ctx.remote_session_id,
+                remote_media_id=ctx.remote_media_id,
+                remote_publication_id=ctx.remote_media_id,
+                published_url=pub_url,
+                details={
+                    "processingStatus": proc_status_raw,
+                    "uploadStatus": upload_status_raw,
+                    "privacyStatus": privacy_raw,
+                },
+            )
+        except Exception as exc:
+            return StatusSyncResult(
+                remote_processing_status="unknown",
+                remote_publication_status="unknown",
+                visibility_status="unknown",
+                remote_media_id=ctx.remote_media_id,
+                sync_error=f"Network error querying YouTube API: {type(exc).__name__}",
+            )
+        finally:
+            self._close_if_owned(client)
+
