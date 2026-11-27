@@ -23,8 +23,9 @@ npm-debug.log*
 
 # Environment & Secrets
 .env
-.env.local
-.env.*.local
+.env.*
+.env *
+!.env.example
 
 # Storage, Databases, Generated Media, Caches & Logs (Keep out of Git)
 storage/
