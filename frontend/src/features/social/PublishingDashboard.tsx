@@ -460,6 +460,39 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                   </div>
                 </div>
 
+                {job.platform === 'youtube' &&
+                  job.visibility_status &&
+                  job.visibility_status !== 'unknown' &&
+                  job.privacy_status &&
+                  job.visibility_status !== job.privacy_status && (
+                    <div className="p-2 rounded bg-amber-950/60 border border-amber-700/60 text-amber-200 text-[11px] flex items-start gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">
+                          Privacy mismatch detected: requested &quot;{job.privacy_status}&quot;, but YouTube reports &quot;{job.visibility_status}&quot;.
+                        </p>
+                        <p className="text-[10px] text-amber-300/90 mt-0.5">
+                          Unverified Google Cloud Testing apps restrict uploads to private, or the remote video was changed in YouTube Studio. Verify visibility in YouTube Studio before sharing.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                {job.status === 'requires_user_action' &&
+                  (job.error_code?.includes('AUTH') ||
+                    job.error_code?.includes('TOKEN') ||
+                    job.error_code?.includes('SCOPE')) && (
+                    <div className="p-2 rounded bg-indigo-950/50 border border-indigo-700/50 text-indigo-200 text-[11px] flex items-start gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">YouTube account reconnection required</p>
+                        <p className="text-[10px] text-indigo-300 mt-0.5">
+                          Open <strong>Social Accounts</strong> in the sidebar and click <strong>Reconnect</strong> on your YouTube channel, then retry this job.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                 {job.last_synced_at && (
                   <div
                     data-testid="last-synced-at"

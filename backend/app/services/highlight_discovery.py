@@ -1,8 +1,10 @@
 """AI Highlight Discovery, Contextual Clip Selection, Multimodal Scoring & Persistent Novelty Engine."""
 
+import bisect
 import json
 import logging
 import sqlite3
+import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -138,6 +140,30 @@ DIRECTION_WEIGHTS: Dict[str, Dict[str, float]] = {
 }
 
 # 7-dimension multimodal signal default weights per creative direction (sum to 1.0)
+_HOOK_KEYWORDS = (
+    "why", "how", "what", "secret", "never", "always", "best", "truth",
+    "discover", "important", "stop", "listen", "imagine", "watch",
+    "breakthrough", "shocking",
+)
+_DRAMATIC_KEYWORDS = (
+    "incredible", "amazing", "worst", "fear", "love", "breakthrough",
+    "danger", "secret", "never", "realized", "hate", "pain", "surprising",
+    "crazy", "unbelievable",
+)
+_HUMOR_KEYWORDS = (
+    "laugh", "funny", "joke", "kidding", "hilarious", "crazy", "ridiculous",
+    "haha", "chuckle", "smile", "mess", "silly", "fool", "prank", "mad", "weird",
+    "fun", "entertaining", "teasing",
+)
+_EDUCATIONAL_KEYWORDS = (
+    "why", "how", "because", "step", "learn", "understand", "reason",
+    "guide", "means", "remember", "definition", "technique", "process",
+    "result", "formula", "important", "fact", "study", "analysis",
+)
+_PRONOUN_STARTS = frozenset(("he", "she", "they", "this", "that", "it"))
+_CONJ_STARTS = frozenset(("and", "so", "but", "because", "or", "then"))
+_PENALTY_PRONOUNS = frozenset(("he", "she", "they", "this", "that"))
+
 DEFAULT_SIGNAL_WEIGHTS: Dict[str, Dict[str, float]] = {
     "best_overall": {
         "speech_interest": 0.20,
@@ -726,8 +752,17 @@ class HighlightDiscoveryEngine:
                 pass
 
         # 5. Score and apply natural boundary snapping to each candidate
+        temporal_index = self._build_temporal_index(
+            words=all_words,
+            segments=segments,
+            turns=turns,
+            scenes=scenes,
+            observations=observations,
+        )
         scored_candidates: List[GeneratedCandidate] = []
-        for cand in raw_candidates:
+        total_cands = len(raw_candidates)
+        last_heartbeat = time.monotonic()
+        for idx, cand in enumerate(raw_candidates):
             scored = self._score_candidate(
                 cand=cand,
                 segments=segments,
@@ -742,8 +777,20 @@ class HighlightDiscoveryEngine:
                 creative_direction=creative_direction,
                 generation_run_id=generation_run_id,
                 custom_weights=custom_weights,
+                temporal_index=temporal_index,
             )
             scored_candidates.append(scored)
+            if job_id and (idx % 500 == 0 or (time.monotonic() - last_heartbeat) >= 5.0):
+                last_heartbeat = time.monotonic()
+                try:
+                    pct = 60.0 + min(14.0, (idx / max(1, total_cands)) * 14.0)
+                    self.job_orchestrator.save_checkpoint(
+                        job_id=job_id,
+                        stage="evaluating_multimodal_signals",
+                        progress_pct=round(pct, 1),
+                    )
+                except Exception:
+                    pass
 
         if job_id:
             try:
@@ -1005,8 +1052,10 @@ class HighlightDiscoveryEngine:
                 sentence_windows.append((s_start, s_end, text))
 
             # Combine adjacent sentence windows into natural duration blocks
+            # For very long videos (>1500 segments), stride starting positions to avoid combinatorial explosion
             n_sent = len(sentence_windows)
-            for i in range(n_sent):
+            seg_step = max(1, n_sent // 1500) if n_sent > 1500 else 1
+            for i in range(0, n_sent, seg_step):
                 accum_start = sentence_windows[i][0]
                 accum_texts = [sentence_windows[i][2]]
                 for j in range(i + 1, min(i + 12, n_sent)):
@@ -1028,13 +1077,14 @@ class HighlightDiscoveryEngine:
                         break
 
         # Strategy D: Scene-aligned windows (for visual segments with or without speech)
+        turn_index = self._build_interval_index(turns) if turns else None
         for sc in scenes:
             sc_dur = sc["end_time"] - sc["start_time"]
             if min_duration <= sc_dur <= max_duration:
-                sc_turns = [
-                    t for t in turns
-                    if t["end_time"] >= sc["start_time"] and t["start_time"] <= sc["end_time"]
-                ]
+                if turn_index is not None:
+                    sc_turns = self._query_interval_index(turn_index, sc["start_time"], sc["end_time"])
+                else:
+                    sc_turns = []
                 text = " ".join(t["text"] for t in sc_turns) if sc_turns else "Visual scene segment"
                 candidates.append(
                     {
@@ -1067,6 +1117,79 @@ class HighlightDiscoveryEngine:
 
         return candidates
 
+    @staticmethod
+    def _build_interval_index(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[float], List[float]]:
+        """Build a sorted interval index with monotonic prefix max_end for O(log N + k) overlap queries."""
+        sorted_items = sorted(items, key=lambda x: x.get("start_time", 0.0))
+        starts: List[float] = []
+        prefix_max_end: List[float] = []
+        running_max = float("-inf")
+        for item in sorted_items:
+            starts.append(float(item.get("start_time", 0.0)))
+            end_val = float(item.get("end_time", 0.0))
+            if end_val > running_max:
+                running_max = end_val
+            prefix_max_end.append(running_max)
+        return sorted_items, starts, prefix_max_end
+
+    @staticmethod
+    def _query_interval_index(
+        index: Tuple[List[Dict[str, Any]], List[float], List[float]],
+        q_start: float,
+        q_end: float,
+    ) -> List[Dict[str, Any]]:
+        """Return all intervals overlapping [q_start, q_end] in O(log N + k) time."""
+        items, starts, prefix_max_end = index
+        if not items:
+            return []
+        lo = bisect.bisect_left(prefix_max_end, q_start)
+        hi = bisect.bisect_right(starts, q_end)
+        if lo >= hi:
+            return []
+        return [
+            items[idx]
+            for idx in range(lo, hi)
+            if items[idx].get("end_time", 0.0) >= q_start and items[idx].get("start_time", 0.0) <= q_end
+        ]
+
+    def _build_temporal_index(
+        self,
+        words: List[Dict[str, Any]],
+        segments: List[Dict[str, Any]],
+        turns: List[Dict[str, Any]],
+        scenes: List[Dict[str, Any]],
+        observations: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Precompute O(log N) binary-search indices for all temporal collections."""
+        words_by_start = sorted((w for w in words if "start" in w), key=lambda w: w["start"])
+        word_starts = [float(w["start"]) for w in words_by_start]
+        words_by_end = sorted((w for w in words if "end" in w), key=lambda w: w["end"])
+        word_ends = [float(w["end"]) for w in words_by_end]
+
+        scenes_sorted = sorted(scenes, key=lambda sc: sc.get("start_time", 0.0))
+        scene_starts = [float(sc.get("start_time", 0.0)) for sc in scenes_sorted]
+        scenes_by_end = sorted(scenes, key=lambda sc: sc.get("end_time", 0.0))
+        scene_ends = [float(sc.get("end_time", 0.0)) for sc in scenes_by_end]
+
+        obs_sorted = sorted(observations, key=lambda o: o.get("timestamp", 0.0))
+        obs_ts = [float(o.get("timestamp", 0.0)) for o in obs_sorted]
+
+        return {
+            "words_by_start": words_by_start,
+            "word_starts": word_starts,
+            "words_by_end": words_by_end,
+            "word_ends": word_ends,
+            "segments": self._build_interval_index(segments),
+            "turns": self._build_interval_index(turns),
+            "scenes": self._build_interval_index(scenes),
+            "scenes_sorted": scenes_sorted,
+            "scene_starts": scene_starts,
+            "scenes_by_end": scenes_by_end,
+            "scene_ends": scene_ends,
+            "obs_sorted": obs_sorted,
+            "obs_ts": obs_ts,
+        }
+
     def _snap_natural_boundaries(
         self,
         raw_start: float,
@@ -1077,6 +1200,7 @@ class HighlightDiscoveryEngine:
         media_duration: float,
         min_duration: float,
         max_duration: float,
+        temporal_index: Optional[Dict[str, Any]] = None,
     ) -> Tuple[float, float, float, List[str]]:
         """Natural boundary algorithm: snaps to sentence start, word boundaries, and scene cuts."""
         warnings: List[str] = []
@@ -1086,7 +1210,14 @@ class HighlightDiscoveryEngine:
         snapped_end = raw_end
 
         # 1. Start boundary snapping: Ensure word boundary alignment & breathing lead-in
-        words_in_window = [w for w in words if "start" in w and abs(w["start"] - raw_start) <= 2.0]
+        if temporal_index is not None:
+            w_starts = temporal_index["word_starts"]
+            w_list_s = temporal_index["words_by_start"]
+            lo = bisect.bisect_left(w_starts, raw_start - 2.0)
+            hi = bisect.bisect_right(w_starts, raw_start + 2.0)
+            words_in_window = w_list_s[lo:hi]
+        else:
+            words_in_window = [w for w in words if "start" in w and abs(w["start"] - raw_start) <= 2.0]
         if words_in_window:
             closest_word = min(words_in_window, key=lambda w: abs(w["start"] - raw_start))
             # Pad 0.15s before the word start so the consonant is not clipped
@@ -1095,14 +1226,32 @@ class HighlightDiscoveryEngine:
             snapped_start = max(0.0, raw_start - 0.25)
 
         # Check for preceding visual scene cut within 0.4s to prevent flash frames
-        for sc in scenes:
-            sc_start = sc["start_time"]
-            if 0.0 <= (snapped_start - sc_start) <= 0.45:
-                snapped_start = sc_start
-                break
+        if temporal_index is not None:
+            sc_starts = temporal_index["scene_starts"]
+            sc_list_s = temporal_index["scenes_sorted"]
+            lo = bisect.bisect_left(sc_starts, snapped_start - 0.45)
+            hi = bisect.bisect_right(sc_starts, snapped_start)
+            for idx in range(lo, hi):
+                sc_start = sc_list_s[idx]["start_time"]
+                if 0.0 <= (snapped_start - sc_start) <= 0.45:
+                    snapped_start = sc_start
+                    break
+        else:
+            for sc in scenes:
+                sc_start = sc["start_time"]
+                if 0.0 <= (snapped_start - sc_start) <= 0.45:
+                    snapped_start = sc_start
+                    break
 
         # 2. End boundary snapping: Snap to sentence closure or trailing silence
-        words_near_end = [w for w in words if "end" in w and abs(w["end"] - raw_end) <= 2.5]
+        if temporal_index is not None:
+            w_ends = temporal_index["word_ends"]
+            w_list_e = temporal_index["words_by_end"]
+            lo = bisect.bisect_left(w_ends, raw_end - 2.5)
+            hi = bisect.bisect_right(w_ends, raw_end + 2.5)
+            words_near_end = w_list_e[lo:hi]
+        else:
+            words_near_end = [w for w in words if "end" in w and abs(w["end"] - raw_end) <= 2.5]
         if words_near_end:
             punctuated_words = [
                 w for w in words_near_end
@@ -1118,11 +1267,22 @@ class HighlightDiscoveryEngine:
             snapped_end = min(media_duration, raw_end + 0.40)
 
         # Check for trailing visual scene cut within 0.5s after speech closure
-        for sc in scenes:
-            sc_end = sc["end_time"]
-            if 0.0 <= (sc_end - snapped_end) <= 0.50:
-                snapped_end = sc_end
-                break
+        if temporal_index is not None:
+            sc_ends = temporal_index["scene_ends"]
+            sc_list_e = temporal_index["scenes_by_end"]
+            lo = bisect.bisect_left(sc_ends, snapped_end)
+            hi = bisect.bisect_right(sc_ends, snapped_end + 0.50)
+            for idx in range(lo, hi):
+                sc_end = sc_list_e[idx]["end_time"]
+                if 0.0 <= (sc_end - snapped_end) <= 0.50:
+                    snapped_end = sc_end
+                    break
+        else:
+            for sc in scenes:
+                sc_end = sc["end_time"]
+                if 0.0 <= (sc_end - snapped_end) <= 0.50:
+                    snapped_end = sc_end
+                    break
 
         # Check duration bounds and enforce limits safely
         dur = snapped_end - snapped_start
@@ -1158,6 +1318,7 @@ class HighlightDiscoveryEngine:
         creative_direction: str,
         generation_run_id: str,
         custom_weights: Optional[Dict[str, float]] = None,
+        temporal_index: Optional[Dict[str, Any]] = None,
     ) -> GeneratedCandidate:
         """Context-aware boundary snapping, multimodal 7-dimension explainable scoring, and quality gates."""
         raw_start = cand["start_time"]
@@ -1173,27 +1334,38 @@ class HighlightDiscoveryEngine:
             media_duration=media_duration,
             min_duration=min_duration,
             max_duration=max_duration,
+            temporal_index=temporal_index,
         )
 
         duration = round(snapped_end - snapped_start, 3)
 
         # Extract text and evidence inside the clip
-        clip_turns = [
-            t for t in turns
-            if t["end_time"] >= snapped_start and t["start_time"] <= snapped_end
-        ]
-        clip_segments = [
-            s for s in segments
-            if s["end_time"] >= snapped_start and s["start_time"] <= snapped_end
-        ]
-        clip_scenes = [
-            sc for sc in scenes
-            if sc["end_time"] >= snapped_start and sc["start_time"] <= snapped_end
-        ]
-        clip_obs = [
-            o for o in observations
-            if snapped_start <= o["timestamp"] <= snapped_end
-        ]
+        if temporal_index is not None:
+            clip_turns = self._query_interval_index(temporal_index["turns"], snapped_start, snapped_end)
+            clip_segments = self._query_interval_index(temporal_index["segments"], snapped_start, snapped_end)
+            clip_scenes = self._query_interval_index(temporal_index["scenes"], snapped_start, snapped_end)
+            obs_ts = temporal_index["obs_ts"]
+            obs_sorted = temporal_index["obs_sorted"]
+            obs_lo = bisect.bisect_left(obs_ts, snapped_start)
+            obs_hi = bisect.bisect_right(obs_ts, snapped_end)
+            clip_obs = obs_sorted[obs_lo:obs_hi]
+        else:
+            clip_turns = [
+                t for t in turns
+                if t["end_time"] >= snapped_start and t["start_time"] <= snapped_end
+            ]
+            clip_segments = [
+                s for s in segments
+                if s["end_time"] >= snapped_start and s["start_time"] <= snapped_end
+            ]
+            clip_scenes = [
+                sc for sc in scenes
+                if sc["end_time"] >= snapped_start and sc["start_time"] <= snapped_end
+            ]
+            clip_obs = [
+                o for o in observations
+                if snapped_start <= o["timestamp"] <= snapped_end
+            ]
 
         text = " ".join(t["text"] for t in clip_turns).strip()
         if not text and clip_segments:
@@ -1204,25 +1376,16 @@ class HighlightDiscoveryEngine:
         lower_text = text.lower()
         words_in_text = lower_text.split()
         first_words = words_in_text[:3]
+        first_words_str = " ".join(first_words)
+        first_eight_has_q = any("?" in w for w in words_in_text[:8])
+        unique_word_count = len(set(words_in_text))
 
-        hook_keywords = (
-            "why", "how", "what", "secret", "never", "always", "best", "truth",
-            "discover", "important", "stop", "listen", "imagine", "watch",
-            "breakthrough", "shocking"
-        )
-        dramatic_keywords = (
-            "incredible", "amazing", "worst", "fear", "love", "breakthrough",
-            "danger", "secret", "never", "realized", "hate", "pain", "surprising",
-            "crazy", "unbelievable"
-        )
-        humor_keywords = (
-            "laugh", "funny", "joke", "kidding", "hilarious", "crazy", "ridiculous",
-            "haha", "chuckle", "smile", "mess", "silly", "fool", "prank", "mad", "weird",
-            "fun", "entertaining", "teasing"
-        )
+        hook_keywords = _HOOK_KEYWORDS
+        dramatic_keywords = _DRAMATIC_KEYWORDS
+        humor_keywords = _HUMOR_KEYWORDS
 
         # Evidence Availability Checks (No Fabricated Modalities)
-        speech_present = bool(text.strip())
+        speech_present = bool(words_in_text)
         audio_present = bool(
             audio_data is not None
             and bool(audio_data.get("has_audio", True))
@@ -1247,6 +1410,8 @@ class HighlightDiscoveryEngine:
         # 2. 7-Dimension Multimodal Scoring Model (P2.2)
         # Dimension 1: speech_interest (0 to 100)
         speakers = {t.get("speaker_label", "speaker") for t in clip_turns}
+        has_question = any(t.get("turn_type") == "question" for t in clip_turns)
+        has_exclamation = any(t.get("turn_type") == "exclamation" for t in clip_turns)
         word_count = len(words_in_text)
         wps = word_count / max(1.0, duration)
         if speech_present:
@@ -1255,7 +1420,7 @@ class HighlightDiscoveryEngine:
                 speech_raw += 25.0
             if len(clip_turns) >= 2:
                 speech_raw += 20.0
-            if any(t.get("turn_type") == "question" for t in clip_turns) or "?" in " ".join(words_in_text[:8]):
+            if has_question or first_eight_has_q:
                 speech_raw += 15.0
             if 1.8 <= wps <= 3.8:
                 speech_raw += 20.0
@@ -1269,9 +1434,9 @@ class HighlightDiscoveryEngine:
         emotional_raw = 20.0
         if any(w in lower_text for w in dramatic_keywords) or any(w in lower_text for w in humor_keywords):
             emotional_raw += 35.0
-        if any(t.get("turn_type") == "exclamation" for t in clip_turns) or "!" in text:
+        if has_exclamation or "!" in text:
             emotional_raw += 25.0
-        if any(t.get("turn_type") == "question" for t in clip_turns):
+        if has_question:
             emotional_raw += 15.0
         emotional_intensity = max(0.0, min(100.0, emotional_raw))
 
@@ -1306,21 +1471,23 @@ class HighlightDiscoveryEngine:
 
         # Dimension 5: context_completeness (0 to 100)
         context_raw = 40.0
-        starts_with_pronoun = any(w in first_words for w in ("he", "she", "they", "this", "that", "it"))
+        starts_with_pronoun = any(w in _PRONOUN_STARTS for w in first_words)
         if not starts_with_pronoun:
             context_raw += 25.0
-        starts_with_conj = any(w in first_words for w in ("and", "so", "but", "because", "or", "then"))
+        starts_with_conj = any(w in _CONJ_STARTS for w in first_words)
         if not starts_with_conj:
             context_raw += 20.0
-        if text.endswith((".", "!", "?")):
+        ends_with_punct = text.endswith((".", "!", "?"))
+        if ends_with_punct:
             context_raw += 15.0
         context_completeness = max(0.0, min(100.0, context_raw))
 
         # Dimension 6: narrative_coherence (0 to 100)
         narrative_raw = 35.0
-        if text.endswith((".", "!", "?")):
+        if ends_with_punct:
             narrative_raw += 30.0
-        if any(w in " ".join(first_words) for w in hook_keywords):
+        has_hook_kw = any(w in first_words_str for w in hook_keywords)
+        if has_hook_kw:
             narrative_raw += 20.0
         if 15.0 <= duration <= 60.0:
             narrative_raw += 15.0
@@ -1330,20 +1497,15 @@ class HighlightDiscoveryEngine:
         distinct_raw = 50.0
         if snapped_start > 5.0 and snapped_end < media_duration - 5.0:
             distinct_raw += 20.0
-        if len(set(words_in_text)) >= 10:
+        if unique_word_count >= 10:
             distinct_raw += 30.0
-        elif len(set(words_in_text)) >= 5:
+        elif unique_word_count >= 5:
             distinct_raw += 15.0
         distinctiveness = max(0.0, min(100.0, distinct_raw))
 
         # Direction-specific Boosts
         if creative_direction == "educational":
-            educational_keywords = (
-                "why", "how", "because", "step", "learn", "understand", "reason",
-                "guide", "means", "remember", "definition", "technique", "process",
-                "result", "formula", "important", "fact", "study", "analysis"
-            )
-            if any(w in lower_text for w in educational_keywords):
+            if any(w in lower_text for w in _EDUCATIONAL_KEYWORDS):
                 speech_interest = min(100.0, speech_interest + 25.0)
                 narrative_coherence = min(100.0, narrative_coherence + 20.0)
 
@@ -1354,7 +1516,7 @@ class HighlightDiscoveryEngine:
                 speech_interest = min(100.0, speech_interest + 20.0)
 
         elif creative_direction == "engaging_dialogue":
-            if len(speakers) >= 2 and any(t.get("turn_type") == "question" for t in clip_turns):
+            if len(speakers) >= 2 and has_question:
                 speech_interest = min(100.0, speech_interest + 30.0)
                 narrative_coherence = min(100.0, narrative_coherence + 15.0)
             elif len(speakers) >= 2:
@@ -1397,7 +1559,7 @@ class HighlightDiscoveryEngine:
 
         # Context-dependency penalty
         context_penalty = 0.0
-        if any(w in first_words for w in ("he", "she", "they", "this", "that")) and len(clip_turns) <= 1:
+        if any(w in _PENALTY_PRONOUNS for w in first_words) and len(clip_turns) <= 1:
             context_penalty = 5.0
             weighted_total = max(0.0, weighted_total - context_penalty)
 
@@ -1405,11 +1567,11 @@ class HighlightDiscoveryEngine:
 
         # Hook & Action components for backward compatibility
         hook_raw = 30.0
-        if any(w in " ".join(first_words) for w in hook_keywords):
+        if has_hook_kw:
             hook_raw += 35.0
-        if any(t.get("turn_type") == "question" for t in clip_turns[:1]):
+        if clip_turns and clip_turns[0].get("turn_type") == "question":
             hook_raw += 25.0
-        if "?" in " ".join(words_in_text[:8]):
+        if first_eight_has_q:
             hook_raw += 15.0
         if len(clip_scenes) >= 2:
             hook_raw += 10.0
@@ -1573,29 +1735,63 @@ class HighlightDiscoveryEngine:
         """Detect heavily overlapping candidate intervals (including full/substantial containment) and cluster alternative cuts."""
         candidates.sort(key=lambda c: c.score_breakdown.total_score, reverse=True)
         clustered: List[GeneratedCandidate] = []
+        bucket_size = 120.0
+        buckets: Dict[int, List[Tuple[int, float, float]]] = {}
 
         for cand in candidates:
-            matched_group_id = None
-            primary_id = None
+            c_start = cand.start_time
+            c_end = cand.end_time
+            c_dur = c_end - c_start
+            best_existing_idx: Optional[int] = None
 
-            for existing in clustered:
-                tiou, _, shorter_ratio = self._compute_temporal_overlap(
-                    cand.start_time, cand.end_time, existing.start_time, existing.end_time
-                )
-                if tiou >= overlap_threshold or shorter_ratio >= shorter_overlap_threshold:
-                    matched_group_id = existing.overlap_group_id or f"group_{existing.id}"
-                    existing.overlap_group_id = matched_group_id
-                    primary_id = existing.id
+            b_start = int(c_start // bucket_size)
+            b_end = int(c_end // bucket_size)
+            seen_ids = set()
+
+            for b in range(b_start - 1, b_end + 2):
+                bucket = buckets.get(b)
+                if not bucket:
+                    continue
+                for existing_idx, ex_start, ex_end in bucket:
+                    # Buckets append monotonically by cand_idx, so later entries cannot beat best_existing_idx.
+                    if best_existing_idx is not None and existing_idx >= best_existing_idx:
+                        break
+                    if existing_idx in seen_ids:
+                        continue
+                    seen_ids.add(existing_idx)
+
+                    inter_start = c_start if c_start > ex_start else ex_start
+                    inter_end = c_end if c_end < ex_end else ex_end
+                    if inter_end <= inter_start:
+                        continue
+                    inter = inter_end - inter_start
+                    ex_dur = ex_end - ex_start
+                    union = c_dur + ex_dur - inter
+                    tiou = (inter / union) if union > 0.0 else 0.0
+                    shorter = c_dur if c_dur < ex_dur else ex_dur
+                    shorter_ratio = (inter / shorter) if shorter > 0.0 else 0.0
+                    if tiou >= overlap_threshold or shorter_ratio >= shorter_overlap_threshold:
+                        best_existing_idx = existing_idx
+                        if existing_idx == 0:
+                            break
+                if best_existing_idx == 0:
                     break
 
-            if matched_group_id:
+            if best_existing_idx is not None:
+                existing = clustered[best_existing_idx]
+                matched_group_id = existing.overlap_group_id or f"group_{existing.id}"
+                existing.overlap_group_id = matched_group_id
                 cand.overlap_group_id = matched_group_id
-                cand.alternative_of_id = primary_id
+                cand.alternative_of_id = existing.id
                 if cand.gate_result.status == "recommended":
                     cand.gate_result.status = "needs_review"
-                    cand.gate_result.warnings.append(f"Alternative cut of candidate {primary_id}")
+                    cand.gate_result.warnings.append(f"Alternative cut of candidate {existing.id}")
 
+            cand_idx = len(clustered)
             clustered.append(cand)
+            entry = (cand_idx, c_start, c_end)
+            for b in range(b_start, b_end + 1):
+                buckets.setdefault(b, []).append(entry)
 
         return clustered
 

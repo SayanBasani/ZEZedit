@@ -187,6 +187,18 @@ class PublishStatusSynchronizer:
 
             sync_res: StatusSyncResult = connector.get_remote_status(ctx)
 
+            if (
+                job.platform == "youtube"
+                and not sync_res.sync_error
+                and sync_res.visibility_status in ("private", "unlisted", "public")
+                and job.privacy_status
+                and sync_res.visibility_status != job.privacy_status
+            ):
+                sync_res.sync_error = (
+                    f"Privacy mismatch: requested '{job.privacy_status}', "
+                    f"but YouTube reported '{sync_res.visibility_status}'."
+                )
+
             # Persist 4D status dimensions
             self.repo.update_job_sync_status(
                 job_id=job.id,

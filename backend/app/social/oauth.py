@@ -941,6 +941,7 @@ class SocialOAuthManager:
         *,
         owner_key: str = "default",
         http_client: Optional[httpx.Client] = None,
+        force: bool = False,
     ) -> None:
         """Validate stored account credentials and refresh expired tokens where supported."""
         key_bytes = self.config.get_master_key_bytes()
@@ -963,7 +964,7 @@ class SocialOAuthManager:
                 exp_dt = exp_dt.replace(tzinfo=timezone.utc)
             is_expired = now > exp_dt
 
-        if is_expired and row["platform"] == "youtube" and row["refresh_token_enc"]:
+        if (is_expired or force) and row["platform"] == "youtube" and row["refresh_token_enc"]:
             refresh_tok = self.cipher.decrypt(
                 row["refresh_token_enc"],
                 account_id=row["id"],
@@ -974,29 +975,67 @@ class SocialOAuthManager:
             client = http_client or httpx.Client(timeout=20.0)
             close_client = http_client is None
             try:
-                res = client.post(
-                    "https://oauth2.googleapis.com/token",
-                    data={
-                        "refresh_token": refresh_tok,
-                        "client_id": creds.client_id,
-                        "client_secret": creds.client_secret,
-                        "grant_type": "refresh_token",
-                    },
-                )
+                try:
+                    res = client.post(
+                        "https://oauth2.googleapis.com/token",
+                        data={
+                            "refresh_token": refresh_tok,
+                            "client_id": creds.client_id,
+                            "client_secret": creds.client_secret,
+                            "grant_type": "refresh_token",
+                        },
+                    )
+                except httpx.HTTPError as exc:
+                    raise AppError(
+                        code="TOKEN_REFRESH_TEMPORARY_ERROR",
+                        message=f"Temporary network error refreshing YouTube token ({type(exc).__name__}).",
+                        status_code=503,
+                    ) from exc
+
+                if res.status_code >= 500:
+                    raise AppError(
+                        code="TOKEN_REFRESH_TEMPORARY_ERROR",
+                        message=f"Google OAuth temporarily unavailable (HTTP {res.status_code}).",
+                        status_code=503,
+                    )
                 if res.status_code >= 400:
+                    err_code_str = ""
+                    try:
+                        err_code_str = str(res.json().get("error") or "").lower()
+                    except Exception:
+                        pass
+                    if "invalid_grant" in err_code_str or res.status_code in (400, 401):
+                        raise AppError(
+                            code="OAUTH_REAUTH_REQUIRED",
+                            message="YouTube authorization was revoked or expired; please reconnect your YouTube account.",
+                            status_code=401,
+                        )
                     raise AppError(
                         code="TOKEN_REFRESH_FAILED",
                         message="Google rejected token refresh; please reconnect your YouTube account.",
                         status_code=401,
                     )
+
                 tok = res.json()
-                new_access = tok.get("access_token", "")
+                new_access = str(tok.get("access_token") or "").strip()
+                if not new_access:
+                    raise AppError(
+                        code="TOKEN_REFRESH_INVALID_RESPONSE",
+                        message="Google refresh response did not include a valid access token.",
+                        status_code=502,
+                    )
                 new_exp = (now + timedelta(seconds=int(tok.get("expires_in", 3600)))).isoformat()
                 enc_new = self.cipher.encrypt(new_access, account_id=row["id"], platform="youtube", key_bytes=key_bytes)
+                new_refresh = str(tok.get("refresh_token") or "").strip()
+                enc_refresh = (
+                    self.cipher.encrypt(new_refresh, account_id=row["id"], platform="youtube", key_bytes=key_bytes)
+                    if new_refresh
+                    else row["refresh_token_enc"]
+                )
                 with sqlite_session(self.db_path) as conn:
                     conn.execute(
-                        "UPDATE social_accounts SET access_token_enc = ?, token_expires_at = ?, last_validated_at = ?, updated_at = ? WHERE id = ?",
-                        (enc_new, new_exp, now.isoformat(), now.isoformat(), row["id"]),
+                        "UPDATE social_accounts SET access_token_enc = ?, refresh_token_enc = ?, token_expires_at = ?, last_validated_at = ?, updated_at = ? WHERE id = ?",
+                        (enc_new, enc_refresh, new_exp, now.isoformat(), now.isoformat(), row["id"]),
                     )
                 return
             finally:

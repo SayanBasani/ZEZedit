@@ -28,6 +28,40 @@ REVIEW_DISCLAIMER = (
 )
 
 
+ParentRelationshipStatus = Literal["verified", "user_confirmed", "unknown", "unavailable"]
+
+
+class TagCandidateDetail(BaseModel):
+    text: str
+    category: str
+    source: str
+    relevance_score: float
+    confidence: ConfidenceLevel = "medium"
+    reason: str
+    is_spelling_variant: bool = False
+    included: bool = True
+
+
+class MetadataQualityIndicators(BaseModel):
+    """Transparent, measurable metadata quality indicators (never a ranking/virality prediction)."""
+
+    content_grounding: float = 0.0
+    entity_accuracy: float = 0.0
+    title_relevance: float = 0.0
+    description_factuality: float = 0.0
+    tag_relevance: float = 0.0
+    language_consistency: float = 0.0
+    parent_confidence: float = 0.0
+    api_validity: float = 0.0
+    overall_score: float = 0.0
+    missing_context: List[str] = Field(default_factory=list)
+    notes: List[str] = Field(default_factory=list)
+    disclaimer: str = (
+        "Quality indicators reflect evidence grounding and API validity only; "
+        "they do not predict YouTube search ranking, views, or virality."
+    )
+
+
 class ClipEvidenceBundle(BaseModel):
     """Clip-scoped factual evidence extracted from cached ZEZEdit analysis records."""
 
@@ -44,16 +78,30 @@ class ClipEvidenceBundle(BaseModel):
     candidate_description: Optional[str] = None
     highlight_reason: Optional[str] = None
     language: Optional[str] = None
+    spoken_language: Optional[str] = None
+    spoken_language_confidence: ConfidenceLevel = "uncertain"
+    is_short: bool = True
+    project_name: Optional[str] = None
+    source_media_filename: Optional[str] = None
+    source_media_duration: Optional[float] = None
+    parent_relationship_status: ParentRelationshipStatus = "unavailable"
+    parent_video_title: Optional[str] = None
+    parent_video_url: Optional[str] = None
+    parent_topic_terms: List[str] = Field(default_factory=list)
+    parent_entities: List[str] = Field(default_factory=list)
+    parent_relationship_reason: Optional[str] = None
     transcript_segments: List[Dict[str, Any]] = Field(default_factory=list)
     scene_descriptions: List[Dict[str, Any]] = Field(default_factory=list)
     detected_entities: List[str] = Field(default_factory=list)
     thumbnail_ref: Optional[str] = None
     missing_evidence: List[str] = Field(default_factory=list)
+    evidence_summary: Optional[str] = None
 
 
 class MetadataVariant(BaseModel):
     variant_id: str  # recommended | alt_1 | alt_2
     style_label: str
+    distinction_note: Optional[str] = None
     metadata: Dict[str, Any]
 
 
@@ -117,17 +165,22 @@ class MetadataGenerateRequest(BaseModel):
     tone: Optional[str] = Field(None, max_length=100)
     audience: Optional[str] = Field(None, max_length=150)
     publishing_context: Optional[str] = Field(None, max_length=500)
+    metadata_language: Optional[str] = Field(None, max_length=16)
+    parent_video_title: Optional[str] = Field(None, max_length=200)
+    parent_video_url: Optional[str] = Field(None, max_length=500)
+    locked_fields: List[str] = Field(default_factory=list)
     force_overwrite: bool = False
 
 
 class MetadataDraftUpdateRequest(BaseModel):
     project_id: str = Field(..., min_length=1)
     metadata: Dict[str, Any]
+    locked_fields: Optional[List[str]] = None
 
 
 class MetadataSelectVariantRequest(BaseModel):
     project_id: str = Field(..., min_length=1)
-    variant_id: Literal["recommended", "alt_1", "alt_2"]
+    variant_id: Literal["recommended", "alt_1", "alt_2", "alt_3"]
 
 
 class MetadataRegenerateRequest(BaseModel):
@@ -137,6 +190,10 @@ class MetadataRegenerateRequest(BaseModel):
     tone: Optional[str] = Field(None, max_length=100)
     audience: Optional[str] = Field(None, max_length=150)
     publishing_context: Optional[str] = Field(None, max_length=500)
+    metadata_language: Optional[str] = Field(None, max_length=16)
+    parent_video_title: Optional[str] = Field(None, max_length=200)
+    parent_video_url: Optional[str] = Field(None, max_length=500)
+    locked_fields: List[str] = Field(default_factory=list)
     force_overwrite: bool = False
 
 
@@ -195,7 +252,12 @@ class SocialMetadataDraftResponse(BaseModel):
     provider_name: Optional[str] = None
     model_name: Optional[str] = None
     generation_mode: str
+    generation_latency_ms: Optional[float] = None
+    locked_fields: List[str] = Field(default_factory=list)
+    quality_indicators: Optional[MetadataQualityIndicators] = None
+    tag_details: List[TagCandidateDetail] = Field(default_factory=list)
     evidence: ClipEvidenceBundle
     validation: MetadataValidationResult
+    grounding_summary: Optional[str] = None
     created_at: str
     updated_at: str

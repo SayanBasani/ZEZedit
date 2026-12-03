@@ -374,6 +374,10 @@ def start_highlight_discovery(
             "custom_weights": payload.custom_weights,
             "min_score": payload.min_score,
             "min_separation_seconds": payload.min_separation_seconds,
+            "use_ai_explanations": payload.use_ai_explanations,
+            "selected_scene_ids": payload.selected_scene_ids,
+            "excluded_scene_ids": payload.excluded_scene_ids,
+            "auto_render": payload.auto_render,
         },
     )
     if response is not None:
@@ -461,7 +465,11 @@ def start_highlight_discovery(
             job_orchestrator.fail_job(job.id, str(exc))
             raise
     else:
-        # Asynchronous background execution: job is queued and automatically dispatched
+        # Asynchronous background execution: dispatch immediately in background
+        try:
+            job_orchestrator.dispatch_queued_jobs()
+        except Exception as disp_err:
+            logger.warning("Immediate async dispatch for candidate_generation failed: %s", disp_err)
         return []
 
 

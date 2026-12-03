@@ -163,6 +163,7 @@ export interface DiscoverHighlightsOptions {
   generation_type?: 'initial' | 'generate_more';
   use_ai_explanations?: boolean;
   run_synchronously?: boolean;
+  auto_render?: boolean;
   selected_scene_ids?: string[];
   excluded_scene_ids?: string[];
   force_rediscovery?: boolean;

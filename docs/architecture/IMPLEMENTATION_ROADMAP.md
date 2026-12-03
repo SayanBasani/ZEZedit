@@ -191,3 +191,27 @@ flowchart LR
   - Run full test suite: $\ge 121$ Pytest tests, $\ge 88$ Vitest tests, TypeScript compile, Vite production build.
   - Run browser end-to-end verification walkthrough.
 - **Definition of Done:** Safe cleanup reclaims space without data loss, all automated tests pass with 100% rate, and application is fully verified.
+
+---
+
+### Planned Phase: Bulk Publishing & Scheduled Release (BP-01 – BP-10)
+- **Status:** Planned (Roadmap Integration — Not Yet Implemented)
+- **Objective:** Enable creators to select multiple generated videos/shorts, review per-video metadata, and publish immediately or schedule sequential releases via a crash-safe persistent local queue.
+- **Requirements Covered:** `BP-01` through `BP-10` in [MASTER_REQUIREMENTS.md](../MASTER_REQUIREMENTS.md#7-planned-feature-bulk-publishing--scheduled-release-roadmap--not-yet-implemented).
+- **Recommended Architecture:**
+  - **Persistent Queue (SQLite):** Forward-only migration adding `social_publish_batches` and `social_publish_queue_items` (storing UTC `scheduled_at`, interval config, per-item metadata snapshot, `remote_session_id`, `remote_media_id`, and explicit lifecycle state).
+  - **Backend Scheduler:** Lightweight in-process asyncio scheduler loop inside `backend/app/main.py` lifespan polling SQLite every 15s, respecting `BoundedSemaphore` upload concurrency and YouTube daily upload quota limits (`100 videos.insert/day` bucket).
+  - **Desktop & Restart Resilience:** On startup, recover interrupted `uploading` items into `outcome_unknown` / resumable state; apply documented overlap policy if a previous upload is still running when the next scheduled slot arrives; clearly inform users that scheduled uploads require the local ZEZEdit service to be running (no cloud proxy).
+- **Acceptance Criteria:** Verified with synthetic/generated test media (1, 10, 36, and 100 items), mixed valid/invalid batches, pause/resume, restart recovery, network loss, quota exhaustion, and DST/timezone edge cases without uploading 100 real videos.
+
+---
+
+### Context-Aware YouTube SEO Metadata Engine (`SEO-01` – `SEO-12`) — Implemented (`YT-06.2`)
+- **Status:** Implemented & Verified (`YT-06.2`, December 2, 2026)
+- **Objective:** Upgrade metadata generation to produce clip-grounded, parent-context-aware, multilingual (English, Bengali, Hindi) YouTube titles, descriptions, hashtags, and relevance-ranked tags with transparent quality scoring and strict API validation.
+- **Requirements Covered:** `SEO-01` through `SEO-12` in [MASTER_REQUIREMENTS.md](../MASTER_REQUIREMENTS.md#8-planned-feature-context-aware-youtube-seo-metadata-engine-roadmap--not-yet-implemented).
+- **Official YouTube Policy Guidance:** [YouTube Help — Add tags to your YouTube videos](https://support.google.com/youtube/answer/146402) — titles, thumbnails, and descriptions carry primary discovery weight; tags play a limited role (mainly common misspellings/entity variants); excessive description tags risk spam-policy violations.
+- **Recommended Architecture:**
+  - **Evidence & Parent Context Resolver:** Extend `EvidenceExtractor` to link verified parent/source media context (only via explicit asset/project lineage, never filename guessing) alongside visual scenes, transcript, and detected entities.
+  - **Multi-Stage Metadata & Tag Ranker:** Separate title alternatives, structured descriptions, limited description hashtags, and comma/quote-budget-aware API tag candidates (`SEO-03`–`SEO-08`) with field-level locking (`SEO-10`).
+  - **Benchmarking Harness (`SEO-12`):** Offline regression harness comparing baseline vs SEO engine across multilingual, parent-linked, and low-information benchmark clips before rollout.

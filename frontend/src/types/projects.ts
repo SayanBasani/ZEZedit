@@ -16,6 +16,38 @@ export interface ProjectListResponse {
   total: number;
 }
 
+export interface BulkDeleteProjectsResponse {
+  deleted_project_ids: string[];
+  failed_project_ids: string[];
+  failures: Array<{
+    project_id: string;
+    error_code?: string;
+    message: string;
+  }>;
+  preserved_shared_resources_count: number;
+  preserved_shared_files: string[];
+  files_removed_count: number;
+  cleanup_pending_count: number;
+  total_deleted: number;
+}
+
+export interface ProjectDeletionPreviewResponse {
+  selected_projects: Array<{
+    id: string;
+    name: string;
+    status: string;
+    created_at: string;
+  }>;
+  total_selected: number;
+  exclusive_exports_count: number;
+  exclusive_media_count: number;
+  shared_media_count: number;
+  shared_media_titles: string[];
+  active_jobs_count: number;
+  can_safely_delete: boolean;
+  warnings: string[];
+}
+
 export interface ProjectCreatePayload {
   name: string;
   description?: string;

@@ -30,7 +30,7 @@ PLATFORM_LIMITS: Dict[str, Dict[str, int]] = {
     },
 }
 
-_HASHTAG_RE = re.compile(r"^#[A-Za-z0-9_]{1,60}$")
+_HASHTAG_RE = re.compile(r"^#[A-Za-z0-9_\u0980-\u09FF\u0900-\u097F]{1,60}$")
 
 
 def normalize_hashtags(raw_tags: Any) -> List[str]:
@@ -56,6 +56,38 @@ def normalize_hashtags(raw_tags: Any) -> List[str]:
             seen.add(low)
             cleaned.append(tag)
     return cleaned
+
+
+def normalize_youtube_tags(raw_tags: Any) -> List[str]:
+    """Normalize YouTube tags: strip leading '#', trim whitespace, and deduplicate case-insensitively."""
+    if not raw_tags:
+        return []
+    if isinstance(raw_tags, str):
+        items = [p.strip() for p in raw_tags.split(",") if p.strip()]
+    elif isinstance(raw_tags, list):
+        items = [str(p).strip() for p in raw_tags if str(p).strip()]
+    else:
+        return []
+
+    seen = set()
+    cleaned: List[str] = []
+    for item in items:
+        t = item.lstrip("#").strip()
+        if not t:
+            continue
+        low = t.lower()
+        if low not in seen:
+            seen.add(low)
+            cleaned.append(t)
+    return cleaned
+
+
+def compute_youtube_tags_serialized_length(tags: List[str]) -> int:
+    """Compute exact YouTube Data API v3 serialized tag budget (comma-separated, quoting multi-word tags)."""
+    if not tags:
+        return 0
+    serialized_parts = [f'"{t}"' if " " in t else t for t in tags]
+    return len(",".join(serialized_parts))
 
 
 def validate_platform_metadata(platform: str, metadata: Dict[str, Any]) -> MetadataValidationResult:
@@ -99,20 +131,24 @@ def validate_platform_metadata(platform: str, metadata: Dict[str, Any]) -> Metad
         desc = str(metadata.get("description") or "")
         pinned = str(metadata.get("pinned_comment_suggestion") or "")
         raw_tags = metadata.get("tags") or []
-        tags_list = (
-            [t.strip() for t in raw_tags.split(",") if t.strip()]
+        raw_tags_list = (
+            [p.strip().lstrip("#") for p in raw_tags.split(",") if p.strip().lstrip("#")]
             if isinstance(raw_tags, str)
-            else [str(t).strip() for t in raw_tags if str(t).strip()]
+            else [str(p).strip().lstrip("#") for p in raw_tags if str(p).strip().lstrip("#")]
         )
-        tags_total_chars = sum(len(t) for t in tags_list)
+        tags_total_chars = compute_youtube_tags_serialized_length(raw_tags_list)
+        desc_utf8_bytes = len(desc.encode("utf-8"))
 
         char_counts = {
             "title": len(title),
             "description": len(desc),
+            "description_utf8_bytes": desc_utf8_bytes,
             "hashtags": len(hashtags_list),
+            "tags_count": len(raw_tags_list),
             "tags_total_chars": tags_total_chars,
         }
         char_limits["tags_budget_max"] = 500
+        char_limits["description_utf8_bytes_max"] = limits["description_max"]
 
         if not title:
             errors.append("YouTube Shorts requires a non-empty title.")
@@ -123,16 +159,13 @@ def validate_platform_metadata(platform: str, metadata: Dict[str, Any]) -> Metad
         elif len(title) > 70:
             warnings.append("Title exceeds 70 characters and may truncate in mobile Shorts feeds.")
 
-        if len(desc) > limits["description_max"]:
-            errors.append(f"Description exceeds YouTube's {limits['description_max']}-character limit.")
-        else:
-            try:
-                desc.encode("utf-8")
-            except UnicodeEncodeError as exc:
-                errors.append(f"Description contains invalid UTF-8 bytes: {exc}")
+        if desc_utf8_bytes > limits["description_max"]:
+            errors.append(
+                f"Description exceeds YouTube's {limits['description_max']}-character limit ({desc_utf8_bytes} UTF-8 bytes)."
+            )
 
         if tags_total_chars > 500:
-            errors.append(f"Combined YouTube tags ({tags_total_chars} chars) exceed 500-character budget.")
+            errors.append(f"Combined YouTube tags ({tags_total_chars} serialized chars) exceed 500-character budget.")
 
         if len(pinned) > limits["pinned_comment_max"]:
             warnings.append("Pinned comment suggestion exceeds 1,000 characters.")
@@ -151,6 +184,9 @@ def validate_platform_metadata(platform: str, metadata: Dict[str, Any]) -> Metad
             errors.append(f"Caption length ({len(caption)}) exceeds Instagram's {limits['caption_max']}-character limit.")
         elif len(caption) > limits["caption_fold_advisory"]:
             warnings.append("First 125 characters are visible before '...more' in Instagram feeds; keep your key hook early.")
+
+        if len(acc_desc) > limits.get("accessibility_max", 1000):
+            warnings.append("Accessibility description exceeds 1,000 characters.")
 
     elif platform == "facebook":
         desc = str(metadata.get("description") or "").strip()

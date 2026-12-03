@@ -333,12 +333,12 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                     </Button>
                     {detail.retry_eligibility.eligible && (
                       <Button
-                        variant="primary"
+                        variant="secondary"
                         size="sm"
                         disabled={busyAction}
                         onClick={handleRetry}
-                        className="text-[11px] bg-indigo-600 hover:bg-indigo-500"
-                        leftIcon={busyAction ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+                        className="text-xs !bg-indigo-600 hover:!bg-indigo-500 !text-white !border-indigo-500/40"
+                        leftIcon={busyAction ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
                       >
                         Retry Publishing
                       </Button>

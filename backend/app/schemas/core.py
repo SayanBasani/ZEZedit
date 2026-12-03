@@ -53,7 +53,28 @@ class BulkDeleteProjectsRequest(BaseModel):
 class BulkDeleteProjectsResponse(BaseModel):
     deleted_project_ids: List[str]
     failed_project_ids: List[str] = Field(default_factory=list)
+    failures: List[Dict[str, Any]] = Field(default_factory=list)
+    preserved_shared_resources_count: int = 0
+    preserved_shared_files: List[str] = Field(default_factory=list)
+    files_removed_count: int = 0
+    cleanup_pending_count: int = 0
     total_deleted: int
+
+
+class ProjectDeletionPreviewRequest(BaseModel):
+    project_ids: List[str] = Field(..., min_length=1)
+
+
+class ProjectDeletionPreviewResponse(BaseModel):
+    selected_projects: List[Dict[str, Any]]
+    total_selected: int
+    exclusive_exports_count: int
+    exclusive_media_count: int
+    shared_media_count: int
+    shared_media_titles: List[str] = Field(default_factory=list)
+    active_jobs_count: int
+    can_safely_delete: bool
+    warnings: List[str] = Field(default_factory=list)
 
 
 # ==================== MEDIA ASSETS ====================

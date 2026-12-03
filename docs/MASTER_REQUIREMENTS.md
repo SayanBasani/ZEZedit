@@ -676,6 +676,50 @@ speech subtitle synchronization, true ASS karaoke compilation with kinetic typog
   - Real Browser CDP Live Acceptance Verification: verified live on `http://127.0.0.1:5173/timeline` with subagent `a918f23e-6563-430d-a626-c11ddb52b6d3` (keyframe markers, speed badge, drawer sliders, easing selector, real-time CSS transform, canvas lower third, host-observed screenshots).
   - Dedicated Quality Gates & Test Verification: Dedicated P3.4 backend pytest: **9/9 passed in 2.12s**; Full Priority 3 backend regression suite: **41/41 passed in 7.70s**; Dedicated P3.4 frontend Vitest suite: **5/5 passed in 363ms**; Full Priority 3 frontend Vitest suite: **22/22 passed in 43.40s**; TypeScript: **0 errors** (`npx tsc --noEmit`).
 
+---
+
+## 7. Planned Feature: Bulk Publishing & Scheduled Release (Roadmap — Not Yet Implemented)
+
+- **Status:** Planned (Target: Post-YT-03 / Priority 4)
+- **Scope:** Multi-video selection, per-item metadata/schedule review, persistent local publishing queue, sequential interval & custom datetime scheduling, pause/resume/cancel/retry controls, quota/rate-limit governance, and crash/restart recovery.
+- **Functional Requirements:**
+  - **BP-01 (Generated Video Selection):** Selectable checkboxes on generated video/shot cards; single/multi selection; Select All / Deselect All; total selected count; preserve selection across list filtering/navigation.
+  - **BP-02 (Bulk Publishing):** Publish multiple selected videos in one bulk action; preserve per-video metadata & config; allow pre-submission editing; validate every item before queueing and identify invalid items explicitly; show individual and overall batch progress.
+  - **BP-03 (Sequential Scheduling):** Support configurable intervals (`5m`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`, custom interval) and manual per-video date/time selection, with full schedule preview prior to confirmation.
+  - **BP-04 (Persistent Publishing Queue):** Queue must survive application restarts with explicit item states (`draft`, `scheduled`, `waiting`, `uploading`, `processing`, `published`, `failed`, `outcome_unknown`, `cancelled`). Never treat HTTP acceptance as final publication.
+  - **BP-05 (Queue Management):** Pause/resume queue, cancel individual scheduled item or remaining batch, retry eligible failed items, safe reordering, and edit metadata/schedule before upload starts.
+  - **BP-06 (Reliability & Duplicate Prevention):** Stable batch/queue IDs, resumable upload session persistence, no blind retry on `outcome_unknown`, and duplicate prevention.
+  - **BP-07 (Rate Limits & Quota Management):** Controlled upload concurrency, HTTP 429 / quota exhaustion handling, clear user explanation when quota blocks a scheduled item, and honest disclosure that scheduled uploads require the desktop/backend service to be running.
+  - **BP-08 (User Experience):** Selection controls, action bar (`Publish Now`, `Schedule`, `Add to Queue`), schedule preview, batch & per-item status, and retry guidance.
+  - **BP-09 (Scheduling Behavior):** Fixed-cadence start intervals (e.g., 30m: `10:00`, `10:30`, `11:00`) with documented overlap policy when a prior upload is still running (never spawning unbounded concurrent uploads).
+  - **BP-10 (Testing & Acceptance):** Isolated testing with 1, multiple, 36, and 100 generated test items, mixed valid/invalid items, intervals, custom datetimes, pause/resume, app restarts during schedule/upload, network loss, quota exhaustion, `outcome_unknown`, cancellation/retry, and DST/timezone boundaries.
+- **Recommended Local Architecture:** Extend SQLite (`social_publish_batches`, `social_publish_queue_items` via forward-only migration) + extend `MultiPublishCoordinator` with a persistent FastAPI/asyncio background scheduler loop (checking due items every 15s, bounded concurrency semaphore = 1–2, UTC ISO-8601 storage with local timezone display). No cloud dependency required; document Windows sleep/closed-app behavior honestly (missed schedules catch up or pause for confirmation on next launch).
+
+---
+
+## 8. Context-Aware YouTube SEO Metadata Engine (Implemented & Verified in YT-06.2)
+
+- **Status:** Implemented & Verified (`YT-06.2`, December 2, 2026) — `SEO-01` through `SEO-12` implemented in `backend/app/social/metadata/seo_engine.py`, `generator.py`, `service.py`, `repository.py`, `schemas.py`, `validators.py`, and `frontend/src/features/social/SocialMetadataAssistant.tsx`. Note: YouTube Data API v3 `videos.insert` does not expose a Shorts Related Video field (Studio UI only); verified parent links are added as labeled description references only when a valid URL exists.
+- **Official YouTube Policy & Discovery Reference:** [YouTube Help — Add tags to your YouTube videos](https://support.google.com/youtube/answer/146402)
+  - YouTube explicitly notes that **titles, thumbnails, and descriptions** are more important for video discovery than tags.
+  - Tags play a limited role and are primarily useful for common spelling mistakes or entity variations.
+  - Adding excessive tags or misleading keywords in descriptions can violate YouTube spam policies.
+  - ZEZEdit optimizes the complete metadata package (titles, descriptions, tags, hashtags, and user review) rather than claiming a larger tag list alone improves ranking.
+- **Functional Requirements:**
+  - **SEO-01 (Video-Content Understanding):** Generate metadata from actual video context (video frames, scene descriptions, audio/speech transcript, detected entities, game/film/show/product/person/educational topic where confidently identified, duration/format, project metadata, and user-provided context) rather than filenames alone. Never invent people, events, topics, or relationships.
+  - **SEO-02 (Main Video & Short Relationship):** When a Short has a verified link to a parent/main video, enrich Short relevance using the main video's topic, title, verified entities, and series/game/film/course identity without replacing the Short's specific identity or assuming relatedness from filename similarity alone.
+  - **SEO-03 (Intelligent Tag Generation):** Replace fixed 3–6 tag heuristics with relevance-ranked tag candidates across applicable categories (primary topic, exact subject/entity, verified parent-video topic, specific scene/moment, format, genre/category, synonyms, plausible spelling variations, multilingual search variations, proper nouns). Scale tag count from evidence without filling budgets with irrelevant, repetitive, or generic spam words (`viral`, `fyp`, `trending`, `popular`), unrelated creators, or hashtags.
+  - **SEO-04 (Main-Video Keyword Integration):** Include relevant parent-video topic terms in a linked Short's candidate tags without blindly copying all parent tags or adding terms irrelevant to the Short.
+  - **SEO-05 (Better Descriptions):** Generate informative, natural, specific descriptions: concise clip-specific summary, verified context/parent attribution, verified channel/creator attribution, relevant hashtags, and optional appropriate CTA for Shorts; structured sections/chapters/timestamps/links for long-form videos only when underlying evidence exists. Never fabricate links, credits, timestamps, or claims.
+  - **SEO-06 (Hashtag Generation):** Handle description hashtags separately from API tags; generate a small relevant set prioritizing main topic, specific subject, and category without inserting dozens of hashtags, duplicating every API tag, or forcing `#Shorts` when unhelpful.
+  - **SEO-07 (Title Optimization):** Generate genuinely distinct title alternatives (search-oriented, curiosity-oriented, specific-moment, main-video context, natural multilingual) accurately representing the clip without keyword stuffing, clickbait punctuation, or artificial viral promises.
+  - **SEO-08 (Multilingual Metadata):** Support Bengali, Hindi, and English; preserve actual content language; support mixed-language metadata only when source-justified; generate useful transliterations/variants without awkward translations.
+  - **SEO-09 (Metadata Quality Scoring):** Provide transparent quality indicators for content relevance, tag diversity, main-video relationship confidence, language consistency, description completeness, duplicate keywords, unsupported claims, and metadata validity. Never label heuristic scores as measured YouTube ranking potential.
+  - **SEO-10 (User Control):** Allow regenerating titles, descriptions, tags, and hashtags independently; locking approved fields; editing items; adding/removing tags; selecting title alternatives; and previewing final metadata without overwriting user edits during automatic regeneration.
+  - **SEO-11 (Validation & API Limits):** Validate title limits, description UTF-8/API payload limits, serialized tag budget (including comma/quoting rules per actual API serialization), duplicates, invalid characters, excessive hashtags, unsupported metadata, and language consistency.
+  - **SEO-12 (Benchmarking & Acceptance):** Build a benchmark dataset covering Bengali/Hindi/English Shorts, gaming, entertainment, educational, technical demos, long-form videos, parent-linked vs unlinked Shorts, ambiguous transcripts, and low-information clips; compare old vs new generators on tag precision/coverage, duplicate/unsupported rates, description factuality, language consistency, parent relevance, API-budget utilization, latency, and deterministic fallback quality using human-reviewed references where possible.
+
+
 
 
 

@@ -10,7 +10,7 @@ from app.api.v1.backups import router as backups_router
 from app.api.v1.characters import global_characters_router, router as characters_router
 from app.api.v1.clip_edits import router as clip_edits_router
 from app.api.v1.docs_center import router as docs_router
-from app.api.v1.exports import router as exports_router
+from app.api.v1.exports import global_exports_router, router as exports_router
 from app.api.v1.health import router as health_router
 from app.api.v1.highlights import global_highlights_router, router as highlights_router
 from app.api.v1.jobs import processes_router, router as jobs_router
@@ -42,6 +42,7 @@ def build_api_v1_router(settings: Optional[Settings] = None) -> APIRouter:
     router.include_router(reframing_router)
     router.include_router(global_reframing_router)
     router.include_router(exports_router)
+    router.include_router(global_exports_router)
     router.include_router(timeline_router)
     router.include_router(characters_router)
     router.include_router(global_characters_router)

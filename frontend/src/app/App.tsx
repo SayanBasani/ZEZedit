@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Film,
+  FolderKanban,
   Key,
   LayoutDashboard,
   Menu,
@@ -24,6 +25,7 @@ import { ResourceInspector } from '../components/system/ResourceInspector';
 import { useToast } from '../components/system/ToastNotificationCenter';
 import { useTheme } from '../context/ThemeContext';
 import { DashboardView } from '../features/dashboard/DashboardView';
+import { ProjectsView } from '../features/projects/ProjectsView';
 import { SettingsManager } from '../features/settings/SettingsManager';
 import { WorkingQueueView } from '../features/queue/WorkingQueueView';
 import { AIProviderManager } from '../features/providers/AIProviderManager';
@@ -282,7 +284,21 @@ export const App: React.FC = () => {
             }}
           />
 
-          {/* 2. Short Video Generator (Central Video Library) */}
+          {/* 2. Projects Manager */}
+          <SidebarNavButton
+            active={activeTab === 'projects'}
+            collapsed={sidebarCollapsed}
+            icon={<FolderKanban className="w-4 h-4" />}
+            label="Projects"
+            badge={projects.length ? String(projects.length) : undefined}
+            onClick={() => {
+              setActiveTab('projects');
+              window.history.pushState(null, '', '/projects');
+              setMobileMenuOpen(false);
+            }}
+          />
+
+          {/* 3. Short Video Generator (Central Video Library) */}
           <SidebarNavButton
             active={activeTab === 'videos' || activeTab === 'video-dashboard'}
             collapsed={sidebarCollapsed}
@@ -479,22 +495,25 @@ export const App: React.FC = () => {
             </h2>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {/* Live CPU & RAM Resource Inspector Hover Window */}
             <ResourceInspector />
 
             {/* Backend Health Badge */}
             <Badge
               variant={health?.status === 'ready' ? 'success' : 'warning'}
-              icon={<Shield className="w-3 h-3" />}
+              icon={<Shield className="w-3 h-3 shrink-0" />}
+              className="max-w-[72px] sm:max-w-none truncate"
             >
-              {health?.status === 'ready' ? 'Ready' : health?.status || 'Connecting'}
+              <span className="truncate">
+                {health?.status === 'ready' ? 'Ready' : health?.status || 'Connecting'}
+              </span>
             </Badge>
 
             {/* Theme Toggle Button */}
             <button
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface transition"
+              className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface transition shrink-0"
               title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`}
               aria-label="Toggle theme"
             >
@@ -529,13 +548,13 @@ export const App: React.FC = () => {
               loading={loading}
               media={projectMedia}
               onNavigate={(tab) => {
-                if (tab === 'media' || tab === 'projects') {
+                if (tab === 'media') {
                   setActiveTab('videos');
                 } else {
                   setActiveTab(tab);
                 }
               }}
-              onCreateProject={() => setActiveTab('videos')}
+              onCreateProject={() => setActiveTab('projects')}
               onOpenProject={(pid) => {
                 setSelectedProjectId(pid);
                 setActiveTab('videos');
@@ -548,6 +567,8 @@ export const App: React.FC = () => {
               }}
             />
           )}
+
+          {activeTab === 'projects' && <ProjectsView />}
 
           {(activeTab === 'videos' || activeTab === 'media') && (
             <ShortVideoGeneratorLibrary
@@ -634,7 +655,9 @@ export const App: React.FC = () => {
 
           {activeTab === 'docs' && <DocumentationView />}
 
-          {(activeTab === 'settings' || activeTab === 'diagnostics') && <SettingsManager />}
+          {(activeTab === 'settings' || activeTab === 'diagnostics') && (
+            <SettingsManager initialTab={activeTab === 'diagnostics' ? 'diagnostics' : 'general'} />
+          )}
         </main>
       </div>
     </div>

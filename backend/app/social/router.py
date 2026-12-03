@@ -34,6 +34,7 @@ from app.social.schemas import (
     SocialPublishResponse,
     TroubleshootingItemResponse,
     YouTubePreflightResponse,
+    PlatformPreflightResponse,
     ConfigurationCenterStatusResponse,
     EnvImportRequest,
     EnvImportResultResponse,
@@ -154,6 +155,40 @@ def get_youtube_preflight(
 ) -> YouTubePreflightResponse:
     """Return comprehensive non-sensitive preflight validation for YouTube OAuth."""
     return service.get_youtube_preflight()
+
+
+@router.get("/config/preflight/instagram", response_model=PlatformPreflightResponse)
+def get_instagram_preflight(
+    export_id: Optional[str] = Query(None),
+    owner_key: str = Depends(get_owner_key),
+    service: SocialService = Depends(get_social_service),
+) -> PlatformPreflightResponse:
+    """Return comprehensive non-sensitive preflight validation for Instagram Reels publishing."""
+    return service.get_instagram_preflight(owner_key=owner_key, export_id=export_id)
+
+
+@router.get("/config/preflight/facebook", response_model=PlatformPreflightResponse)
+def get_facebook_preflight(
+    export_id: Optional[str] = Query(None),
+    owner_key: str = Depends(get_owner_key),
+    service: SocialService = Depends(get_social_service),
+) -> PlatformPreflightResponse:
+    """Return comprehensive non-sensitive preflight validation for Facebook Reels publishing."""
+    return service.get_facebook_preflight(owner_key=owner_key, export_id=export_id)
+
+
+@router.get("/config/preflight/{platform}", response_model=PlatformPreflightResponse)
+def get_platform_preflight(
+    platform: str,
+    export_id: Optional[str] = Query(None),
+    owner_key: str = Depends(get_owner_key),
+    service: SocialService = Depends(get_social_service),
+) -> PlatformPreflightResponse:
+    """Return unified non-sensitive preflight validation for a specified social platform."""
+    try:
+        return service.get_platform_preflight(platform=platform, owner_key=owner_key, export_id=export_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/troubleshooting", response_model=List[TroubleshootingItemResponse])
@@ -751,10 +786,11 @@ def get_publication_history(
     project_id: Optional[str] = Query(None),
     export_id: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
+    owner_key: str = Depends(get_owner_key),
     service: SocialService = Depends(get_social_service),
 ) -> List[SocialPublicationRecordResponse]:
     """Retrieve audit history of direct API and manual social publications."""
-    return service.list_publications(project_id=project_id, export_id=export_id, limit=limit)
+    return service.list_publications(project_id=project_id, export_id=export_id, limit=limit, owner_key=owner_key)
 
 
 # -----------------------------------------------------------------------------

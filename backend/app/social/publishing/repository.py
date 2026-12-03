@@ -649,6 +649,7 @@ class SocialPublishingRepository:
             j.created_at AS created_at,
             j.updated_at AS updated_at,
             j.completed_at AS completed_at,
+            j.owner_key AS owner_key,
             1 AS is_job
         FROM social_publish_jobs j
         LEFT JOIN social_publish_requests r ON r.id = j.request_id
@@ -696,6 +697,7 @@ class SocialPublishingRepository:
             p.published_at AS created_at,
             p.published_at AS updated_at,
             p.published_at AS completed_at,
+            'default' AS owner_key,
             0 AS is_job
         FROM social_publications p
         LEFT JOIN exports e ON e.id = p.export_id
@@ -707,6 +709,9 @@ class SocialPublishingRepository:
         filters = []
         params = []
 
+        if owner_key:
+            filters.append("u.owner_key = ?")
+            params.append(owner_key)
         if project_id:
             filters.append("u.project_id = ?")
             params.append(project_id)
@@ -833,15 +838,16 @@ class SocialPublishingRepository:
                 FROM social_publish_jobs j
                 LEFT JOIN social_publish_requests r ON r.id = j.request_id
                 LEFT JOIN social_accounts a ON a.id = j.account_id
-                WHERE j.id = ?
+                WHERE j.id = ? AND j.owner_key = ?
                 """,
-                (job_id,),
+                (job_id, owner_key),
             ).fetchone()
 
             pub_row = None
             if not job_row:
-                # Check if it's a legacy publication
-                pub_row = conn.execute("SELECT * FROM social_publications WHERE id = ?", (job_id,)).fetchone()
+                # Check if it's a legacy publication (only accessible to default owner)
+                if owner_key == "default":
+                    pub_row = conn.execute("SELECT * FROM social_publications WHERE id = ?", (job_id,)).fetchone()
                 if not pub_row:
                     return None
 

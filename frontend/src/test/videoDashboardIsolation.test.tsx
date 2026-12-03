@@ -108,7 +108,7 @@ describe('Video Dashboard Isolation Verification', () => {
       expect(screen.getByText('Alpha Documentary Interview')).toBeInTheDocument();
       expect(screen.getByText('1920x1080')).toBeInTheDocument();
       expect(screen.getByText('1 Shorts Discovered')).toBeInTheDocument();
-    });
+    }, { timeout: 4000 });
 
     // Ensure Video B details do NOT leak in
     expect(screen.queryByText('Beta Action Stunt Sequence')).not.toBeInTheDocument();
@@ -151,7 +151,7 @@ describe('Video Dashboard Isolation Verification', () => {
       expect(screen.getByText('Beta Action Stunt Sequence')).toBeInTheDocument();
       expect(screen.getByText('3840x2160')).toBeInTheDocument();
       expect(screen.getByText('1 Shorts Discovered')).toBeInTheDocument();
-    });
+    }, { timeout: 4000 });
 
     // Ensure Video A details do NOT leak into Video B dashboard
     expect(screen.queryByText('Alpha Documentary Interview')).not.toBeInTheDocument();

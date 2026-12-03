@@ -16,10 +16,14 @@ from app.models.export import (
     AudioConfig,
     BulkDeleteExportsRequest,
     BulkDeleteExportsResponse,
+    BulkExportDownloadInfoRequest,
+    BulkExportDownloadInfoResponse,
     BulkExportDownloadRequest,
     CaptionConfig,
     ExportBatchItem,
     ExportBatchRecord,
+    ExportDeletionPreviewRequest,
+    ExportDeletionPreviewResponse,
     ExportPreset,
     MultiTargetExportRequest,
     RenderExportRequest,
@@ -388,6 +392,28 @@ def _cleanup_temp_file(p: Path) -> None:
         pass
 
 
+@router.post("/bulk-delete-preview", response_model=ExportDeletionPreviewResponse)
+def preview_bulk_delete_exports(
+    project_id: str,
+    payload: ExportDeletionPreviewRequest,
+    service: ExportService = Depends(get_export_service),
+) -> ExportDeletionPreviewResponse:
+    """Preview safety impact of deleting generated export videos (active vs eligible vs published)."""
+    res = service.preview_bulk_delete_exports(project_id=project_id, export_ids=payload.export_ids)
+    return ExportDeletionPreviewResponse(**res)
+
+
+@router.get("/{export_id}/deletion-preview", response_model=ExportDeletionPreviewResponse)
+def preview_single_export_deletion(
+    project_id: str,
+    export_id: str,
+    service: ExportService = Depends(get_export_service),
+) -> ExportDeletionPreviewResponse:
+    """Preview safety impact of deleting a single generated export video."""
+    res = service.preview_bulk_delete_exports(project_id=project_id, export_ids=[export_id])
+    return ExportDeletionPreviewResponse(**res)
+
+
 @router.post("/bulk-delete", response_model=BulkDeleteExportsResponse)
 @router.delete("/bulk", response_model=BulkDeleteExportsResponse)
 def bulk_delete_exports(
@@ -398,6 +424,17 @@ def bulk_delete_exports(
     """Delete multiple export records and their output video files."""
     res = service.bulk_delete_exports(project_id=project_id, export_ids=payload.export_ids)
     return BulkDeleteExportsResponse(**res)
+
+
+@router.post("/bulk-download-info", response_model=BulkExportDownloadInfoResponse)
+def get_bulk_download_info(
+    project_id: str,
+    payload: BulkExportDownloadInfoRequest,
+    service: ExportService = Depends(get_export_service),
+) -> BulkExportDownloadInfoResponse:
+    """Inspect availability, disk presence, and size of selected exports before packaging download."""
+    res = service.get_bulk_download_info(project_id=project_id, export_ids=payload.export_ids)
+    return BulkExportDownloadInfoResponse(**res)
 
 
 @router.post("/download-zip")
@@ -417,6 +454,10 @@ def download_exports_zip(
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except StorageQuotaExceededError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
     except Exception as exc:
         logger.error("Failed to generate exports ZIP archive: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -430,10 +471,12 @@ def delete_export(
 ):
     """Delete an export record and its output video file."""
     try:
-        service.delete_export(project_id=project_id, export_id=export_id)
-        return {"export_id": export_id, "deleted": True}
+        res = service.delete_export(project_id=project_id, export_id=export_id)
+        return res
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
 # -----------------------------------------------------------------------------
@@ -565,3 +608,46 @@ def download_export_video(
         media_type="video/mp4",
         filename=filename,
     )
+
+
+# -----------------------------------------------------------------------------
+# Global Cross-Project Exports Endpoints
+# -----------------------------------------------------------------------------
+
+global_exports_router = APIRouter(prefix="/exports", tags=["exports-and-rendering"])
+
+
+@global_exports_router.post("/bulk-download-info", response_model=BulkExportDownloadInfoResponse)
+def get_cross_project_bulk_download_info(
+    payload: BulkExportDownloadInfoRequest,
+    service: ExportService = Depends(get_export_service),
+) -> BulkExportDownloadInfoResponse:
+    """Inspect availability, disk presence, and size of selected exports across any projects before packaging download."""
+    res = service.get_cross_project_bulk_download_info(export_ids=payload.export_ids)
+    return BulkExportDownloadInfoResponse(**res)
+
+
+@global_exports_router.post("/download-zip")
+def download_cross_project_exports_zip(
+    payload: BulkExportDownloadRequest,
+    background_tasks: BackgroundTasks,
+    service: ExportService = Depends(get_export_service),
+):
+    """Package selected export videos across projects into a single downloadable ZIP archive."""
+    try:
+        zip_path, filename = service.create_cross_project_exports_zip(payload.export_ids)
+        background_tasks.add_task(_cleanup_temp_file, zip_path)
+        return FileResponse(
+            path=str(zip_path),
+            filename=filename,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except StorageQuotaExceededError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
+    except Exception as exc:
+        logger.error("Failed to generate cross-project exports ZIP archive: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
+

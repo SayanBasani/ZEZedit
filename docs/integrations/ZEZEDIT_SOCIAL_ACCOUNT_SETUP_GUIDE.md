@@ -54,12 +54,35 @@ Welcome to the **Social Accounts Connection Center** in ZEZEdit 2.0. You only ne
 
 ---
 
-## 6. Troubleshooting Common Issues
+## 6. Uploading & Publishing to YouTube
+
+1. **Select a Completed Export:** Open the **Generated Videos** tab and click **Publish** on any completed MP4 export.
+2. **Verify Destination Channel:** Confirm the connected YouTube channel name and ID shown in **Destination Accounts**.
+3. **Generate & Review Metadata:**
+   - Click **Generate AI Metadata** to produce a title, 3 title alternatives, description, tags, category, and language.
+   - **Title:** Maximum **100 characters** (no `<` or `>`). Keep the main topic early (first 70 characters show on mobile Shorts feeds).
+   - **Description:** Maximum **5,000 UTF-8 bytes** (note: Bengali, Hindi, and emoji characters use 3–4 UTF-8 bytes each, so the UI displays the exact UTF-8 byte counter).
+   - **Video Tags:** Combined serialized tag budget is **500 characters** (including comma separators and quotes around multi-word phrases). Tags help with common misspellings; YouTube states title, thumbnail, and description matter most for discovery.
+   - **Declarations:** Choose the **YouTube Category**, **Video Language**, **Made for Kids** setting, and **Altered / Synthetic Content** disclosure if applicable.
+4. **Choose Privacy Explicitly:** ZEZEdit defaults YouTube uploads to **`private`** for safety. Explicitly select **Private**, **Unlisted**, or **Public** before confirming.
+   - *Note:* If your Google Cloud OAuth app is still in **Testing** mode (not yet audited by Google), YouTube forces uploaded videos to **`private`** regardless of the requested setting. ZEZEdit checks the returned remote privacy and displays a **Privacy Mismatch Warning** if YouTube's actual privacy differs from your selection.
+5. **Upload & Processing Lifecycle:**
+   - **`uploading`:** Chunked resumable upload (4 MiB chunks). If interrupted, ZEZEdit queries YouTube (`Content-Range: bytes */<total>`) to resume from server-confirmed bytes without duplicating the video.
+   - **`processing`:** YouTube accepted the file and is transcoding it. A video is **not** marked `published` until YouTube confirms processing succeeded.
+   - **`outcome_unknown`:** If a network timeout occurred on the final chunk or processing took longer than the polling window, click **Reconcile** or **Sync** in the Publishing Dashboard before retrying so ZEZEdit checks whether the video already exists on YouTube.
+
+---
+
+## 7. Troubleshooting Common Issues
 
 | Issue | What Happened | How to Fix |
 | :--- | :--- | :--- |
 | **Authorization cancelled** | You closed or cancelled the Google/Meta screen. | Click **Retry Authorization** in the wizard. |
 | **No eligible YouTube channel** | The selected Google account has no YouTube channel. | Create a channel on YouTube.com or pick a different Google account. |
+| **Token expired / `OAUTH_REAUTH_REQUIRED`** | Your Google refresh token was revoked or expired. | Open **Social Accounts**, click **Reconnect** on your YouTube channel, and retry the job. |
+| **Privacy mismatch warning** | Requested `public`/`unlisted` but YouTube reports `private`. | Verify whether your Google Cloud app is in Testing mode (unverified apps are restricted to `private`) or check YouTube Studio. |
+| **`outcome_unknown` after upload** | Final chunk response timed out or processing is still running. | Click **Reconcile** / **Sync** in the Publishing Dashboard before retrying. |
+| **Daily upload limit (`uploadLimitExceeded`)** | Channel or API project hit YouTube's daily upload cap. | Wait 24 hours for quota reset or use **Manual Upload Fallback**. |
 | **Instagram account unsupported** | Account is set to Personal. | Switch to Business/Creator in Instagram app settings, or use Manual Upload Fallback. |
 | **Facebook Page missing** | You don't manage any Pages or unchecked them during login. | Reconnect and ensure your Pages are checked in Meta's permission dialog. |
 | **Redirect URI mismatch** | Developer app callback URL doesn't match ZEZEdit. | Copy the exact callback URL from the **Setup Guide** (`Book` icon) into Google/Meta settings. |

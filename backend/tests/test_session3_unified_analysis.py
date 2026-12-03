@@ -286,9 +286,9 @@ def test_cancellation_and_job_sync(session3_env):
 
     app = create_app(session3_env["settings"])
     with TestClient(app) as client:
-        # Check initial state
+        # Check initial state (lifespan worker may already have transitioned pending -> running)
         run_before = client.get(f"/api/v1/projects/proj_s3/media/med_s3_std/analysis/{run_id}").json()
-        assert run_before["status"] == "pending"
+        assert run_before["status"] in ("pending", "running")
 
         # Cancel the run
         cancel_resp = client.post(f"/api/v1/projects/proj_s3/media/med_s3_std/analysis/{run_id}/cancel")

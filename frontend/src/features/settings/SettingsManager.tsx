@@ -80,9 +80,17 @@ function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
 }
 
-export const SettingsManager: React.FC = () => {
+export interface SettingsManagerProps {
+  initialTab?: SettingsTab;
+}
+
+export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = 'general' }) => {
   const { theme, setTheme } = useTheme();
-  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [settings, setSettings] = useState<AppSettingsData | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [storageData, setStorageData] = useState<StorageBreakdown | null>(null);

@@ -66,8 +66,33 @@ interface PlatformFormState {
   pinnedComment: string;
   privacyStatus: string;
   audience: string;
+  categoryId: string;
+  defaultLanguage: string;
+  containsSyntheticMedia: boolean;
   accessibilityDescription: string;
 }
+
+const YOUTUBE_CATEGORIES = [
+  { id: '22', label: 'People & Blogs' },
+  { id: '24', label: 'Entertainment' },
+  { id: '27', label: 'Education' },
+  { id: '28', label: 'Science & Technology' },
+  { id: '20', label: 'Gaming' },
+  { id: '23', label: 'Comedy' },
+  { id: '26', label: 'Howto & Style' },
+  { id: '10', label: 'Music' },
+  { id: '25', label: 'News & Politics' },
+];
+
+const YOUTUBE_LANGUAGES = [
+  { code: 'en', label: 'English (en)' },
+  { code: 'bn', label: 'Bengali / বাংলা (bn)' },
+  { code: 'hi', label: 'Hindi / हिन्दी (hi)' },
+  { code: 'es', label: 'Spanish (es)' },
+  { code: 'fr', label: 'French (fr)' },
+  { code: 'de', label: 'German (de)' },
+  { code: 'ja', label: 'Japanese (ja)' },
+];
 
 const createDefaultFormState = (defaultTitle: string): Record<string, PlatformFormState> => ({
   youtube: {
@@ -77,8 +102,11 @@ const createDefaultFormState = (defaultTitle: string): Record<string, PlatformFo
     tags: ['Shorts', 'ZEZEdit', 'Video'],
     hashtags: ['#Shorts'],
     pinnedComment: '',
-    privacyStatus: 'public',
+    privacyStatus: 'private',
     audience: 'not_for_kids',
+    categoryId: '22',
+    defaultLanguage: 'en',
+    containsSyntheticMedia: false,
     accessibilityDescription: '',
   },
   instagram: {
@@ -90,6 +118,9 @@ const createDefaultFormState = (defaultTitle: string): Record<string, PlatformFo
     pinnedComment: '',
     privacyStatus: 'public',
     audience: 'general',
+    categoryId: '22',
+    defaultLanguage: 'en',
+    containsSyntheticMedia: false,
     accessibilityDescription: defaultTitle,
   },
   facebook: {
@@ -101,6 +132,9 @@ const createDefaultFormState = (defaultTitle: string): Record<string, PlatformFo
     pinnedComment: '',
     privacyStatus: 'public',
     audience: 'general',
+    categoryId: '22',
+    defaultLanguage: 'en',
+    containsSyntheticMedia: false,
     accessibilityDescription: '',
   },
 });
@@ -216,6 +250,13 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
           if (Array.isArray(metadata.hashtags)) updated.hashtags = metadata.hashtags.map(String);
           if (metadata.pinned_comment_suggestion !== undefined)
             updated.pinnedComment = String(metadata.pinned_comment_suggestion || '');
+          if (metadata.category_id || metadata.recommended_category_id)
+            updated.categoryId = String(metadata.category_id || metadata.recommended_category_id);
+          if (metadata.default_language) updated.defaultLanguage = String(metadata.default_language);
+          if (metadata.made_for_kids !== undefined)
+            updated.audience = metadata.made_for_kids ? 'made_for_kids' : 'not_for_kids';
+          if (metadata.contains_synthetic_media !== undefined)
+            updated.containsSyntheticMedia = Boolean(metadata.contains_synthetic_media);
         } else if (platform === 'instagram') {
           if (metadata.caption !== undefined) updated.caption = String(metadata.caption || '');
           else if (metadata.title !== undefined) updated.caption = String(metadata.title || '');
@@ -319,8 +360,11 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
     tags: [],
     hashtags: [],
     pinnedComment: '',
-    privacyStatus: 'public',
+    privacyStatus: selectedPlatform === 'youtube' ? 'private' : 'public',
     audience: 'not_for_kids',
+    categoryId: '22',
+    defaultLanguage: 'en',
+    containsSyntheticMedia: false,
     accessibilityDescription: '',
   };
 
@@ -387,8 +431,18 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
   };
 
   const tagsBudgetUsed = useMemo(() => {
-    return (currentPlatformForm.tags || []).join(',').length;
+    const tags = currentPlatformForm.tags || [];
+    if (tags.length === 0) return 0;
+    return tags.map((t) => (t.includes(' ') ? `"${t}"` : t)).join(',').length;
   }, [currentPlatformForm.tags]);
+
+  const descriptionUtf8Bytes = useMemo(() => {
+    const desc = currentPlatformForm.description || '';
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(desc).length;
+    }
+    return desc.length;
+  }, [currentPlatformForm.description]);
 
   // Save the Section 3 form metadata directly to backend SQLite draft
   const handleSaveSection3Draft = async (platformToSave = selectedPlatform) => {
@@ -404,6 +458,10 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
         metadataPayload.tags = cur.tags;
         metadataPayload.hashtags = cur.hashtags;
         metadataPayload.pinned_comment_suggestion = cur.pinnedComment;
+        metadataPayload.category_id = cur.categoryId || '22';
+        metadataPayload.default_language = cur.defaultLanguage || 'en';
+        metadataPayload.made_for_kids = cur.audience === 'made_for_kids';
+        metadataPayload.contains_synthetic_media = Boolean(cur.containsSyntheticMedia);
       } else if (platformToSave === 'instagram') {
         metadataPayload.caption = cur.caption || cur.description;
         metadataPayload.hashtags = cur.hashtags;
@@ -447,7 +505,8 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
       // 2. Build per-account privacy settings from form state
       const privacySettings: Record<string, string> = {};
       selectedAccounts.forEach((acc) => {
-        privacySettings[acc.id] = formData[acc.platform]?.privacyStatus || 'public';
+        privacySettings[acc.id] =
+          formData[acc.platform]?.privacyStatus || (acc.platform === 'youtube' ? 'private' : 'public');
       });
 
       const idemKey =
@@ -541,48 +600,50 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs overflow-y-auto">
-      <div className="w-full max-w-4xl my-8 rounded-2xl border border-border bg-slate-900 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
+      <div className="w-full max-w-4xl my-8 rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
         {/* Modal Header */}
-        <div className="p-4 border-b border-border flex items-center justify-between bg-slate-950/80">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-indigo-600/20 text-indigo-400 border border-indigo-500/30">
-              <Share2 className="w-4 h-4" />
+        <div className="p-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/80">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-zinc-800 text-zinc-200 border border-zinc-700/80">
+              <Share2 className="w-4 h-4 stroke-[1.5]" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2 flex-wrap">
                 Social Media Publishing Studio
-                <Badge variant="purple" className="text-[10px] font-mono">
+                <Badge variant="default" className="text-[11px] font-mono tabular-nums">
                   {video.target_aspect_ratio} • {video.target_width}x{video.target_height}
                 </Badge>
-                <Badge variant="default" className="text-[10px] font-mono">
+                <Badge variant="default" className="text-[11px] font-mono tabular-nums">
                   {video.duration_seconds.toFixed(1)}s • {(video.file_size_bytes / (1024 * 1024)).toFixed(1)} MB
                 </Badge>
               </h2>
-              <p className="text-xs text-slate-400">
-                End-to-end AI-assisted social publishing workflow with multi-destination dispatch.
+              <p className="text-xs text-zinc-400">
+                Review metadata, confirm privacy, and publish exports to connected accounts
               </p>
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close publishing studio"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 stroke-[1.5]" />
           </button>
         </div>
 
         {/* Modal Body: 4 Sequential Sections */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {/* SECTION 1: Select Publishing Destinations */}
-          <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
               <div className="flex items-center gap-2">
-                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-200 text-[11px] font-semibold tabular-nums">
                   1
                 </span>
-                <h3 className="text-xs font-bold text-white">Select Publishing Destinations</h3>
+                <h3 className="text-xs font-semibold text-zinc-100">Select Publishing Destinations</h3>
               </div>
-              <Badge variant={selectedAccounts.length > 0 ? 'success' : 'default'} className="text-[10px]">
+              <Badge variant={selectedAccounts.length > 0 ? 'success' : 'default'} className="text-[11px] tabular-nums">
                 {selectedAccounts.length > 0
                   ? `Selected destinations: ${selectedAccounts.length} account${selectedAccounts.length === 1 ? '' : 's'}`
                   : '0 destinations selected (select below)'}
@@ -595,19 +656,19 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
           </div>
 
           {/* SECTION 2: AI Content Assistant */}
-          <div className="p-4 rounded-xl bg-surface border border-indigo-500/20 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
               <div className="flex items-center gap-2">
-                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-200 text-[11px] font-semibold tabular-nums">
                   2
                 </span>
                 <div>
-                  <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                  <h3 className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 stroke-[1.5] text-zinc-400" />
                     AI Content Assistant — Generate your publishing details
                   </h3>
-                  <p className="text-[11px] text-slate-400">
-                    Analyze video evidence and generate SEO title hooks, descriptions, tags, and pinned comments.
+                  <p className="text-[11px] text-zinc-400">
+                    Analyze video evidence and generate title hooks, descriptions, tags, and pinned comments
                   </p>
                 </div>
               </div>
@@ -615,7 +676,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowMetadataAssistant((v) => !v)}
-                  className="text-[11px] text-indigo-400 hover:underline"
+                  className="text-xs text-zinc-300 hover:text-zinc-100 hover:underline px-2 py-1 rounded-lg hover:bg-zinc-800 transition-colors"
                 >
                   {showMetadataAssistant ? 'Hide Assistant' : 'Open Metadata Assistant'}
                 </button>
@@ -784,10 +845,10 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     </label>
                     <span
                       className={`text-[11px] font-mono ${
-                        currentPlatformForm.description.length > 5000 ? 'text-red-400 font-bold' : 'text-slate-400'
+                        descriptionUtf8Bytes > 5000 ? 'text-red-400 font-bold' : 'text-slate-400'
                       }`}
                     >
-                      {currentPlatformForm.description.length} / 5,000 chars
+                      {descriptionUtf8Bytes} / 5,000 UTF-8 bytes ({currentPlatformForm.description.length} chars)
                     </span>
                   </div>
                   <textarea
@@ -817,7 +878,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                             : 'text-slate-400'
                         }`}
                       >
-                        {tagsBudgetUsed} / 500 chars budget
+                        {(currentPlatformForm.tags || []).length} tags · {tagsBudgetUsed} / 500 chars ({Math.max(0, 500 - tagsBudgetUsed)} remaining)
                       </span>
                       <button
                         type="button"
@@ -906,6 +967,54 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     Note: YouTube&apos;s official video upload API does not automatically pin comments. You can copy this comment and pin it via YouTube Studio after publishing.
                   </p>
                 </div>
+
+                {/* Category, Language & Synthetic Content Declarations */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label htmlFor="ytCategorySelect" className="text-xs font-semibold text-slate-300 block mb-1">
+                      YouTube Category
+                    </label>
+                    <select
+                      id="ytCategorySelect"
+                      value={currentPlatformForm.categoryId || '22'}
+                      onChange={(e) => updatePlatformFormField('categoryId', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-border text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {YOUTUBE_CATEGORIES.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="ytLanguageSelect" className="text-xs font-semibold text-slate-300 block mb-1">
+                      Video Language
+                    </label>
+                    <select
+                      id="ytLanguageSelect"
+                      value={currentPlatformForm.defaultLanguage || 'en'}
+                      onChange={(e) => updatePlatformFormField('defaultLanguage', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-border text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {YOUTUBE_LANGUAGES.map((lang) => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(currentPlatformForm.containsSyntheticMedia)}
+                    onChange={(e) => updatePlatformFormField('containsSyntheticMedia', e.target.checked)}
+                    className="rounded text-indigo-600 bg-slate-950 border-border"
+                  />
+                  <span>Contains altered or synthetic content (YouTube disclosure)</span>
+                </label>
 
                 {/* Privacy & Audience Options */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -1128,7 +1237,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                             ? 'danger'
                             : 'warning'
                         }
-                        className="text-[9px] uppercase tracking-wide"
+                        className="text-[10px]"
                       >
                         {match.status}
                       </Badge>
@@ -1137,17 +1246,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setInspectingMatchId(match.publication_id)}
-                          className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white hover:underline px-2 py-1 rounded bg-slate-900 border border-slate-800"
-                        >
-                          Inspect Lifecycle
-                        </button>
-                      )}
-
-                      {match.publication_id && (
-                        <button
-                          type="button"
-                          onClick={() => setInspectingMatchId(match.publication_id)}
-                          className="text-[11px] text-slate-300 hover:text-white hover:underline px-2 py-1 rounded bg-slate-900 border border-slate-800"
+                          className="inline-flex items-center gap-1 text-xs text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 transition-colors"
                         >
                           Inspect Lifecycle
                         </button>
@@ -1158,9 +1257,9 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                           href={match.post_url || `https://youtube.com/shorts/${match.remote_id}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 hover:underline px-2 py-1 rounded bg-slate-900 border border-slate-800"
+                          className="inline-flex items-center gap-1 text-xs text-zinc-200 hover:text-white hover:bg-zinc-800 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 transition-colors"
                         >
-                          <ExternalLink className="w-3 h-3" />
+                          <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
                           <span>View Previous Upload</span>
                         </a>
                       )}
@@ -1170,25 +1269,25 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               </div>
 
               {/* Action Choices: View Previous, Continue Uploading Again, Cancel */}
-              <div className="pt-2 border-t border-amber-800/20 flex flex-wrap items-center justify-between gap-2">
+              <div className="pt-3 border-t border-amber-500/20 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {!allowReupload ? (
                     <Button
                       type="button"
-                      variant="primary"
+                      variant="secondary"
                       size="sm"
                       onClick={() => {
                         setAllowReupload(true);
                       }}
-                      className="text-xs bg-amber-600 hover:bg-amber-500 text-white"
-                      leftIcon={<Check className="w-3.5 h-3.5" />}
+                      className="text-xs !bg-amber-500 hover:!bg-amber-400 !text-zinc-950 font-semibold !border-amber-400/60"
+                      leftIcon={<Check className="w-4 h-4 stroke-[1.5]" />}
                     >
                       Continue Uploading Again
                     </Button>
                   ) : (
                     <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/40 px-2.5 py-1 rounded-lg">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 font-medium bg-emerald-950/60 border border-emerald-700/40 px-2.5 py-1 rounded-lg">
+                        <CheckCircle2 className="w-4 h-4 stroke-[1.5]" />
                         Re-upload Approved
                       </span>
                       <Button
@@ -1198,7 +1297,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                         onClick={() => {
                           setAllowReupload(false);
                         }}
-                        className="text-xs text-slate-400 hover:text-white"
+                        className="text-xs text-zinc-400 hover:text-zinc-100"
                       >
                         Reset Choice
                       </Button>
@@ -1216,10 +1315,10 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   </Button>
                 </div>
 
-                <div className="text-[10px] text-slate-400 italic">
+                <div className="text-[11px] text-zinc-400">
                   {allowReupload
-                    ? 'A fresh upload job will be created upon confirmation.'
-                    : 'Re-uploading requires your explicit approval above.'}
+                    ? 'A fresh upload job will be created upon confirmation'
+                    : 'Re-uploading requires your explicit approval above'}
                 </div>
               </div>
             </div>
@@ -1279,7 +1378,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                             {acc.user_label || acc.account_name}
                           </div>
                           <div className="text-[10px] text-slate-400 capitalize">
-                            {acc.platform} • Privacy: {formData[acc.platform]?.privacyStatus || 'public'}
+                            {acc.platform} • Privacy: {formData[acc.platform]?.privacyStatus || (acc.platform === 'youtube' ? 'private' : 'public')}
                           </div>
                         </div>
                       </div>
@@ -1415,21 +1514,21 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
 
           {publishResult && (
             <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-800/50 text-emerald-200 text-xs space-y-2">
-              <div className="flex items-center gap-2 font-bold text-emerald-300">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Successfully Published to {activePlatform?.name || selectedPlatform}!</span>
+              <div className="flex items-center gap-2 font-semibold text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 stroke-[1.5]" />
+                <span>Published to {activePlatform?.name || selectedPlatform}</span>
               </div>
               {publishResult.post_url && (
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-400">Post URL:</span>
+                  <span className="text-zinc-400">Post URL:</span>
                   <a
                     href={publishResult.post_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-indigo-400 hover:underline flex items-center gap-1"
+                    className="text-zinc-200 hover:underline flex items-center gap-1"
                   >
                     {publishResult.post_url}
-                    <ExternalLink className="w-3 h-3" />
+                    <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
                   </a>
                 </div>
               )}
@@ -1446,26 +1545,25 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
           )}
 
           {/* Alternative: Direct Single-Platform Publish & Test Simulation */}
-          <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+            <div className="flex items-center justify-between gap-4">
               <div>
-                <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-slate-400" />
+                <h4 className="text-xs font-semibold text-zinc-100">
                   Alternative: Direct Single-Platform Publish &amp; Test Simulation
                 </h4>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-zinc-400">
                   {activePlatform?.is_connected
-                    ? `Publish directly to ${activePlatform.name} (${activePlatform.connected_account_name || 'Connected'}) without batch queues.`
-                    : 'Account not connected. Enable Test/Simulation Mode to verify publishing flow.'}
+                    ? `Publish directly to ${activePlatform.name} (${activePlatform.connected_account_name || 'Connected'}) without batch queues`
+                    : 'Account not connected. Enable Test/Simulation Mode to verify publishing flow'}
                 </p>
               </div>
 
-              <label className="text-xs text-slate-300 flex items-center gap-1.5 cursor-pointer">
+              <label className="text-xs text-zinc-300 flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={isTestMode}
                   onChange={(e) => setIsTestMode(e.target.checked)}
-                  className="rounded bg-slate-950 border-border text-indigo-600"
+                  className="rounded bg-zinc-950 border-zinc-700 text-indigo-500"
                 />
                 <span>Test Mode (Simulated)</span>
               </label>
@@ -1481,7 +1579,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               }
               onClick={handlePublish}
               className="w-full text-xs"
-              leftIcon={isPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              leftIcon={isPublishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4 stroke-[1.5]" />}
             >
               {isPublishing
                 ? `Publishing to ${activePlatform?.name}...`
@@ -1494,20 +1592,20 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
           </div>
 
           {/* Prominent Manual Fallback Workflow */}
-          <div className="p-4 rounded-xl bg-slate-950 border border-indigo-900/30 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div className="flex items-center gap-2">
-                <Globe className="w-4 h-4 text-indigo-400" />
-                <span className="text-xs font-bold text-white">
+                <Globe className="w-4 h-4 stroke-[1.5] text-zinc-400" />
+                <span className="text-xs font-semibold text-zinc-100">
                   Manual Upload / Share Fallback (Universal)
                 </span>
               </div>
-              <Badge variant="default" className="text-[10px]">
+              <Badge variant="default" className="text-[11px]">
                 Always Supported
               </Badge>
             </div>
 
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-zinc-400">
               When direct API keys are unavailable or if you prefer to use platform-native audio and interactive stickers:
             </p>
 
@@ -1517,9 +1615,9 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               <a
                 href={getExportDownloadUrl(projectId, video.id)}
                 download={video.output_filename}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-xs text-center"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 transition-colors text-center"
               >
-                <Download className="w-3.5 h-3.5" />
+                <Download className="w-4 h-4 stroke-[1.5]" />
                 <span>1. Download MP4</span>
               </a>
 
@@ -1527,30 +1625,30 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopy(manualData?.title || currentPlatformForm.title, 'title')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-border transition"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors"
               >
-                {copiedKey === 'title' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedKey === 'title' ? 'Copied Title!' : 'Copy Title'}</span>
+                {copiedKey === 'title' ? <Check className="w-4 h-4 stroke-[1.5] text-emerald-400" /> : <Copy className="w-4 h-4 stroke-[1.5]" />}
+                <span>{copiedKey === 'title' ? 'Title copied' : 'Copy Title'}</span>
               </button>
 
               {/* Copy Caption */}
               <button
                 type="button"
                 onClick={() => handleCopy(manualData?.caption || currentPlatformForm.description || currentPlatformForm.caption, 'caption')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-border transition"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors"
               >
-                {copiedKey === 'caption' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedKey === 'caption' ? 'Copied Caption!' : 'Copy Caption'}</span>
+                {copiedKey === 'caption' ? <Check className="w-4 h-4 stroke-[1.5] text-emerald-400" /> : <Copy className="w-4 h-4 stroke-[1.5]" />}
+                <span>{copiedKey === 'caption' ? 'Caption copied' : 'Copy Caption'}</span>
               </button>
 
               {/* Copy Hashtags */}
               <button
                 type="button"
                 onClick={() => handleCopy(manualData?.hashtags_text || (currentPlatformForm.hashtags || []).join(' ') || '#Shorts #viral', 'tags')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-border transition"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors"
               >
-                {copiedKey === 'tags' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedKey === 'tags' ? 'Copied Tags!' : 'Copy Hashtags'}</span>
+                {copiedKey === 'tags' ? <Check className="w-4 h-4 stroke-[1.5] text-emerald-400" /> : <Copy className="w-4 h-4 stroke-[1.5]" />}
+                <span>{copiedKey === 'tags' ? 'Tags copied' : 'Copy Hashtags'}</span>
               </button>
             </div>
 

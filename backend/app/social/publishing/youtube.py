@@ -6,11 +6,16 @@ References (verified 2026-11-25):
 - https://developers.google.com/youtube/data/guides/implementation/videos
 """
 
+import re
 import time
-from typing import Optional
+from typing import Optional, Tuple
 
 import httpx
 
+from app.social.metadata.validators import (
+    compute_youtube_tags_serialized_length,
+    normalize_youtube_tags,
+)
 from app.social.publishing.base import (
     ProgressCallback,
     PublishContext,
@@ -27,6 +32,7 @@ YOUTUBE_UPLOAD_INIT_URL = (
 YOUTUBE_VIDEOS_LIST_URL = "https://www.googleapis.com/youtube/v3/videos"
 YOUTUBE_REQUIRED_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 ALLOWED_PRIVACY_VALUES = {"public", "unlisted", "private"}
+_RANGE_RE = re.compile(r"bytes=0-(\d+)")
 
 
 class YouTubePublishingConnector(PublishingConnector):
@@ -73,15 +79,8 @@ class YouTubePublishingConnector(PublishingConnector):
             )
 
         desc = str(ctx.metadata.get("description") or "").strip()
-        if len(desc) > 5000:
-            raise PublishingPlatformError(
-                category="invalid_metadata",
-                code="YT_DESCRIPTION_TOO_LONG",
-                message=f"YouTube description exceeds 5,000 characters ({len(desc)} chars).",
-                retry_strategy="permanent_failure",
-            )
         try:
-            desc.encode("utf-8")
+            desc_bytes = len(desc.encode("utf-8"))
         except UnicodeEncodeError as exc:
             raise PublishingPlatformError(
                 category="invalid_metadata",
@@ -89,23 +88,25 @@ class YouTubePublishingConnector(PublishingConnector):
                 message=f"YouTube description contains invalid UTF-8 bytes: {exc}",
                 retry_strategy="permanent_failure",
             ) from exc
+        if desc_bytes > 5000:
+            raise PublishingPlatformError(
+                category="invalid_metadata",
+                code="YT_DESCRIPTION_TOO_LONG",
+                message=f"YouTube description ({desc_bytes} UTF-8 bytes) exceeds 5,000-byte limit.",
+                retry_strategy="permanent_failure",
+            )
 
-        # Validate video search tags combined 500-character budget
+        # Validate video search tags combined 500-character serialized budget
         raw_tags = ctx.metadata.get("tags")
         if raw_tags is None:
             raw_tags = ctx.metadata.get("hashtags") or []
-        if isinstance(raw_tags, str):
-            tags_list = [p.strip() for p in raw_tags.split(",") if p.strip()]
-        elif isinstance(raw_tags, list):
-            tags_list = [str(p).strip() for p in raw_tags if str(p).strip()]
-        else:
-            tags_list = []
-        tags_total_chars = sum(len(t.lstrip("#")) for t in tags_list)
+        tags_list = normalize_youtube_tags(raw_tags)
+        tags_total_chars = compute_youtube_tags_serialized_length(tags_list)
         if tags_total_chars > 500:
             raise PublishingPlatformError(
                 category="invalid_metadata",
                 code="YT_TAGS_BUDGET_EXCEEDED",
-                message=f"Combined YouTube tags ({tags_total_chars} chars) exceed 500-character budget.",
+                message=f"Combined YouTube tags ({tags_total_chars} serialized chars) exceed 500-character budget.",
                 retry_strategy="permanent_failure",
             )
 
@@ -124,29 +125,43 @@ class YouTubePublishingConnector(PublishingConnector):
         title = str(ctx.metadata.get("title") or "").strip()
         desc = str(ctx.metadata.get("description") or "").strip()
 
-        # Extract video tags: use explicit tags first; preserve search tags without #; no silent truncation
         raw_tags = ctx.metadata.get("tags")
         if raw_tags is None:
             raw_tags = ctx.metadata.get("hashtags") or []
-        if isinstance(raw_tags, str):
-            tags_list = [p.strip() for p in raw_tags.split(",") if p.strip()]
-        elif isinstance(raw_tags, list):
-            tags_list = [str(p).strip() for p in raw_tags if str(p).strip()]
-        else:
-            tags_list = []
-        tags = [t.lstrip("#") for t in tags_list if t.lstrip("#")]
+        tags = normalize_youtube_tags(raw_tags)
+
+        category_id = str(ctx.metadata.get("category_id") or "22").strip() or "22"
+        default_lang = str(ctx.metadata.get("default_language") or "").strip() or None
+        default_audio_lang = str(ctx.metadata.get("default_audio_language") or default_lang or "").strip() or None
+        made_for_kids = bool(ctx.metadata.get("made_for_kids", False))
+        embeddable = bool(ctx.metadata.get("embeddable", True))
+        yt_license = str(ctx.metadata.get("license") or "youtube").strip()
+        if yt_license not in ("youtube", "creativeCommon"):
+            yt_license = "youtube"
+
+        snippet: dict = {
+            "title": title,
+            "description": desc,
+            "tags": tags,
+            "categoryId": category_id,
+        }
+        if default_lang:
+            snippet["defaultLanguage"] = default_lang
+        if default_audio_lang:
+            snippet["defaultAudioLanguage"] = default_audio_lang
+
+        status_obj: dict = {
+            "privacyStatus": ctx.privacy_status,
+            "selfDeclaredMadeForKids": made_for_kids,
+            "embeddable": embeddable,
+            "license": yt_license,
+        }
+        if ctx.metadata.get("contains_synthetic_media") is not None:
+            status_obj["containsSyntheticMedia"] = bool(ctx.metadata.get("contains_synthetic_media"))
 
         payload = {
-            "snippet": {
-                "title": title,
-                "description": desc,
-                "tags": tags,
-                "categoryId": "22",
-            },
-            "status": {
-                "privacyStatus": ctx.privacy_status,
-                "selfDeclaredMadeForKids": False,
-            },
+            "snippet": snippet,
+            "status": status_obj,
         }
         headers = {
             "Authorization": f"Bearer {ctx.access_token}",
@@ -188,6 +203,72 @@ class YouTubePublishingConnector(PublishingConnector):
             )
         return location
 
+    @staticmethod
+    def _parse_range_next_offset(range_header: Optional[str], fallback: int = 0) -> int:
+        if not range_header:
+            return fallback
+        m = _RANGE_RE.search(range_header)
+        if not m:
+            return fallback
+        return int(m.group(1)) + 1
+
+    def _probe_upload_session(
+        self,
+        client: httpx.Client,
+        ctx: PublishContext,
+        session_id: str,
+    ) -> Tuple[int, Optional[str]]:
+        """Query Google resumable upload session using `Content-Range: bytes */<total>`."""
+        headers = {
+            "Authorization": f"Bearer {ctx.access_token}",
+            "Content-Length": "0",
+            "Content-Range": f"bytes */{ctx.file_size_bytes}",
+        }
+        try:
+            resp = client.put(session_id, content=b"", headers=headers)
+        except httpx.TimeoutException as exc:
+            raise PublishingPlatformError(
+                category="outcome_unknown",
+                code="YT_SESSION_PROBE_TIMEOUT",
+                message="Timed out querying YouTube resumable upload session status.",
+                retry_strategy="reconcile_remote_status_first",
+                remote_session_id=session_id,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise PublishingPlatformError(
+                category="upload_interrupted",
+                code="YT_SESSION_PROBE_ERROR",
+                message=f"Network error querying YouTube upload session: {type(exc).__name__}",
+                retry_strategy="resume_upload",
+                remote_session_id=session_id,
+            ) from exc
+
+        if resp.status_code in (200, 201):
+            try:
+                vid = resp.json().get("id")
+            except Exception:
+                vid = None
+            return ctx.file_size_bytes, vid
+        if resp.status_code == 308:
+            range_hdr = resp.headers.get("Range") or resp.headers.get("range")
+            confirmed_offset = self._parse_range_next_offset(range_hdr, fallback=0)
+            return min(confirmed_offset, ctx.file_size_bytes), None
+        if resp.status_code in (404, 410):
+            raise PublishingPlatformError(
+                category="upload_interrupted",
+                code="YT_UPLOAD_SESSION_EXPIRED",
+                message="YouTube resumable upload session expired or is invalid. Please start a fresh upload.",
+                retry_strategy="manual_intervention_required",
+                remote_session_id=None,
+            )
+        raise classify_http_failure(
+            platform="youtube",
+            status_code=resp.status_code,
+            body_text=resp.text,
+            during_final_commit=False,
+            remote_session_id=session_id,
+        )
+
     def execute_upload(
         self,
         ctx: PublishContext,
@@ -204,14 +285,33 @@ class YouTubePublishingConnector(PublishingConnector):
 
         client = self._client()
         try:
+            # If resuming an existing session, query server-confirmed byte offset first
+            if ctx.remote_session_id:
+                offset, recovered_id = self._probe_upload_session(client, ctx, session_id)
+                if progress_cb and offset > 0:
+                    pct = round((offset / total) * 100.0, 1) if total > 0 else None
+                    progress_cb(offset, total, pct, "uploading")
+                if recovered_id:
+                    return recovered_id
+
             with open(ctx.video_file, "rb") as fh:
+                fh.seek(offset)
                 while offset < total:
+                    if ctx.cancel_check and ctx.cancel_check():
+                        raise PublishingPlatformError(
+                            category="cancelled",
+                            code="YT_UPLOAD_CANCELLED",
+                            message="YouTube upload cancelled by user.",
+                            retry_strategy="manual_intervention_required",
+                            remote_session_id=session_id,
+                        )
                     chunk = fh.read(chunk_size)
                     if not chunk:
                         break
                     end = offset + len(chunk) - 1
                     is_final = (end + 1) >= total
                     headers = {
+                        "Authorization": f"Bearer {ctx.access_token}",
                         "Content-Length": str(len(chunk)),
                         "Content-Range": f"bytes {offset}-{end}/{total}",
                         "Content-Type": "video/mp4",
@@ -235,6 +335,14 @@ class YouTubePublishingConnector(PublishingConnector):
                             remote_session_id=session_id,
                         ) from exc
                     except httpx.HTTPError as exc:
+                        if is_final:
+                            raise PublishingPlatformError(
+                                category="outcome_unknown",
+                                code="YT_FINAL_CHUNK_NETWORK_ERROR",
+                                message=f"Network error on final chunk ({type(exc).__name__}); reconcile upload session before retrying.",
+                                retry_strategy="reconcile_remote_status_first",
+                                remote_session_id=session_id,
+                            ) from exc
                         raise PublishingPlatformError(
                             category="upload_interrupted",
                             code="YT_UPLOAD_NETWORK_ERROR",
@@ -244,7 +352,10 @@ class YouTubePublishingConnector(PublishingConnector):
                         ) from exc
 
                     if resp.status_code == 308:
-                        offset = end + 1
+                        range_hdr = resp.headers.get("Range") or resp.headers.get("range")
+                        offset = self._parse_range_next_offset(range_hdr, fallback=end + 1)
+                        if offset != end + 1:
+                            fh.seek(offset)
                         if progress_cb:
                             pct = round((offset / total) * 100.0, 1) if total > 0 else None
                             progress_cb(offset, total, pct, "uploading")
@@ -259,6 +370,14 @@ class YouTubePublishingConnector(PublishingConnector):
                         except Exception:
                             video_id = None
                         break
+                    elif resp.status_code in (404, 410):
+                        raise PublishingPlatformError(
+                            category="upload_interrupted",
+                            code="YT_UPLOAD_SESSION_EXPIRED",
+                            message="YouTube resumable upload session expired or is invalid.",
+                            retry_strategy="manual_intervention_required",
+                            remote_session_id=None,
+                        )
                     else:
                         raise classify_http_failure(
                             platform="youtube",
@@ -287,13 +406,33 @@ class YouTubePublishingConnector(PublishingConnector):
         media_id: str,
         progress_cb: Optional[ProgressCallback] = None,
     ) -> PublishExecutionResult:
-        """Poll YouTube `videos.list` `processingDetails,status` to confirm transcoding succeeded."""
+        """Poll YouTube `videos.list` `processingDetails,status` with bounded backoff and privacy verification."""
         client = self._client()
         last_proc = "processing"
+        started_at = time.monotonic()
         try:
             for attempt in range(ctx.max_poll_attempts):
+                if ctx.cancel_check and ctx.cancel_check():
+                    raise PublishingPlatformError(
+                        category="cancelled",
+                        code="YT_POLL_CANCELLED",
+                        message="YouTube processing poll cancelled.",
+                        retry_strategy="manual_intervention_required",
+                        remote_session_id=session_id,
+                        remote_media_id=media_id,
+                    )
                 if attempt > 0 and ctx.poll_interval_seconds > 0:
-                    time.sleep(ctx.poll_interval_seconds)
+                    delay = min(
+                        ctx.max_poll_interval_seconds,
+                        ctx.poll_interval_seconds * (1.5 ** min(attempt - 1, 6)),
+                    )
+                    if ctx.poll_timeout_seconds is not None:
+                        remaining = ctx.poll_timeout_seconds - (time.monotonic() - started_at)
+                        if remaining <= 0:
+                            break
+                        delay = min(delay, remaining)
+                    if delay > 0:
+                        time.sleep(delay)
                 try:
                     resp = client.get(
                         YOUTUBE_VIDEOS_LIST_URL,
@@ -301,6 +440,8 @@ class YouTubePublishingConnector(PublishingConnector):
                         headers={"Authorization": f"Bearer {ctx.access_token}"},
                     )
                 except httpx.HTTPError as exc:
+                    if attempt < ctx.max_poll_attempts - 1 and ctx.poll_interval_seconds > 0:
+                        continue
                     raise PublishingPlatformError(
                         category="outcome_unknown",
                         code="YT_STATUS_POLL_ERROR",
@@ -310,6 +451,8 @@ class YouTubePublishingConnector(PublishingConnector):
                         remote_media_id=media_id,
                     ) from exc
 
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < ctx.max_poll_attempts - 1:
+                    continue
                 if resp.status_code != 200:
                     raise classify_http_failure(
                         platform="youtube",
@@ -334,6 +477,8 @@ class YouTubePublishingConnector(PublishingConnector):
                     progress_cb(ctx.file_size_bytes, ctx.file_size_bytes, None, "processing")
 
                 if proc_status == "succeeded" or upload_status == "processed":
+                    actual_privacy = str(status_obj.get("privacyStatus") or "").lower() or None
+                    privacy_mismatch = bool(actual_privacy and actual_privacy != ctx.privacy_status)
                     return PublishExecutionResult(
                         status="published",
                         remote_session_id=session_id,
@@ -341,6 +486,8 @@ class YouTubePublishingConnector(PublishingConnector):
                         remote_publication_id=media_id,
                         published_url=f"https://www.youtube.com/watch?v={media_id}",
                         processing_state="succeeded",
+                        actual_privacy_status=actual_privacy,
+                        privacy_mismatch=privacy_mismatch,
                     )
                 if proc_status in ("failed", "terminated") or upload_status in ("failed", "rejected"):
                     reason = proc.get("processingFailureReason") or status_obj.get("rejectionReason") or proc_status
@@ -366,9 +513,17 @@ class YouTubePublishingConnector(PublishingConnector):
         )
 
     def reconcile_status(self, ctx: PublishContext) -> Optional[PublishExecutionResult]:
-        if not ctx.remote_media_id:
-            return None
-        return self.complete_publication(ctx, ctx.remote_session_id or "", ctx.remote_media_id)
+        if ctx.remote_media_id:
+            return self.complete_publication(ctx, ctx.remote_session_id or "", ctx.remote_media_id)
+        if ctx.remote_session_id:
+            client = self._client()
+            try:
+                _, recovered_id = self._probe_upload_session(client, ctx, ctx.remote_session_id)
+            finally:
+                self._close_if_owned(client)
+            if recovered_id:
+                return self.complete_publication(ctx, ctx.remote_session_id, recovered_id)
+        return None
 
     def get_remote_status(self, ctx: PublishContext) -> StatusSyncResult:
         if not ctx.remote_media_id:

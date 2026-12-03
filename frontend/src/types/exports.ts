@@ -174,3 +174,62 @@ export interface ExportItem {
   created_at: string;
   completed_at?: string | null;
 }
+
+export interface BulkDeleteExportsResponse {
+  deleted_export_ids: string[];
+  failed_export_ids: string[];
+  skipped_active_export_ids: string[];
+  failures: Array<{
+    export_id: string;
+    error_code?: string;
+    message: string;
+  }>;
+  files_removed_count: number;
+  total_deleted: number;
+  total_skipped: number;
+}
+
+export interface ExportDeletionPreviewResponse {
+  selected_exports: Array<{
+    id: string;
+    project_id: string;
+    title: string;
+    status: string;
+    output_path?: string | null;
+    output_filename: string;
+    file_size_bytes: number;
+    duration_seconds: number;
+  }>;
+  total_selected: number;
+  eligible_count: number;
+  active_skipped: Array<{
+    id: string;
+    title: string;
+    reason: string;
+  }>;
+  published_count: number;
+  published_notes: string[];
+  total_bytes_to_reclaim: number;
+  can_safely_delete: boolean;
+  warnings: string[];
+}
+
+export interface BulkExportDownloadInfoResponse {
+  total_requested: number;
+  ready_count: number;
+  unavailable_count: number;
+  ready_items: Array<{
+    id: string;
+    title: string;
+    filename: string;
+    size_bytes: number;
+  }>;
+  unavailable_items: Array<{
+    id: string;
+    title: string;
+    reason: string;
+  }>;
+  total_bytes: number;
+  can_download: boolean;
+  warnings: string[];
+}

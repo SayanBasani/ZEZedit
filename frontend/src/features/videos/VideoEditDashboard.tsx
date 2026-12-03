@@ -50,6 +50,7 @@ import {
   cancelJob,
   deleteCandidate,
   deleteExport,
+  downloadCrossProjectExportsZip,
   downloadExportsZip,
   discoverHighlights,
   fetchAnalysisCacheInfo,
@@ -66,11 +67,14 @@ import {
   fetchProjectExports,
   fetchTimeline,
   generateMoreHighlights,
+  getBulkDownloadInfo,
+  getCrossProjectBulkDownloadInfo,
   getExportDownloadUrl,
   getExportVideoUrl,
   getGlobalThumbnailUrl,
   getSceneThumbnailUrl,
   getStreamMediaUrl,
+  previewBulkDeleteExports,
   reconcileMissingMedia,
   retryJob,
   startMediaAnalysis,
@@ -91,7 +95,11 @@ import {
   DiscoverHighlightsOptions,
   NoveltyHistoryResponse,
 } from '../../types/highlights';
-import { ExportItem, MultiTargetExportPayload } from '../../types/exports';
+import {
+  ExportDeletionPreviewResponse,
+  ExportItem,
+  MultiTargetExportPayload,
+} from '../../types/exports';
 import { JobItem, MediaAssetItem, ProjectItem } from '../../types/projects';
 import { CandidateClipEditorModal } from '../studio/CandidateClipEditorModal';
 import { MediaRelinkModal } from '../media/MediaRelinkModal';
@@ -229,6 +237,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [isBulkDeleteVideoModalOpen, setIsBulkDeleteVideoModalOpen] = useState(false);
   const [activePublishVideo, setActivePublishVideo] = useState<ExportItem | null>(null);
+  const [exportDeletionPreview, setExportDeletionPreview] = useState<ExportDeletionPreviewResponse | null>(null);
+  const [isPreviewingExports, setIsPreviewingExports] = useState(false);
 
 
   // Reset all video-specific state immediately when assetId changes to prevent stale data bleed
@@ -557,6 +567,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         min_duration: config.minDurationSec,
         max_duration: config.maxDurationSec,
         run_synchronously: true,
+        auto_render: false,
       };
 
       let discovered: CandidateItem[] = [];
@@ -862,16 +873,37 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     });
   };
 
+  const openBulkDeleteVideosModal = async () => {
+    if (selectedVideoIds.size === 0) return;
+    setIsBulkDeleteVideoModalOpen(true);
+    setIsPreviewingExports(true);
+    const effPid = asset?.project_id || projectId || 'default';
+    try {
+      const preview = await previewBulkDeleteExports(effPid, Array.from(selectedVideoIds));
+      setExportDeletionPreview(preview);
+    } catch (err) {
+      console.error('Failed to load export deletion preview:', err);
+      setExportDeletionPreview(null);
+    } finally {
+      setIsPreviewingExports(false);
+    }
+  };
+
   const handleExecuteBulkDeleteVideos = async () => {
     if (selectedVideoIds.size === 0) return;
     setIsBulkDeletingVideos(true);
     const effPid = asset?.project_id || projectId || 'default';
     try {
       const res = await bulkDeleteExports(effPid, Array.from(selectedVideoIds));
-      setExportSuccessToast(`Successfully deleted ${res.total_deleted} rendered video(s).`);
-      setTimeout(() => setExportSuccessToast(null), 4000);
+      let msg = `Successfully deleted ${res.total_deleted} rendered video(s).`;
+      if (res.total_skipped > 0) {
+        msg += ` ${res.total_skipped} actively rendering or publishing video(s) were safely skipped.`;
+      }
+      setExportSuccessToast(msg);
+      setTimeout(() => setExportSuccessToast(null), 5000);
       setSelectedVideoIds(new Set());
       setIsBulkDeleteVideoModalOpen(false);
+      setExportDeletionPreview(null);
       await loadIntelligenceData();
     } catch (err: any) {
       alert(`Bulk delete error: ${err.message || 'Failed to delete videos'}`);
@@ -883,9 +915,30 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const handleDownloadSelectedZip = async () => {
     if (selectedVideoIds.size === 0) return;
     setIsDownloadingZip(true);
-    const effPid = asset?.project_id || projectId || 'default';
+    const effPid = (projectId === 'all' || projectId === 'global') ? projectId : (asset?.project_id || projectId || 'default');
+    const isCrossProject = effPid === 'all' || effPid === 'global';
     try {
-      await downloadExportsZip(effPid, Array.from(selectedVideoIds));
+      // 1. Pre-flight download inspection
+      const info = isCrossProject
+        ? await getCrossProjectBulkDownloadInfo(Array.from(selectedVideoIds))
+        : await getBulkDownloadInfo(effPid, Array.from(selectedVideoIds));
+      if (!info.can_download || info.ready_count === 0) {
+        alert(
+          `None of the ${info.total_requested} selected video(s) are completed and available on disk for download.`
+        );
+        return;
+      }
+      if (info.unavailable_count > 0) {
+        setExportSuccessToast(
+          `Packaging ${info.ready_count} ready video(s). (${info.unavailable_count} unavailable video(s) will be skipped).`
+        );
+      }
+      // 2. Stream download ZIP
+      if (isCrossProject) {
+        await downloadCrossProjectExportsZip(Array.from(selectedVideoIds));
+      } else {
+        await downloadExportsZip(effPid, Array.from(selectedVideoIds));
+      }
     } catch (err: any) {
       alert(`Download ZIP error: ${err.message || 'Failed to generate ZIP archive'}`);
     } finally {
@@ -2090,7 +2143,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setIsBulkDeleteVideoModalOpen(true)}
+                      onClick={openBulkDeleteVideosModal}
                       className="text-xs text-red-400 border-red-500/30 hover:bg-red-500/10"
                       leftIcon={<Trash2 className="w-3.5 h-3.5" />}
                     >
@@ -3347,7 +3400,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       {/* Bulk Delete Videos Modal */}
       {isBulkDeleteVideoModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-red-800/50 bg-slate-900 p-6 space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg rounded-2xl border border-red-800/50 bg-slate-900 p-6 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-full bg-red-950 text-red-400 border border-red-800/40 shrink-0">
                 <AlertTriangle className="w-6 h-6" />
@@ -3357,25 +3410,101 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   Delete {selectedVideoIds.size} Rendered Video{selectedVideoIds.size > 1 ? 's' : ''}?
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  This permanently deletes the selected output MP4 video files from disk.
+                  This permanently removes the generated MP4 video files from disk.
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs text-slate-300">
-              <div className="flex items-center gap-2 text-emerald-400 text-[11px] font-semibold">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Safe Deletion Guarantee</span>
+            {isPreviewingExports ? (
+              <div className="p-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                <span>Auditing active rendering, publishing, and disk dependencies...</span>
               </div>
-              <p className="text-[11px] text-slate-400">
-                Your original source video, highlight candidate scripts, timeline edits, and project configuration will remain 100% safe and intact.
-              </p>
-            </div>
+            ) : exportDeletionPreview ? (
+              <div className="space-y-3">
+                {/* Metrics */}
+                <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">Eligible to Delete</span>
+                    <span className="text-base font-bold text-red-400">
+                      {exportDeletionPreview.eligible_count}
+                    </span>
+                    <span className="text-[10px] text-slate-500 block">Video files</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">Active / Skipped</span>
+                    <span className="text-base font-bold text-amber-400">
+                      {exportDeletionPreview.active_skipped.length}
+                    </span>
+                    <span className="text-[10px] text-slate-500 block">Rendering/publishing</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">Storage Reclaimed</span>
+                    <span className="text-base font-bold text-emerald-400">
+                      {(exportDeletionPreview.total_bytes_to_reclaim / (1024 * 1024)).toFixed(1)} MB
+                    </span>
+                    <span className="text-[10px] text-emerald-500 block">Disk space</span>
+                  </div>
+                </div>
+
+                {/* Skipped Notice */}
+                {exportDeletionPreview.active_skipped.length > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-800/40 text-xs text-amber-200 space-y-1">
+                    <span className="font-semibold text-[11px] block">
+                      Protected Active Operations:
+                    </span>
+                    <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-300/90">
+                      {exportDeletionPreview.active_skipped.map((s) => (
+                        <li key={s.id}>
+                          <strong>{s.title}</strong>: {s.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Remote Publishing Preservation Guarantee */}
+                {exportDeletionPreview.published_count > 0 && (
+                  <div className="p-3 rounded-xl bg-indigo-950/30 border border-indigo-800/40 text-xs text-indigo-200 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-indigo-300 text-[11px]">
+                      <ShieldCheck className="w-4 h-4 text-indigo-400 shrink-0" />
+                      <span>Remote Social Publications Unaffected ({exportDeletionPreview.published_count})</span>
+                    </div>
+                    <p className="text-[11px] text-indigo-300/90">
+                      Deleting local output video files will <strong>NOT</strong> delete or alter any published videos on YouTube, Instagram, or Facebook. Local publication records and audit history are safely preserved.
+                    </p>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1 text-xs text-slate-300">
+                  <div className="flex items-center gap-1.5 text-emerald-400 text-[11px] font-semibold">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Safe Deletion Guarantee</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Original source videos, scripts, timeline edits, and project configuration remain 100% intact.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs text-slate-300">
+                <div className="flex items-center gap-2 text-emerald-400 text-[11px] font-semibold">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>Safe Deletion Guarantee</span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Your original source video, highlight candidate scripts, timeline edits, and project configuration will remain 100% safe and intact.
+                </p>
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setIsBulkDeleteVideoModalOpen(false)}
+                onClick={() => {
+                  setIsBulkDeleteVideoModalOpen(false);
+                  setExportDeletionPreview(null);
+                }}
                 disabled={isBulkDeletingVideos}
                 className="px-4 py-2 text-xs rounded-lg border border-border bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
               >
@@ -3384,7 +3513,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               <button
                 type="button"
                 onClick={handleExecuteBulkDeleteVideos}
-                disabled={isBulkDeletingVideos}
+                disabled={isBulkDeletingVideos || isPreviewingExports}
                 className="px-4 py-2 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-500 text-white transition flex items-center gap-2 shadow-xs disabled:opacity-50"
               >
                 {isBulkDeletingVideos ? (
@@ -3395,7 +3524,10 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 ) : (
                   <>
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Yes, Delete {selectedVideoIds.size} Video{selectedVideoIds.size > 1 ? 's' : ''}</span>
+                    <span>
+                      Yes, Delete {exportDeletionPreview ? exportDeletionPreview.eligible_count : selectedVideoIds.size} Video
+                      {(exportDeletionPreview ? exportDeletionPreview.eligible_count : selectedVideoIds.size) > 1 ? 's' : ''}
+                    </span>
                   </>
                 )}
               </button>

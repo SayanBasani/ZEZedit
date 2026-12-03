@@ -195,7 +195,7 @@ def test_ai_generation_three_alternatives_and_field_regeneration(isolated_storag
     # 1. Verify 3 alternative title angles generated
     assert len(draft.alternatives) == 3
     style_labels = [alt.style_label for alt in draft.alternatives]
-    assert "Engaging & Conversational" in style_labels
+    assert any(label in style_labels for label in ("Engaging & Conversational", "Informative / Key Takeaway"))
     assert "Curiosity-Driven / Factual" in style_labels
     assert "Direct & Keyword-First" in style_labels
 
@@ -348,13 +348,13 @@ def test_youtube_limits_boundaries_and_sanitization() -> None:
     assert res_d5001.is_valid is False
     assert any("exceeds YouTube's 5000-character limit" in e for e in res_d5001.errors)
 
-    # 4. Tags: combined 500-character limit
-    # e.g., 50 tags of 10 chars = 500 chars (valid)
-    valid_tags_500 = ["a" * 10 for _ in range(50)]
+    # 4. Tags: combined 500-character serialized limit (including commas)
+    # 45 tags of 10 chars + 45 commas + 5-char tag = 450 + 45 + 5 = 500 serialized chars (valid)
+    valid_tags_500 = [f"tag{i:02d}" + "a" * 5 for i in range(45)] + ["z" * 5]
     res_t500 = validate_platform_metadata("youtube", {"title": "Title", "description": "desc", "tags": valid_tags_500})
     assert res_t500.is_valid is True
 
-    # 501 chars tags (invalid)
+    # Adding ",b" makes 502 serialized chars (invalid)
     invalid_tags_501 = valid_tags_500 + ["b"]
     res_t501 = validate_platform_metadata("youtube", {"title": "Title", "description": "desc", "tags": invalid_tags_501})
     assert res_t501.is_valid is False

@@ -9,9 +9,11 @@ from typing import Any, Dict, List, Optional
 from app.db.connection import sqlite_session
 from app.social.metadata.schemas import (
     ClipEvidenceBundle,
+    MetadataQualityIndicators,
     MetadataValidationResult,
     MetadataVariant,
     SocialMetadataDraftResponse,
+    TagCandidateDetail,
 )
 
 
@@ -38,8 +40,19 @@ class SocialMetadataRepository:
         generation_mode: str,
         evidence: ClipEvidenceBundle,
         validation: MetadataValidationResult,
+        locked_fields: Optional[List[str]] = None,
+        quality_indicators: Optional[MetadataQualityIndicators] = None,
+        tag_details: Optional[List[TagCandidateDetail]] = None,
+        generation_latency_ms: Optional[float] = None,
     ) -> SocialMetadataDraftResponse:
         now_iso = datetime.now(timezone.utc).isoformat()
+        val_payload = validation.model_dump()
+        val_payload["_seo_meta"] = {
+            "locked_fields": list(locked_fields or []),
+            "quality_indicators": quality_indicators.model_dump() if quality_indicators else None,
+            "tag_details": [t.model_dump() for t in (tag_details or [])],
+            "generation_latency_ms": generation_latency_ms,
+        }
         with sqlite_session(self.db_path) as conn:
             existing = conn.execute(
                 "SELECT id, created_at FROM social_metadata_drafts WHERE owner_key = ? AND export_id = ? AND platform = ?",
@@ -85,7 +98,7 @@ class SocialMetadataRepository:
                     model_name,
                     generation_mode,
                     evidence.model_dump_json(),
-                    validation.model_dump_json(),
+                    json.dumps(val_payload),
                     created_at,
                     now_iso,
                 ),
@@ -123,6 +136,19 @@ class SocialMetadataRepository:
 
     @staticmethod
     def _row_to_response(row) -> SocialMetadataDraftResponse:
+        evidence = ClipEvidenceBundle(**json.loads(row["evidence_json"] or "{}"))
+        grounding_summary = evidence.evidence_summary or (
+            f"Evidence: {len(evidence.transcript_segments)} transcript segment(s), "
+            f"{len(evidence.scene_descriptions)} visual observation(s)"
+        )
+        raw_val = json.loads(row["validation_json"] or "{}")
+        seo_meta = raw_val.pop("_seo_meta", {}) if isinstance(raw_val, dict) else {}
+        qi_raw = seo_meta.get("quality_indicators")
+        quality_indicators = MetadataQualityIndicators(**qi_raw) if isinstance(qi_raw, dict) else None
+        tag_details = [TagCandidateDetail(**t) for t in (seo_meta.get("tag_details") or []) if isinstance(t, dict)]
+        locked_fields = [str(f) for f in (seo_meta.get("locked_fields") or [])]
+        generation_latency_ms = seo_meta.get("generation_latency_ms")
+
         return SocialMetadataDraftResponse(
             id=row["id"],
             project_id=row["project_id"],
@@ -136,8 +162,13 @@ class SocialMetadataRepository:
             provider_name=row["provider_name"],
             model_name=row["model_name"],
             generation_mode=row["generation_mode"],
-            evidence=ClipEvidenceBundle(**json.loads(row["evidence_json"] or "{}")),
-            validation=MetadataValidationResult(**json.loads(row["validation_json"] or "{}")),
+            generation_latency_ms=generation_latency_ms,
+            locked_fields=locked_fields,
+            quality_indicators=quality_indicators,
+            tag_details=tag_details,
+            evidence=evidence,
+            validation=MetadataValidationResult(**raw_val),
+            grounding_summary=grounding_summary,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

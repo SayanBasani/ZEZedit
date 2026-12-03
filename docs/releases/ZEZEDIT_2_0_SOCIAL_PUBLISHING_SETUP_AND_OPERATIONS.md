@@ -40,8 +40,10 @@ ZEZEDIT_SOCIAL_META_APP_ID=<meta-app-id>
 ZEZEDIT_SOCIAL_META_APP_SECRET=<meta-app-secret>
 ```
 
-### Required Platform Scopes & Approvals
-- **YouTube:** `https://www.googleapis.com/auth/youtube.upload` and `youtube.readonly`. Requires Google OAuth consent screen verification for external users.
+### Required Platform Scopes, Quotas & Operational Notes
+- **YouTube:** `https://www.googleapis.com/auth/youtube.upload` and `https://www.googleapis.com/auth/youtube.readonly`. Requires Google OAuth consent screen verification for public/unlisted API uploads (unverified Testing-mode apps are restricted to `private` uploads). Default YouTube Data API v3 `videos.insert` quota is **100 uploads/day** in the Video Uploads bucket (plus 10,000 units/day for general read/status calls).
+- **YouTube Resumable Upload & Recovery:** ZEZEdit uploads in 4 MiB chunks, tracks server-confirmed `Range` offsets, probes `Content-Range: bytes */<total>` on resume/reconcile to prevent duplicate uploads, polls `videos.list` with bounded exponential backoff, and checks `status.privacyStatus` for mismatches.
+- **YouTube Metadata Limits:** Title ≤ 100 chars (no `<` or `>`); Description ≤ **5,000 UTF-8 bytes**; Tags ≤ **500 serialized characters** (comma-separated, multi-word tags quoted).
 - **Instagram Reels:** Professional (Business or Creator) account linked to a Facebook Page, `instagram_content_publish` and `instagram_basic` permissions, Meta App Review approval, and a publicly reachable HTTPS `ZEZEDIT_SOCIAL_PUBLIC_BASE_URL`.
 - **Facebook Page Reels:** Managed Facebook Page with `pages_manage_posts` and `pages_show_list` permissions and Meta App Review approval.
 

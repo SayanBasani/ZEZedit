@@ -297,7 +297,7 @@ class ExportService:
         offset: int = 0,
     ) -> List[ExportRecord]:
         """List exports for a project with optional candidate, asset, timeline, batch, search, status, and sorting filtering."""
-        query = "SELECT * FROM exports WHERE project_id = ?"
+        query = "SELECT * FROM exports WHERE project_id = ? AND status != 'deleted'"
         params: list = [project_id]
         if candidate_id:
             query += " AND candidate_id = ?"
@@ -351,7 +351,7 @@ class ExportService:
         aspect_ratio: Optional[str] = None,
     ) -> int:
         """Count total exports matching filters for scalable pagination."""
-        query = "SELECT COUNT(*) FROM exports WHERE project_id = ?"
+        query = "SELECT COUNT(*) FROM exports WHERE project_id = ? AND status != 'deleted'"
         params: list = [project_id]
         if candidate_id:
             query += " AND candidate_id = ?"
@@ -390,53 +390,343 @@ class ExportService:
                 raise NotFoundError(f"Export '{export_id}' not found in project '{project_id}'.")
             return self._row_to_export_record(row)
 
-    def delete_export(self, project_id: str, export_id: str) -> bool:
-        """Delete an export record and its generated output video file."""
+    def delete_export(self, project_id: str, export_id: str) -> dict:
+        """Delete an export record and its generated output video file safely.
+        If publication history references this export, unlinks the local file and soft-deletes
+        the export record so publication history is safely preserved without cascade deletion.
+        """
         export = self.get_export(project_id, export_id)
-        if export.output_path:
-            p = Path(export.output_path)
-            try:
-                resolved = p.resolve()
-                storage_root = self.settings.storage_root.resolve()
-                if resolved.is_relative_to(storage_root) and p.exists():
-                    p.unlink(missing_ok=True)
-                elif not resolved.is_relative_to(storage_root):
-                    logger.warning("Refusing to delete export file outside storage root: %s", p)
-            except Exception as exc:
-                logger.warning("Could not delete export file %s: %s", p, exc)
+
+        # 1. Guard against deleting actively rendering exports
+        if export.status in ("queued", "rendering"):
+            raise AppError(
+                code="ACTIVE_OPERATION_IN_PROGRESS",
+                message=f"Cannot delete export '{export_id}': video render is currently {export.status}.",
+                status_code=409,
+            )
 
         with sqlite_session(self.db_path) as conn:
-            conn.execute("DELETE FROM exports WHERE id = ? AND project_id = ?", (export_id, project_id))
-        return True
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+
+            # 2. Guard against active social publish jobs
+            if "social_publish_jobs" in tables:
+                active_job = conn.execute(
+                    "SELECT id, platform, status FROM social_publish_jobs WHERE export_id = ? AND status IN ('queued', 'validating', 'uploading', 'processing', 'publishing')",
+                    (export_id,),
+                ).fetchone()
+                if active_job:
+                    raise AppError(
+                        code="ACTIVE_PUBLISHING_IN_PROGRESS",
+                        message=f"Cannot delete export '{export_id}': active social publishing job '{active_job['id']}' ({active_job['platform']}) is {active_job['status']}.",
+                        status_code=409,
+                    )
+
+            # 3. Check for publication history
+            has_pub_history = False
+            if "social_publications" in tables:
+                pub_count = conn.execute(
+                    "SELECT COUNT(*) FROM social_publications WHERE export_id = ?",
+                    (export_id,),
+                ).fetchone()
+                if pub_count and pub_count[0] > 0:
+                    has_pub_history = True
+
+            if not has_pub_history and "social_publish_jobs" in tables:
+                job_count = conn.execute(
+                    "SELECT COUNT(*) FROM social_publish_jobs WHERE export_id = ?",
+                    (export_id,),
+                ).fetchone()
+                if job_count and job_count[0] > 0:
+                    has_pub_history = True
+
+            # 4. Safely unlink the local output video file from disk
+            file_removed = False
+            if export.output_path:
+                p = Path(export.output_path)
+                try:
+                    resolved = p.resolve()
+                    storage_root = self.settings.storage_root.resolve()
+                    if resolved.is_relative_to(storage_root) and p.exists():
+                        p.unlink(missing_ok=True)
+                        file_removed = True
+                    elif not resolved.is_relative_to(storage_root):
+                        logger.warning("Refusing to delete export file outside storage root: %s", p)
+                except Exception as exc:
+                    logger.warning("Could not delete export file %s: %s", p, exc)
+
+            # 5. Database removal / retention
+            if has_pub_history:
+                # Soft-delete the export record to preserve social publication history
+                conn.execute(
+                    "UPDATE exports SET status = 'deleted', output_path = NULL, file_size_bytes = 0 WHERE id = ? AND project_id = ?",
+                    (export_id, project_id),
+                )
+            else:
+                # Hard delete if no publication history
+                conn.execute("DELETE FROM exports WHERE id = ? AND project_id = ?", (export_id, project_id))
+
+        return {
+            "export_id": export_id,
+            "deleted": True,
+            "retained_for_history": has_pub_history,
+            "file_removed": file_removed,
+        }
+
+    def preview_bulk_delete_exports(self, project_id: str, export_ids: List[str]) -> Dict[str, Any]:
+        """Inspect and preview the impact of deleting one or more exports."""
+        selected_exports: List[Dict[str, Any]] = []
+        active_skipped: List[Dict[str, Any]] = []
+        published_notes: List[str] = []
+        total_bytes = 0
+        published_count = 0
+        warnings: List[str] = []
+
+        with sqlite_session(self.db_path) as conn:
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+
+            for exp_id in export_ids:
+                row = conn.execute(
+                    "SELECT id, project_id, title, status, output_path, output_filename, file_size_bytes, duration_seconds FROM exports WHERE id = ? AND project_id = ?",
+                    (exp_id, project_id),
+                ).fetchone()
+                if not row:
+                    warnings.append(f"Export '{exp_id}' not found in project '{project_id}'.")
+                    continue
+
+                item = dict(row)
+                selected_exports.append(item)
+
+                # Check rendering state
+                if item["status"] in ("queued", "rendering"):
+                    active_skipped.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": f"Video is currently {item['status']}",
+                    })
+                    continue
+
+                # Check social publishing state
+                is_publishing = False
+                if "social_publish_jobs" in tables:
+                    pub_job = conn.execute(
+                        "SELECT id, platform, status FROM social_publish_jobs WHERE export_id = ? AND status IN ('queued', 'validating', 'uploading', 'processing', 'publishing')",
+                        (exp_id,),
+                    ).fetchone()
+                    if pub_job:
+                        is_publishing = True
+                        active_skipped.append({
+                            "id": exp_id,
+                            "title": item["title"],
+                            "reason": f"Active social publishing to {pub_job['platform']} ({pub_job['status']})",
+                        })
+                        continue
+
+                # Check publication history
+                is_published = False
+                if "social_publications" in tables:
+                    pubs = conn.execute(
+                        "SELECT platform, status, post_url FROM social_publications WHERE export_id = ?",
+                        (exp_id,),
+                    ).fetchall()
+                    if pubs:
+                        is_published = True
+                        published_count += 1
+                        for p in pubs:
+                            published_notes.append(
+                                f"'{item['title']}' was published to {p['platform']} ({p['status']}). Deleting local file will NOT delete the remote video."
+                            )
+
+                if not is_published and "social_publish_jobs" in tables:
+                    jobs = conn.execute(
+                        "SELECT platform, status FROM social_publish_jobs WHERE export_id = ? AND status = 'published'",
+                        (exp_id,),
+                    ).fetchall()
+                    if jobs:
+                        published_count += 1
+
+                total_bytes += item.get("file_size_bytes") or 0
+
+        eligible_count = len(selected_exports) - len(active_skipped)
+        if published_count > 0:
+            warnings.append(
+                f"{published_count} export(s) have existing social publications. Deleting local exports will NOT affect remote posts on YouTube, Instagram, or Facebook."
+            )
+        if active_skipped:
+            warnings.append(
+                f"{len(active_skipped)} export(s) are currently rendering or publishing and will be SKIPPED."
+            )
+
+        return {
+            "selected_exports": selected_exports,
+            "total_selected": len(selected_exports),
+            "eligible_count": eligible_count,
+            "active_skipped": active_skipped,
+            "published_count": published_count,
+            "published_notes": published_notes,
+            "total_bytes_to_reclaim": total_bytes,
+            "can_safely_delete": eligible_count > 0,
+            "warnings": warnings,
+        }
 
     def bulk_delete_exports(self, project_id: str, export_ids: List[str]) -> Dict[str, Any]:
-        """Delete multiple export records and their output video files."""
+        """Delete multiple export records and their output video files safely."""
+        if len(export_ids) > 200:
+            raise AppError(
+                code="BATCH_SIZE_EXCEEDED",
+                message="Cannot delete more than 200 exports in a single bulk operation.",
+                status_code=400,
+            )
+
         deleted: List[str] = []
         failed: List[str] = []
+        skipped_active: List[str] = []
+        failures: List[Dict[str, Any]] = []
+        files_removed = 0
+
         for exp_id in export_ids:
             try:
-                self.delete_export(project_id, exp_id)
+                res = self.delete_export(project_id, exp_id)
                 deleted.append(exp_id)
+                if res.get("file_removed"):
+                    files_removed += 1
+            except AppError as exc:
+                if exc.code in ("ACTIVE_OPERATION_IN_PROGRESS", "ACTIVE_PUBLISHING_IN_PROGRESS"):
+                    skipped_active.append(exp_id)
+                else:
+                    failed.append(exp_id)
+                    failures.append({"export_id": exp_id, "error_code": exc.code, "message": str(exc)})
             except Exception as exc:
                 logger.warning("Failed to delete export %s: %s", exp_id, exc)
                 failed.append(exp_id)
+                failures.append({"export_id": exp_id, "error_code": "EXPORT_DELETE_FAILED", "message": str(exc)})
+
         return {
             "deleted_export_ids": deleted,
             "failed_export_ids": failed,
+            "skipped_active_export_ids": skipped_active,
+            "failures": failures,
+            "files_removed_count": files_removed,
             "total_deleted": len(deleted),
+            "total_skipped": len(skipped_active),
+        }
+
+    def get_bulk_download_info(self, project_id: str, export_ids: List[str]) -> Dict[str, Any]:
+        """Inspect selected exports to verify availability, file presence, and size before download."""
+        ready_items: List[Dict[str, Any]] = []
+        unavailable_items: List[Dict[str, Any]] = []
+        total_bytes = 0
+        warnings: List[str] = []
+
+        storage_root = self.settings.storage_root.resolve()
+
+        with sqlite_session(self.db_path) as conn:
+            for exp_id in export_ids:
+                row = conn.execute(
+                    "SELECT id, title, status, output_path, output_filename, file_size_bytes FROM exports WHERE id = ? AND project_id = ?",
+                    (exp_id, project_id),
+                ).fetchone()
+                if not row:
+                    unavailable_items.append({"id": exp_id, "title": "Unknown", "reason": "Export not found"})
+                    continue
+
+                item = dict(row)
+                if item["status"] != "completed":
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": f"Video is not completed ({item['status']})",
+                    })
+                    continue
+
+                if not item["output_path"]:
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": "No output video file recorded",
+                    })
+                    continue
+
+                file_path = Path(item["output_path"]).resolve()
+                if not file_path.exists() or not file_path.is_file():
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": "Physical video file is missing from disk",
+                    })
+                    continue
+
+                if not file_path.is_relative_to(storage_root):
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": "Security violation: file path is outside storage root",
+                    })
+                    continue
+
+                actual_size = file_path.stat().st_size
+                total_bytes += actual_size
+                ready_items.append({
+                    "id": exp_id,
+                    "title": item["title"],
+                    "filename": item["output_filename"] or file_path.name,
+                    "size_bytes": actual_size,
+                })
+
+        if unavailable_items:
+            warnings.append(
+                f"{len(unavailable_items)} of {len(export_ids)} selected videos are unavailable and will be skipped."
+            )
+
+        return {
+            "total_requested": len(export_ids),
+            "ready_count": len(ready_items),
+            "unavailable_count": len(unavailable_items),
+            "ready_items": ready_items,
+            "unavailable_items": unavailable_items,
+            "total_bytes": total_bytes,
+            "can_download": len(ready_items) > 0,
+            "warnings": warnings,
         }
 
     def create_exports_zip(self, project_id: str, export_ids: List[str]) -> tuple[Path, str]:
-        """Package specified export video files into a temporary ZIP archive."""
+        """Package specified completed export video files into a temporary ZIP archive safely."""
         import zipfile
         import json
         import re
         import uuid
+        import shutil
         from datetime import datetime, timezone
+
+        if not export_ids:
+            raise ValidationError("No export IDs provided for bulk download.")
 
         layout = StorageLayout.from_root(self.settings.storage_root)
         zip_temp_dir = layout.temp / "zip_downloads"
         zip_temp_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Prune stale ZIP archives older than 1 hour
+        now_ts = time.time()
+        for old_zip in zip_temp_dir.glob("*.zip"):
+            try:
+                if now_ts - old_zip.stat().st_mtime > 3600:
+                    old_zip.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        # 2. Inspect available files and check disk space
+        download_info = self.get_bulk_download_info(project_id, export_ids)
+        if download_info["ready_count"] == 0:
+            raise ValidationError(
+                "None of the selected video exports are completed and ready for download.",
+                details={"unavailable": download_info["unavailable_items"]},
+            )
+
+        total_bytes = download_info["total_bytes"]
+        free_bytes = shutil.disk_usage(zip_temp_dir).free
+        if free_bytes < total_bytes * 1.2:
+            raise StorageQuotaExceededError(
+                f"Insufficient disk space in temporary storage. Required: {total_bytes * 1.2 / (1024*1024):.1f} MB, Available: {free_bytes / (1024*1024):.1f} MB"
+            )
 
         archive_name = f"zezedit_project_{project_id[:8]}_exports_{uuid.uuid4().hex[:6]}.zip"
         zip_path = zip_temp_dir / archive_name
@@ -444,13 +734,14 @@ class ExportService:
         storage_root = self.settings.storage_root.resolve()
         included_files = []
         skipped_files = []
+        used_arcnames: set = set()
 
         with zipfile.ZipFile(zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
             for exp_id in export_ids:
                 try:
                     exp = self.get_export(project_id, exp_id)
-                    if not exp.output_path:
-                        skipped_files.append({"id": exp_id, "reason": "No output path recorded"})
+                    if exp.status != "completed" or not exp.output_path:
+                        skipped_files.append({"id": exp_id, "reason": f"Export status is {exp.status}"})
                         continue
                     file_path = Path(exp.output_path).resolve()
                     if not file_path.exists() or not file_path.is_file():
@@ -460,8 +751,16 @@ class ExportService:
                         skipped_files.append({"id": exp_id, "reason": "File outside storage root"})
                         continue
 
+                    # Safe relative filename with collision prevention
                     clean_title = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', exp.title or 'short').strip('_')
-                    arcname = f"{clean_title}_{exp.id[:6]}.mp4"
+                    base_arcname = f"{clean_title}_{exp.id[:6]}.mp4"
+                    arcname = base_arcname
+                    counter = 1
+                    while arcname in used_arcnames:
+                        arcname = f"{clean_title}_{exp.id[:6]}_{counter}.mp4"
+                        counter += 1
+                    used_arcnames.add(arcname)
+
                     zf.write(file_path, arcname=arcname)
                     included_files.append({
                         "id": exp.id,
@@ -476,6 +775,185 @@ class ExportService:
 
             manifest = {
                 "project_id": project_id,
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+                "total_requested": len(export_ids),
+                "total_included": len(included_files),
+                "total_skipped": len(skipped_files),
+                "included_videos": included_files,
+                "skipped": skipped_files,
+            }
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+        return zip_path, archive_name
+
+    def get_cross_project_bulk_download_info(self, export_ids: List[str]) -> Dict[str, Any]:
+        """Inspect selected exports across any projects to verify availability, file presence, and size before download."""
+        ready_items: List[Dict[str, Any]] = []
+        unavailable_items: List[Dict[str, Any]] = []
+        total_bytes = 0
+        warnings: List[str] = []
+
+        storage_root = self.settings.storage_root.resolve()
+
+        with sqlite_session(self.db_path) as conn:
+            for exp_id in export_ids:
+                row = conn.execute(
+                    "SELECT id, project_id, title, status, output_path, output_filename, file_size_bytes FROM exports WHERE id = ?",
+                    (exp_id,),
+                ).fetchone()
+                if not row:
+                    unavailable_items.append({"id": exp_id, "title": "Unknown", "reason": "Export not found"})
+                    continue
+
+                item = dict(row)
+                if item["status"] != "completed":
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": f"Video is not completed ({item['status']})",
+                    })
+                    continue
+
+                if not item["output_path"]:
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": "No output video file recorded",
+                    })
+                    continue
+
+                file_path = Path(item["output_path"]).resolve()
+                if not file_path.exists() or not file_path.is_file():
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": "Physical video file is missing from disk",
+                    })
+                    continue
+
+                if not file_path.is_relative_to(storage_root):
+                    unavailable_items.append({
+                        "id": exp_id,
+                        "title": item["title"],
+                        "reason": "Security violation: file path is outside storage root",
+                    })
+                    continue
+
+                actual_size = file_path.stat().st_size
+                total_bytes += actual_size
+                ready_items.append({
+                    "id": exp_id,
+                    "title": item["title"],
+                    "filename": item["output_filename"] or file_path.name,
+                    "size_bytes": actual_size,
+                    "project_id": item["project_id"],
+                })
+
+        if unavailable_items:
+            warnings.append(
+                f"{len(unavailable_items)} of {len(export_ids)} selected videos are unavailable and will be skipped."
+            )
+
+        return {
+            "total_requested": len(export_ids),
+            "ready_count": len(ready_items),
+            "unavailable_count": len(unavailable_items),
+            "ready_items": ready_items,
+            "unavailable_items": unavailable_items,
+            "total_bytes": total_bytes,
+            "can_download": len(ready_items) > 0,
+            "warnings": warnings,
+        }
+
+    def create_cross_project_exports_zip(self, export_ids: List[str]) -> tuple[Path, str]:
+        """Package specified completed export video files from any project into a temporary ZIP archive safely."""
+        import zipfile
+        import json
+        import re
+        import uuid
+        import shutil
+        import time
+        from datetime import datetime, timezone
+
+        if not export_ids:
+            raise ValidationError("No export IDs provided for bulk download.")
+
+        layout = StorageLayout.from_root(self.settings.storage_root)
+        zip_temp_dir = layout.temp / "zip_downloads"
+        zip_temp_dir.mkdir(parents=True, exist_ok=True)
+
+        now_ts = time.time()
+        for old_zip in zip_temp_dir.glob("*.zip"):
+            try:
+                if now_ts - old_zip.stat().st_mtime > 3600:
+                    old_zip.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        download_info = self.get_cross_project_bulk_download_info(export_ids)
+        if download_info["ready_count"] == 0:
+            raise ValidationError(
+                "None of the selected video exports are completed and ready for download.",
+                details={"unavailable": download_info["unavailable_items"]},
+            )
+
+        total_bytes = download_info["total_bytes"]
+        free_bytes = shutil.disk_usage(zip_temp_dir).free
+        if free_bytes < total_bytes * 1.2:
+            raise StorageQuotaExceededError(
+                f"Insufficient disk space in temporary storage. Required: {total_bytes * 1.2 / (1024*1024):.1f} MB, Available: {free_bytes / (1024*1024):.1f} MB"
+            )
+
+        archive_name = f"zezedit_bulk_exports_{uuid.uuid4().hex[:8]}.zip"
+        zip_path = zip_temp_dir / archive_name
+
+        storage_root = self.settings.storage_root.resolve()
+        included_files = []
+        skipped_files = []
+        used_arcnames: set = set()
+
+        with zipfile.ZipFile(zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            with sqlite_session(self.db_path) as conn:
+                for exp_id in export_ids:
+                    row = conn.execute(
+                        "SELECT id, project_id, title, status, output_path, output_filename, file_size_bytes FROM exports WHERE id = ?",
+                        (exp_id,),
+                    ).fetchone()
+                    if not row:
+                        skipped_files.append({"id": exp_id, "reason": "Export record not found"})
+                        continue
+                    exp = dict(row)
+                    if exp["status"] != "completed" or not exp["output_path"]:
+                        skipped_files.append({"id": exp_id, "reason": f"Export status is {exp['status']}"})
+                        continue
+                    file_path = Path(exp["output_path"]).resolve()
+                    if not file_path.exists() or not file_path.is_file():
+                        skipped_files.append({"id": exp_id, "reason": f"File missing at {file_path}"})
+                        continue
+                    if not file_path.is_relative_to(storage_root):
+                        skipped_files.append({"id": exp_id, "reason": "Security violation: file path is outside storage root"})
+                        continue
+
+                    clean_title = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', exp.get("title") or 'short').strip('_')
+                    base_arcname = f"{clean_title}_{exp['id'][:6]}.mp4"
+                    arcname = base_arcname
+                    counter = 1
+                    while arcname in used_arcnames:
+                        arcname = f"{clean_title}_{exp['id'][:6]}_{counter}.mp4"
+                        counter += 1
+                    used_arcnames.add(arcname)
+
+                    zf.write(file_path, arcname=arcname)
+                    included_files.append({
+                        "id": exp["id"],
+                        "project_id": exp.get("project_id"),
+                        "title": exp.get("title"),
+                        "arcname": arcname,
+                        "size_bytes": file_path.stat().st_size,
+                    })
+
+            manifest = {
+                "archive_type": "cross_project_bulk_export_download",
                 "exported_at": datetime.now(timezone.utc).isoformat(),
                 "total_requested": len(export_ids),
                 "total_included": len(included_files),

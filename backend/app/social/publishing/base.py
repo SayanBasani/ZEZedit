@@ -73,8 +73,11 @@ class PublishContext:
     remote_media_id: Optional[str] = None
     media_url: Optional[str] = None
     chunk_size_bytes: int = 4 * 1024 * 1024
-    poll_interval_seconds: float = 0.0  # 0 in tests; connector defaults when > 0
+    poll_interval_seconds: float = 0.0  # 0 in tests; coordinator sets production backoff
     max_poll_attempts: int = 12
+    max_poll_interval_seconds: float = 20.0
+    poll_timeout_seconds: Optional[float] = None
+    cancel_check: Optional[Callable[[], bool]] = None
 
 
 @dataclass
@@ -87,6 +90,8 @@ class PublishExecutionResult:
     remote_publication_id: Optional[str] = None
     published_url: Optional[str] = None
     processing_state: Optional[str] = None
+    actual_privacy_status: Optional[str] = None
+    privacy_mismatch: bool = False
 
 
 def _extract_error_detail(body_text: str) -> str:

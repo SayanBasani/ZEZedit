@@ -62,7 +62,10 @@ class SocialHistoryRepository:
         project_id: Optional[str] = None,
         export_id: Optional[str] = None,
         limit: int = 50,
+        owner_key: str = "default",
     ) -> List[SocialPublicationRecordResponse]:
+        if owner_key != "default":
+            return []
         query = "SELECT * FROM social_publications WHERE 1=1"
         params: List[Any] = []
         if project_id:

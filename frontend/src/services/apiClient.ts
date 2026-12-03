@@ -27,6 +27,8 @@ import {
 } from '../types/reframing';
 import {
   AppSettingsData,
+  BulkDeleteProjectsResponse,
+  ProjectDeletionPreviewResponse,
   JobItem,
   JobListResponse,
   MediaAssetItem,
@@ -223,10 +225,21 @@ export function deleteProject(projectId: string): Promise<void> {
   return request<void>(`/projects/${projectId}?confirmation=true`, { method: 'DELETE' });
 }
 
+export function previewBulkDeleteProjects(projectIds: string[]): Promise<ProjectDeletionPreviewResponse> {
+  return request<ProjectDeletionPreviewResponse>('/projects/bulk-delete-preview', {
+    method: 'POST',
+    body: JSON.stringify({ project_ids: projectIds }),
+  });
+}
+
+export function previewSingleProjectDeletion(projectId: string): Promise<ProjectDeletionPreviewResponse> {
+  return request<ProjectDeletionPreviewResponse>(`/projects/${projectId}/deletion-preview`);
+}
+
 export function bulkDeleteProjects(
   projectIds: string[]
-): Promise<{ deleted_project_ids: string[]; failed_project_ids: string[]; total_deleted: number }> {
-  return request<{ deleted_project_ids: string[]; failed_project_ids: string[]; total_deleted: number }>(
+): Promise<BulkDeleteProjectsResponse> {
+  return request<BulkDeleteProjectsResponse>(
     `/projects/bulk-delete`,
     {
       method: 'POST',
@@ -1938,7 +1951,10 @@ export function getGlobalRenderedVideoUrl(planId: string, revisionId?: string): 
 
 // ==================== RENDERING ENGINE, EXPORT & SHORTS ====================
 import {
+  BulkDeleteExportsResponse,
+  BulkExportDownloadInfoResponse,
   ExportBatchRecord,
+  ExportDeletionPreviewResponse,
   ExportItem,
   ExportPresetItem,
   MultiTargetExportPayload,
@@ -2118,11 +2134,49 @@ export function deleteExport(
   );
 }
 
+export function previewBulkDeleteExports(
+  projectId: string,
+  exportIds: string[]
+): Promise<ExportDeletionPreviewResponse> {
+  return request<ExportDeletionPreviewResponse>(`/projects/${projectId}/exports/bulk-delete-preview`, {
+    method: 'POST',
+    body: JSON.stringify({ export_ids: exportIds }),
+  });
+}
+
+export function previewSingleExportDeletion(
+  projectId: string,
+  exportId: string
+): Promise<ExportDeletionPreviewResponse> {
+  return request<ExportDeletionPreviewResponse>(`/projects/${projectId}/exports/${exportId}/deletion-preview`);
+}
+
+export function getBulkDownloadInfo(
+  projectId: string,
+  exportIds: string[]
+): Promise<BulkExportDownloadInfoResponse> {
+  return request<BulkExportDownloadInfoResponse>(`/projects/${projectId}/exports/bulk-download-info`, {
+    method: 'POST',
+    body: JSON.stringify({ export_ids: exportIds }),
+  });
+}
+
+export function getCrossProjectBulkDownloadInfo(
+  exportIds: string[]
+): Promise<BulkExportDownloadInfoResponse> {
+  return request<BulkExportDownloadInfoResponse>(`/exports/bulk-download-info`, {
+    method: 'POST',
+    body: JSON.stringify({ export_ids: exportIds }),
+  });
+}
+
+export const fetchCrossProjectBulkDownloadInfo = getCrossProjectBulkDownloadInfo;
+
 export function bulkDeleteExports(
   projectId: string,
   exportIds: string[]
-): Promise<{ deleted_export_ids: string[]; failed_export_ids: string[]; total_deleted: number }> {
-  return request<{ deleted_export_ids: string[]; failed_export_ids: string[]; total_deleted: number }>(
+): Promise<BulkDeleteExportsResponse> {
+  return request<BulkDeleteExportsResponse>(
     `/projects/${projectId}/exports/bulk-delete`,
     {
       method: 'POST',
@@ -2151,6 +2205,38 @@ export async function downloadExportsZip(projectId: string, exportIds: string[])
   const a = document.createElement('a');
   a.href = url;
   a.download = `zezedit_project_${projectId.slice(0, 8)}_videos.zip`;
+  document.body.appendChild(a);
+  a.click();
+  window.URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+}
+
+export async function downloadCrossProjectExportsZip(exportIds: string[]): Promise<void> {
+  const response = await fetch(`${API_BASE}/exports/download-zip`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ export_ids: exportIds }),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new ApiClientError(
+      (errorData as any)?.detail || 'Failed to download ZIP archive',
+      'ZIP_DOWNLOAD_FAILED'
+    );
+  }
+  const disposition = response.headers.get('Content-Disposition');
+  let filename = `zezedit_bulk_videos_${exportIds.length}.zip`;
+  if (disposition && disposition.includes('filename=')) {
+    const match = disposition.match(/filename="?([^"]+)"?/);
+    if (match && match[1]) filename = match[1];
+  }
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   window.URL.revokeObjectURL(url);
@@ -3107,6 +3193,26 @@ export function fetchYouTubePreflight(): Promise<import('../types/social').YouTu
   return request<import('../types/social').YouTubePreflightResponse>('/social/config/preflight/youtube');
 }
 
+export function fetchPlatformPreflight(
+  platform: string,
+  exportId?: string
+): Promise<import('../types/social').PlatformPreflightResponse> {
+  const query = exportId ? `?export_id=${encodeURIComponent(exportId)}` : '';
+  return request<import('../types/social').PlatformPreflightResponse>(`/social/config/preflight/${platform}${query}`);
+}
+
+export function fetchInstagramPreflight(
+  exportId?: string
+): Promise<import('../types/social').PlatformPreflightResponse> {
+  return fetchPlatformPreflight('instagram', exportId);
+}
+
+export function fetchFacebookPreflight(
+  exportId?: string
+): Promise<import('../types/social').PlatformPreflightResponse> {
+  return fetchPlatformPreflight('facebook', exportId);
+}
+
 export function fetchSocialTroubleshooting(): Promise<import('../types/social').TroubleshootingItem[]> {
   return request<import('../types/social').TroubleshootingItem[]>('/social/troubleshooting');
 }
@@ -3210,6 +3316,10 @@ export function generateSocialMetadata(payload: {
   tone?: string;
   audience?: string;
   publishing_context?: string;
+  metadata_language?: string;
+  parent_video_title?: string;
+  parent_video_url?: string;
+  locked_fields?: string[];
   force_overwrite?: boolean;
 }): Promise<import('../types/social').SocialMetadataDraftResponse[]> {
   return request<import('../types/social').SocialMetadataDraftResponse[]>(
@@ -3233,7 +3343,7 @@ export function fetchSocialMetadataDrafts(
 export function updateSocialMetadataDraft(
   exportId: string,
   platform: string,
-  payload: { project_id: string; metadata: Record<string, any> }
+  payload: { project_id: string; metadata: Record<string, any>; locked_fields?: string[] }
 ): Promise<import('../types/social').SocialMetadataDraftResponse> {
   return request<import('../types/social').SocialMetadataDraftResponse>(
     `/social/metadata/${exportId}/${platform}`,
@@ -3268,6 +3378,10 @@ export function regenerateSocialMetadata(
     tone?: string;
     audience?: string;
     publishing_context?: string;
+    metadata_language?: string;
+    parent_video_title?: string;
+    parent_video_url?: string;
+    locked_fields?: string[];
     force_overwrite?: boolean;
   }
 ): Promise<import('../types/social').SocialMetadataDraftResponse> {

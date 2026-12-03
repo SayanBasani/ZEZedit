@@ -53,6 +53,7 @@ from app.social.schemas import (
     SocialPublishResponse,
     TroubleshootingItemResponse,
     YouTubePreflightResponse,
+    PlatformPreflightResponse,
 )
 
 logger = logging.getLogger("zezedit.social")
@@ -122,6 +123,49 @@ class SocialService:
         from app.social.preflight import run_youtube_preflight
 
         return run_youtube_preflight(settings=self.settings, db_path=self.db_path)
+
+    def get_instagram_preflight(
+        self, *, owner_key: str = "default", export_id: Optional[str] = None
+    ) -> PlatformPreflightResponse:
+        """Return Instagram Reels OAuth, developer credentials, and media delivery diagnostic readiness."""
+        self._require_enabled()
+        from app.social.preflight import run_instagram_preflight
+
+        return run_instagram_preflight(
+            settings=self.settings,
+            db_path=self.db_path,
+            owner_key=owner_key,
+            export_id=export_id,
+        )
+
+    def get_facebook_preflight(
+        self, *, owner_key: str = "default", export_id: Optional[str] = None
+    ) -> PlatformPreflightResponse:
+        """Return Facebook Reels OAuth, developer credentials, Page eligibility, and binary upload readiness."""
+        self._require_enabled()
+        from app.social.preflight import run_facebook_preflight
+
+        return run_facebook_preflight(
+            settings=self.settings,
+            db_path=self.db_path,
+            owner_key=owner_key,
+            export_id=export_id,
+        )
+
+    def get_platform_preflight(
+        self, platform: str, *, owner_key: str = "default", export_id: Optional[str] = None
+    ) -> PlatformPreflightResponse:
+        """Return unified platform-specific preflight diagnostics."""
+        self._require_enabled()
+        from app.social.preflight import run_platform_preflight
+
+        return run_platform_preflight(
+            platform=platform,
+            settings=self.settings,
+            db_path=self.db_path,
+            owner_key=owner_key,
+            export_id=export_id,
+        )
 
     def get_troubleshooting_guide(self) -> List[TroubleshootingItemResponse]:
         self._require_enabled()
@@ -674,6 +718,17 @@ class SocialService:
             platform=row["platform"],
         )
 
+        if req.platform == "youtube":
+            raw_priv = (req.privacy_status or "").strip().lower()
+            if not raw_priv:
+                req.privacy_status = "private"
+            elif raw_priv in ("private", "unlisted", "public"):
+                req.privacy_status = raw_priv
+            else:
+                raise ValidationError(
+                    f"Unsupported YouTube privacy status '{req.privacy_status}'. Must be private, unlisted, or public."
+                )
+
         connector = get_connector(req.platform)
         try:
             ext_id, post_url = connector.publish(
@@ -826,9 +881,10 @@ class SocialService:
         project_id: Optional[str] = None,
         export_id: Optional[str] = None,
         limit: int = 50,
+        owner_key: str = "default",
     ) -> List[SocialPublicationRecordResponse]:
         self._require_enabled()
-        return self.history.list_publications(project_id=project_id, export_id=export_id, limit=limit)
+        return self.history.list_publications(project_id=project_id, export_id=export_id, limit=limit, owner_key=owner_key)
 
     def check_publish_duplicates(
         self,

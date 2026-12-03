@@ -105,12 +105,21 @@ class YouTubeConnector(BasePlatformConnector):
         account_external_id: Optional[str],
         access_token: str,
     ) -> Tuple[str, str]:
+        from app.core.errors import ValidationError
         from app.social.publishing.youtube import YouTubePublishingConnector
         from app.social.publishing.base import PublishContext
         from app.social.publishing.errors import PublishingPlatformError
 
         connector = YouTubePublishingConnector(http_client=self.http_client)
-        effective_privacy = privacy_status if privacy_status in ("public", "unlisted", "private") else "public"
+        raw_privacy = (privacy_status or "").strip().lower()
+        if not raw_privacy:
+            effective_privacy = "private"
+        elif raw_privacy in ("public", "unlisted", "private"):
+            effective_privacy = raw_privacy
+        else:
+            raise ValidationError(
+                f"Unsupported YouTube privacy status '{privacy_status}'. Must be private, unlisted, or public."
+            )
         file_size = video_file.stat().st_size if video_file.exists() else 0
         ctx = PublishContext(
             job_id=f"direct_{uuid.uuid4().hex[:8]}",

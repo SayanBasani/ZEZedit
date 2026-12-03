@@ -101,6 +101,48 @@ class YouTubePreflightResponse(BaseModel):
     google_platform_enabled: bool = True
 
 
+class MediaCompatibilityResult(BaseModel):
+    export_id: str
+    compatible: bool
+    platform: str
+    duration_seconds: Optional[float] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    aspect_ratio: Optional[str] = None
+    file_size_bytes: Optional[int] = None
+    container_format: Optional[str] = None
+    video_codec: Optional[str] = None
+    audio_codec: Optional[str] = None
+    issues: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+
+class PlatformPreflightResponse(BaseModel):
+    platform: str
+    status: Literal["ready", "action_required", "blocked", "not_configured", "unknown"]
+    feature_flag_enabled: bool
+    encryption_key_present: bool
+    encryption_key_valid: bool
+    app_credentials_present: bool
+    client_id_present: bool
+    client_secret_present: bool
+    platform_enabled: bool
+    configuration_source: Optional[str] = "none"
+    redirect_uri: str
+    redirect_uri_consistent: bool
+    required_scopes: List[str] = Field(default_factory=list)
+    callback_route_available: bool = True
+    public_delivery_url_ready: bool = True
+    public_delivery_url: Optional[str] = None
+    connected_accounts_count: int = 0
+    eligible_accounts_count: int = 0
+    ineligible_accounts_count: int = 0
+    accounts_readiness_summary: Optional[str] = None
+    blocking_reasons: List[str] = Field(default_factory=list)
+    actionable_guidance: List[str] = Field(default_factory=list)
+    media_compatibility: Optional[MediaCompatibilityResult] = None
+
+
 class SocialAccountConnectRequest(BaseModel):
     platform: str = Field(..., description="Platform identifier: 'youtube', 'instagram', or 'facebook'")
     account_name: str = Field(..., min_length=1, max_length=100)
@@ -264,7 +306,7 @@ class SocialPublishRequest(BaseModel):
     title: Optional[str] = None
     caption: Optional[str] = None
     tags: Optional[List[str]] = None
-    privacy_status: str = Field(default="public", description="Privacy status: 'public', 'unlisted', or 'private'")
+    privacy_status: str = Field(default="private", description="Privacy status: 'private', 'unlisted', or 'public'")
     is_test_mode: bool = Field(default=False, description="Run in simulated test/mock mode without calling external APIs")
     allow_reupload: bool = Field(
         default=False,

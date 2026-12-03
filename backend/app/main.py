@@ -216,8 +216,16 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         except Exception:
             pass
 
-        # Ensure catch-all SPA routes are evaluated after all API routes
-        app.router.routes.sort(key=lambda r: 1 if getattr(r, "path", "") == "/{full_path:path}" else 0)
+        # Ensure fallback catch-all routes are evaluated after all specific API routes
+        def _route_sort_key(r):
+            path = getattr(r, "path", "")
+            if path == "/{full_path:path}":
+                return 2
+            if "full_path" in path:
+                return 1
+            return 0
+
+        app.router.routes.sort(key=_route_sort_key)
 
         import asyncio
 

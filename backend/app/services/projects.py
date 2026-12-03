@@ -170,8 +170,10 @@ class ProjectService:
             )
         return self.get_project(project_id)
 
-    def delete_project(self, project_id: str, confirmation: bool = False) -> None:
-        """Permanently delete project metadata and child assets with explicit confirmation."""
+    def delete_project(self, project_id: str, confirmation: bool = False) -> dict:
+        """Permanently delete project metadata and child assets with explicit confirmation.
+        Returns audit summary of deleted and preserved resources.
+        """
         if not confirmation:
             raise AppError(
                 code="CONFIRMATION_REQUIRED",
@@ -180,6 +182,10 @@ class ProjectService:
             )
         project = self.get_project(project_id)
         storage_root = self.settings.storage_root.resolve()
+
+        files_removed = 0
+        preserved_shared = 0
+        preserved_paths: List[str] = []
 
         with sqlite_session(self.db_path) as conn:
             tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
@@ -203,11 +209,13 @@ class ProjectService:
                         try:
                             if ep.exists() and ep.resolve().is_relative_to(storage_root):
                                 ep.unlink(missing_ok=True)
+                                files_removed += 1
                         except Exception:
                             pass
 
             # Query all media assets belonging to this project before deletion
             stored_file_ids = set()
+            direct_storage_paths = []
             if "media_assets" in tables:
                 assets = conn.execute(
                     "SELECT id, stored_file_id, storage_path, is_external, sha256 FROM media_assets WHERE project_id = ?",
@@ -216,6 +224,8 @@ class ProjectService:
                 for a in assets:
                     if "stored_file_id" in a.keys() and a["stored_file_id"]:
                         stored_file_ids.add(a["stored_file_id"])
+                    elif a["storage_path"]:
+                        direct_storage_paths.append((a["storage_path"], bool(a["is_external"])))
 
             conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
@@ -233,6 +243,12 @@ class ProjectService:
                             "UPDATE stored_media_files SET reference_count = ?, updated_at = ? WHERE id = ?",
                             (rem, now, sf_id),
                         )
+                        sf = conn.execute(
+                            "SELECT storage_path FROM stored_media_files WHERE id = ?", (sf_id,)
+                        ).fetchone()
+                        if sf and sf["storage_path"]:
+                            preserved_shared += 1
+                            preserved_paths.append(str(sf["storage_path"]))
                     else:
                         sf = conn.execute(
                             "SELECT storage_path, is_external FROM stored_media_files WHERE id = ?", (sf_id,)
@@ -243,9 +259,29 @@ class ProjectService:
                                 try:
                                     if p.resolve().is_relative_to(storage_root):
                                         p.unlink(missing_ok=True)
+                                        files_removed += 1
                                 except Exception:
                                     pass
                         conn.execute("DELETE FROM stored_media_files WHERE id = ?", (sf_id,))
+
+            # Check direct storage paths without stored_file_id
+            for sp, is_ext in direct_storage_paths:
+                rem_row = conn.execute(
+                    "SELECT COUNT(*) FROM media_assets WHERE storage_path = ? AND availability_status != 'deleted'",
+                    (sp,),
+                ).fetchone()
+                rem = rem_row[0] if rem_row else 0
+                if rem > 0:
+                    preserved_shared += 1
+                    preserved_paths.append(str(sp))
+                elif not is_ext:
+                    p = Path(sp)
+                    try:
+                        if p.is_file() and p.resolve().is_relative_to(storage_root):
+                            p.unlink(missing_ok=True)
+                            files_removed += 1
+                    except Exception:
+                        pass
 
         # Clean up project directories inside storage root safely
         from app.core.security import safe_delete_directory
@@ -256,25 +292,170 @@ class ProjectService:
         except Exception:
             pass
 
+        return {
+            "project_id": project_id,
+            "deleted": True,
+            "files_removed": files_removed,
+            "shared_files_preserved": preserved_shared,
+            "preserved_paths": preserved_paths,
+        }
+
+    def preview_bulk_delete_projects(self, project_ids: List[str]) -> dict:
+        """Inspect and preview the impact of deleting one or more projects."""
+        if not project_ids:
+            return {
+                "selected_projects": [],
+                "total_selected": 0,
+                "exclusive_exports_count": 0,
+                "exclusive_media_count": 0,
+                "shared_media_count": 0,
+                "shared_media_titles": [],
+                "active_jobs_count": 0,
+                "can_safely_delete": True,
+                "warnings": [],
+            }
+
+        selected_projects = []
+        exclusive_exports = 0
+        exclusive_media = 0
+        shared_media_count = 0
+        shared_media_titles: List[str] = []
+        active_jobs = 0
+        warnings: List[str] = []
+
+        with sqlite_session(self.db_path) as conn:
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+
+            for pid in project_ids:
+                row = conn.execute("SELECT id, name, status, created_at FROM projects WHERE id = ?", (pid,)).fetchone()
+                if not row:
+                    warnings.append(f"Project '{pid}' does not exist.")
+                    continue
+                selected_projects.append(dict(row))
+
+                # Count active jobs
+                if "jobs" in tables:
+                    j_row = conn.execute(
+                        "SELECT COUNT(*) FROM jobs WHERE project_id = ? AND status IN ('queued', 'running')",
+                        (pid,),
+                    ).fetchone()
+                    if j_row:
+                        active_jobs += j_row[0]
+
+                # Count exports
+                if "exports" in tables:
+                    e_row = conn.execute(
+                        "SELECT COUNT(*) FROM exports WHERE project_id = ?",
+                        (pid,),
+                    ).fetchone()
+                    if e_row:
+                        exclusive_exports += e_row[0]
+
+                # Inspect media assets for sharing across projects
+                if "media_assets" in tables:
+                    assets = conn.execute(
+                        "SELECT id, original_filename, stored_file_id, storage_path, sha256 FROM media_assets WHERE project_id = ?",
+                        (pid,),
+                    ).fetchall()
+                    for a in assets:
+                        sf_id = a["stored_file_id"] if "stored_file_id" in a.keys() else None
+                        sha = a["sha256"] if "sha256" in a.keys() else None
+                        sp = a["storage_path"]
+                        fn = a["original_filename"] or "Untitled Media"
+
+                        # Check if any OTHER project references this file (outside the selected set)
+                        placeholders = ",".join("?" for _ in project_ids)
+                        if sf_id:
+                            other = conn.execute(
+                                f"SELECT COUNT(*) FROM media_assets WHERE stored_file_id = ? AND project_id NOT IN ({placeholders}) AND availability_status != 'deleted'",
+                                [sf_id] + project_ids,
+                            ).fetchone()
+                        elif sha:
+                            other = conn.execute(
+                                f"SELECT COUNT(*) FROM media_assets WHERE sha256 = ? AND project_id NOT IN ({placeholders}) AND availability_status != 'deleted'",
+                                [sha] + project_ids,
+                            ).fetchone()
+                        else:
+                            other = conn.execute(
+                                f"SELECT COUNT(*) FROM media_assets WHERE storage_path = ? AND project_id NOT IN ({placeholders}) AND availability_status != 'deleted'",
+                                [sp] + project_ids,
+                            ).fetchone()
+
+                        if other and other[0] > 0:
+                            shared_media_count += 1
+                            if fn not in shared_media_titles and len(shared_media_titles) < 10:
+                                shared_media_titles.append(fn)
+                        else:
+                            exclusive_media += 1
+
+        if shared_media_count > 0:
+            warnings.append(
+                f"{shared_media_count} media file(s) are shared with other projects and will be safely PRESERVED on disk."
+            )
+        if active_jobs > 0:
+            warnings.append(
+                f"{active_jobs} active or queued background job(s) will be cancelled."
+            )
+
+        return {
+            "selected_projects": selected_projects,
+            "total_selected": len(selected_projects),
+            "exclusive_exports_count": exclusive_exports,
+            "exclusive_media_count": exclusive_media,
+            "shared_media_count": shared_media_count,
+            "shared_media_titles": shared_media_titles,
+            "active_jobs_count": active_jobs,
+            "can_safely_delete": len(selected_projects) > 0,
+            "warnings": warnings,
+        }
+
     def bulk_delete_projects(self, project_ids: List[str], confirmation: bool = False) -> dict:
-        """Permanently delete multiple projects and their child assets."""
+        """Permanently delete multiple projects and their exclusive assets safely."""
         if not confirmation:
             raise AppError(
                 code="CONFIRMATION_REQUIRED",
                 message="Bulk project deletion requires explicit confirmation parameter.",
                 status_code=400,
             )
+        if len(project_ids) > 100:
+            raise AppError(
+                code="BATCH_SIZE_EXCEEDED",
+                message="Cannot delete more than 100 projects in a single bulk operation.",
+                status_code=400,
+            )
+
         deleted: List[str] = []
         failed: List[str] = []
+        failures: List[Dict[str, Any]] = []
+        total_files_removed = 0
+        total_preserved_shared = 0
+        preserved_files_list: List[str] = []
+
         for pid in project_ids:
             try:
-                self.delete_project(pid, confirmation=True)
+                res = self.delete_project(pid, confirmation=True)
                 deleted.append(pid)
-            except Exception:
+                total_files_removed += res.get("files_removed", 0)
+                total_preserved_shared += res.get("shared_files_preserved", 0)
+                for p in res.get("preserved_paths", []):
+                    if p not in preserved_files_list:
+                        preserved_files_list.append(p)
+            except Exception as exc:
                 failed.append(pid)
+                failures.append({
+                    "project_id": pid,
+                    "error_code": getattr(exc, "code", "PROJECT_DELETE_FAILED"),
+                    "message": str(exc),
+                })
+
         return {
             "deleted_project_ids": deleted,
             "failed_project_ids": failed,
+            "failures": failures,
+            "preserved_shared_resources_count": total_preserved_shared,
+            "preserved_shared_files": preserved_files_list,
+            "files_removed_count": total_files_removed,
+            "cleanup_pending_count": 0,
             "total_deleted": len(deleted),
         }
 

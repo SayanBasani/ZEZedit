@@ -1,7 +1,10 @@
 """Faster-Whisper CPU transcription provider with word and segment normalization."""
 
 import logging
+import os
+import tempfile
 import threading
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -97,6 +100,31 @@ class WhisperTranscriber:
 
         logger.info("Transcribing audio %s with Faster-Whisper (%s, vad=%s)...", audio_path.name, self.model_size, vad_filter)
         try:
+            # For very long WAV audio (>30 min), transcribe in 15-minute chunks to avoid 10GB+ STFT numpy OOM
+            chunk_seconds = 900.0
+            wav_duration = 0.0
+            if audio_path.suffix.lower() == ".wav":
+                try:
+                    with wave.open(str(audio_path), "rb") as wf:
+                        fr = wf.getframerate()
+                        if fr > 0:
+                            wav_duration = wf.getnframes() / float(fr)
+                except Exception:
+                    wav_duration = 0.0
+
+            if wav_duration > 1800.0:
+                return self._transcribe_wav_chunked(
+                    model=model,
+                    audio_path=audio_path,
+                    total_duration=wav_duration,
+                    chunk_seconds=chunk_seconds,
+                    language=language,
+                    word_timestamps=word_timestamps,
+                    beam_size=beam_size,
+                    vad_filter=vad_filter,
+                    progress_callback=progress_callback,
+                )
+
             raw_segments, info = model.transcribe(
                 str(audio_path),
                 language=language,
@@ -211,3 +239,126 @@ class WhisperTranscriber:
         except Exception as exc:
             logger.error("Whisper transcription failed: %s", exc)
             raise ProcessingError(f"Transcription failed: {exc}") from exc
+
+    def _transcribe_wav_chunked(
+        self,
+        model: Any,
+        audio_path: Path,
+        total_duration: float,
+        chunk_seconds: float,
+        language: Optional[str],
+        word_timestamps: bool,
+        beam_size: int,
+        vad_filter: bool,
+        progress_callback: Optional[Callable[[float, float, str], None]],
+    ) -> TranscriptionResult:
+        """Transcribe long WAV files in bounded chunks to prevent multi-GB numpy allocation OOM."""
+        import math
+
+        logger.info(
+            "Using chunked Whisper transcription for %.1fs audio (%s, chunk=%.0fs)",
+            total_duration,
+            audio_path.name,
+            chunk_seconds,
+        )
+        normalized_segments: List[NormalizedSegment] = []
+        detected_language = language or "en"
+        lang_prob = 1.0
+        first_chunk = True
+
+        with wave.open(str(audio_path), "rb") as wf:
+            params = wf.getparams()
+            framerate = params.framerate
+            nframes_total = params.nframes
+            frames_per_chunk = int(chunk_seconds * framerate)
+            offset_frames = 0
+
+            while offset_frames < nframes_total:
+                chunk_offset_sec = offset_frames / float(framerate)
+                wf.setpos(offset_frames)
+                raw_bytes = wf.readframes(frames_per_chunk)
+                if not raw_bytes:
+                    break
+
+                tmp_fd, tmp_name = tempfile.mkstemp(suffix=".wav", prefix="zez_whisper_chunk_")
+                os.close(tmp_fd)
+                try:
+                    with wave.open(tmp_name, "wb") as out_wf:
+                        out_wf.setnchannels(params.nchannels)
+                        out_wf.setsampwidth(params.sampwidth)
+                        out_wf.setframerate(framerate)
+                        out_wf.writeframes(raw_bytes)
+
+                    raw_segments, info = model.transcribe(
+                        tmp_name,
+                        language=language if language else (detected_language if not first_chunk else None),
+                        beam_size=beam_size,
+                        word_timestamps=word_timestamps,
+                        vad_filter=vad_filter,
+                        vad_parameters=dict(min_silence_duration_ms=500) if vad_filter else None,
+                    )
+                    if first_chunk and hasattr(info, "language") and info.language:
+                        detected_language = info.language
+                        lang_prob = round(float(getattr(info, "language_probability", 1.0) or 1.0), 3)
+                        first_chunk = False
+
+                    chunk_segs = list(raw_segments)
+                    if not chunk_segs and vad_filter:
+                        raw_segments, _ = model.transcribe(
+                            tmp_name,
+                            language=language or detected_language,
+                            beam_size=beam_size,
+                            word_timestamps=word_timestamps,
+                            vad_filter=False,
+                        )
+                        chunk_segs = list(raw_segments)
+
+                    for seg in chunk_segs:
+                        seg_text = seg.text.strip()
+                        if not seg_text:
+                            continue
+                        words_data: List[Dict[str, Any]] = []
+                        if hasattr(seg, "words") and seg.words:
+                            for w in seg.words:
+                                words_data.append(
+                                    {
+                                        "word": w.word,
+                                        "start": round(chunk_offset_sec + float(w.start), 3),
+                                        "end": round(chunk_offset_sec + float(w.end), 3),
+                                        "probability": round(float(w.probability), 3) if hasattr(w, "probability") else 1.0,
+                                    }
+                                )
+                        confidence = 1.0
+                        if hasattr(seg, "avg_logprob") and seg.avg_logprob is not None:
+                            confidence = round(max(0.0, min(1.0, math.exp(seg.avg_logprob))), 3)
+
+                        abs_end = round(chunk_offset_sec + float(seg.end), 3)
+                        normalized_segments.append(
+                            NormalizedSegment(
+                                start_time=round(chunk_offset_sec + float(seg.start), 3),
+                                end_time=abs_end,
+                                text=seg_text,
+                                language=detected_language,
+                                confidence=confidence,
+                                words=words_data,
+                            )
+                        )
+                        if progress_callback and total_duration > 0.0:
+                            try:
+                                progress_callback(abs_end, total_duration, seg_text)
+                            except Exception:
+                                pass
+                finally:
+                    try:
+                        os.remove(tmp_name)
+                    except OSError:
+                        pass
+
+                offset_frames += frames_per_chunk
+
+        return TranscriptionResult(
+            detected_language=detected_language,
+            language_probability=lang_prob,
+            duration_seconds=round(total_duration, 3),
+            segments=normalized_segments,
+        )

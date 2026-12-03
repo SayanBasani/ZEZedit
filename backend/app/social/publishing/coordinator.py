@@ -207,7 +207,13 @@ class MultiPublishCoordinator:
             c = contract_by_plat[plat]
             metadata_versions[plat] = c.current_metadata_hash
             review_versions[plat] = draft.validation.review_cache_key
-            privacy = req.privacy_settings.get(row["id"]) or req.privacy_settings.get(plat) or "public"
+            privacy = (
+                req.privacy_settings.get(row["id"])
+                or req.privacy_settings.get(plat)
+                or "private"
+            )
+            if plat == "youtube" and privacy not in ("private", "unlisted", "public"):
+                raise ValidationError(f"Unsupported YouTube privacy status '{privacy}'. Must be private, unlisted, or public.")
             child_specs.append(
                 {
                     "account_id": row["id"],
@@ -338,6 +344,10 @@ class MultiPublishCoordinator:
                 remote_session_id=job.remote_session_id,
                 remote_media_id=job.remote_media_id,
                 media_url=media_url,
+                poll_interval_seconds=5.0 if self.http_client is None else 0.0,
+                max_poll_attempts=24 if self.http_client is None else 12,
+                max_poll_interval_seconds=20.0,
+                poll_timeout_seconds=180.0 if self.http_client is None else None,
             )
 
             connector.validate_capabilities(ctx)
@@ -434,6 +444,13 @@ class MultiPublishCoordinator:
     def _finalize_job_result(self, job: PublishJobResponse, result: PublishExecutionResult) -> None:
         if result.status == "published":
             now_iso = datetime.now(timezone.utc).isoformat()
+            actual_vis = result.actual_privacy_status or job.privacy_status or "unknown"
+            mismatch_err: Optional[str] = None
+            if result.privacy_mismatch and result.actual_privacy_status:
+                mismatch_err = (
+                    f"Privacy mismatch: requested '{job.privacy_status}', "
+                    f"but YouTube reported '{result.actual_privacy_status}'."
+                )
             self.repo.update_job_progress(
                 job_id=job.id,
                 status="published",
@@ -447,6 +464,14 @@ class MultiPublishCoordinator:
                 release_claim=True,
                 mark_completed=True,
             )
+            self.repo.update_job_sync_status(
+                job_id=job.id,
+                remote_processing_status="processed",
+                remote_publication_status="published",
+                visibility_status=actual_vis,
+                last_synced_at=now_iso,
+                sync_error=mismatch_err,
+            )
             self.history.record_publication(
                 pub_id=f"pub_{uuid.uuid4().hex[:12]}",
                 export_id=job.export_id,
@@ -457,10 +482,17 @@ class MultiPublishCoordinator:
                 title=str(job.metadata_snapshot.get("title") or ""),
                 caption=str(job.metadata_snapshot.get("caption") or job.metadata_snapshot.get("description") or ""),
                 status="published",
-                error_message=None,
+                error_message=mismatch_err,
                 published_at=now_iso,
                 sha256=job.sha256,
-                metadata={"account_id": job.account_id, "job_id": job.id, "request_id": job.request_id},
+                metadata={
+                    "account_id": job.account_id,
+                    "job_id": job.id,
+                    "request_id": job.request_id,
+                    "requested_privacy": job.privacy_status,
+                    "actual_privacy": actual_vis,
+                    "privacy_mismatch": bool(result.privacy_mismatch),
+                },
             )
         else:
             self.repo.update_job_progress(
@@ -506,7 +538,22 @@ class MultiPublishCoordinator:
                 acc_row["id"],
                 owner_key=acc_row["owner_key"],
                 http_client=self.http_client,
+                force=True,
             )
+        except AppError as exc:
+            if exc.code == "TOKEN_REFRESH_TEMPORARY_ERROR":
+                raise PublishingPlatformError(
+                    category="platform_unavailable",
+                    code=exc.code,
+                    message=exc.message,
+                    retry_strategy="safe_automatic_retry",
+                ) from exc
+            raise PublishingPlatformError(
+                category="authentication_required",
+                code=exc.code,
+                message=exc.message,
+                retry_strategy="manual_intervention_required",
+            ) from exc
         except Exception as exc:
             raise PublishingPlatformError(
                 category="authentication_required",
@@ -609,8 +656,10 @@ class MultiPublishCoordinator:
         self._require_enabled()
         job = self.repo.get_job(job_id=job_id, owner_key=owner_key)
         if not job:
-            with sqlite_session(self.db_path) as conn:
-                pub = conn.execute("SELECT * FROM social_publications WHERE id = ?", (job_id,)).fetchone()
+            pub = None
+            if owner_key == "default":
+                with sqlite_session(self.db_path) as conn:
+                    pub = conn.execute("SELECT * FROM social_publications WHERE id = ?", (job_id,)).fetchone()
             if not pub:
                 raise NotFoundError(f"Publication item '{job_id}' not found.")
             return self.repo.evaluate_retry_eligibility(

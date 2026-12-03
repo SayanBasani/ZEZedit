@@ -300,9 +300,44 @@ class BulkDeleteExportsRequest(BaseModel):
 class BulkDeleteExportsResponse(BaseModel):
     deleted_export_ids: List[str]
     failed_export_ids: List[str] = Field(default_factory=list)
+    skipped_active_export_ids: List[str] = Field(default_factory=list)
+    failures: List[Dict[str, Any]] = Field(default_factory=list)
+    files_removed_count: int = 0
     total_deleted: int
+    total_skipped: int = 0
+
+
+class ExportDeletionPreviewRequest(BaseModel):
+    export_ids: List[str] = Field(..., min_length=1, description="List of export IDs to preview for deletion")
+
+
+class ExportDeletionPreviewResponse(BaseModel):
+    selected_exports: List[Dict[str, Any]]
+    total_selected: int
+    eligible_count: int
+    active_skipped: List[Dict[str, Any]] = Field(default_factory=list)
+    published_count: int = 0
+    published_notes: List[str] = Field(default_factory=list)
+    total_bytes_to_reclaim: int = 0
+    can_safely_delete: bool = True
+    warnings: List[str] = Field(default_factory=list)
 
 
 class BulkExportDownloadRequest(BaseModel):
     export_ids: List[str] = Field(..., min_length=1, description="List of export IDs to package into ZIP archive")
+
+
+class BulkExportDownloadInfoRequest(BaseModel):
+    export_ids: List[str] = Field(..., min_length=1, description="List of export IDs to inspect before download")
+
+
+class BulkExportDownloadInfoResponse(BaseModel):
+    total_requested: int
+    ready_count: int
+    unavailable_count: int
+    ready_items: List[Dict[str, Any]] = Field(default_factory=list)
+    unavailable_items: List[Dict[str, Any]] = Field(default_factory=list)
+    total_bytes: int = 0
+    can_download: bool = True
+    warnings: List[str] = Field(default_factory=list)
 

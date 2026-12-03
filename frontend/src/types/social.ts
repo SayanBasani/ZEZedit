@@ -61,6 +61,48 @@ export interface YouTubePreflightResponse {
   blocking_reasons: string[];
 }
 
+export interface MediaCompatibilityResult {
+  export_id: string;
+  compatible: boolean;
+  platform: string;
+  duration_seconds?: number | null;
+  width?: number | null;
+  height?: number | null;
+  aspect_ratio?: string | null;
+  file_size_bytes?: number | null;
+  container_format?: string | null;
+  video_codec?: string | null;
+  audio_codec?: string | null;
+  issues: string[];
+  warnings: string[];
+}
+
+export interface PlatformPreflightResponse {
+  platform: string;
+  status: 'ready' | 'action_required' | 'blocked' | 'not_configured' | 'unknown';
+  feature_flag_enabled: boolean;
+  encryption_key_present: boolean;
+  encryption_key_valid: boolean;
+  app_credentials_present: boolean;
+  client_id_present: boolean;
+  client_secret_present: boolean;
+  platform_enabled: boolean;
+  configuration_source?: string | null;
+  redirect_uri: string;
+  redirect_uri_consistent: boolean;
+  required_scopes: string[];
+  callback_route_available: boolean;
+  public_delivery_url_ready: boolean;
+  public_delivery_url?: string | null;
+  connected_accounts_count: number;
+  eligible_accounts_count: number;
+  ineligible_accounts_count: number;
+  accounts_readiness_summary?: string | null;
+  blocking_reasons: string[];
+  actionable_guidance: string[];
+  media_compatibility?: MediaCompatibilityResult | null;
+}
+
 export interface SocialAccountConnectRequest {
   platform: string;
   account_name: string;
@@ -217,6 +259,32 @@ export interface DestinationSelectionValidationResponse {
 
 export type MetadataReviewStatus = 'passed' | 'warning' | 'needs_review' | 'blocked';
 
+export interface TagCandidateDetail {
+  text: string;
+  category: string;
+  source: string;
+  relevance_score: number;
+  confidence: 'high' | 'medium' | 'low' | 'uncertain';
+  reason: string;
+  is_spelling_variant: boolean;
+  included: boolean;
+}
+
+export interface MetadataQualityIndicators {
+  content_grounding: number;
+  entity_accuracy: number;
+  title_relevance: number;
+  description_factuality: number;
+  tag_relevance: number;
+  language_consistency: number;
+  parent_confidence: number;
+  api_validity: number;
+  overall_score: number;
+  missing_context: string[];
+  notes: string[];
+  disclaimer: string;
+}
+
 export interface ClipEvidenceBundle {
   export_id: string;
   project_id: string;
@@ -231,11 +299,21 @@ export interface ClipEvidenceBundle {
   candidate_description?: string | null;
   highlight_reason?: string | null;
   language?: string | null;
+  spoken_language?: string | null;
+  spoken_language_confidence?: 'high' | 'medium' | 'low' | 'uncertain';
+  is_short?: boolean;
+  project_name?: string | null;
+  parent_relationship_status?: 'verified' | 'user_confirmed' | 'unknown' | 'unavailable';
+  parent_video_title?: string | null;
+  parent_video_url?: string | null;
+  parent_topic_terms?: string[];
+  parent_relationship_reason?: string | null;
   transcript_segments: Array<{ start_time: number; end_time: number; text: string }>;
   scene_descriptions: Array<{ timestamp: number; category?: string; description: string }>;
   detected_entities: string[];
   thumbnail_ref?: string | null;
   missing_evidence: string[];
+  evidence_summary?: string | null;
 }
 
 export interface PublishingMetadataFormState {
@@ -352,8 +430,13 @@ export interface SocialMetadataDraftResponse {
   provider_name?: string | null;
   model_name?: string | null;
   generation_mode: string;
+  generation_latency_ms?: number | null;
+  locked_fields?: string[];
+  quality_indicators?: MetadataQualityIndicators | null;
+  tag_details?: TagCandidateDetail[];
   evidence: ClipEvidenceBundle;
   validation: MetadataValidationResult;
+  grounding_summary?: string | null;
   created_at: string;
   updated_at: string;
 }

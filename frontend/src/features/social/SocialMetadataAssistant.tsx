@@ -9,12 +9,15 @@ import {
   Copy,
   Facebook,
   Instagram,
+  Link2,
   Loader2,
+  Lock,
   RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
   Sparkles,
+  Unlock,
   Youtube,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
@@ -76,6 +79,9 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
   const [topic, setTopic] = useState('');
   const [tone, setTone] = useState('');
   const [audience, setAudience] = useState('');
+  const [metadataLanguage, setMetadataLanguage] = useState('');
+  const [parentVideoTitle, setParentVideoTitle] = useState('');
+  const [lockedFieldsByPlatform, setLockedFieldsByPlatform] = useState<Record<string, string[]>>({});
 
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -107,12 +113,15 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
       const list = await fetchSocialMetadataDrafts(exportId);
       const map: Record<string, SocialMetadataDraftResponse> = {};
       const edits: Record<string, Record<string, any>> = {};
+      const locks: Record<string, string[]> = {};
       list.forEach((d) => {
         map[d.platform] = d;
         edits[d.platform] = { ...d.current };
+        if (d.locked_fields) locks[d.platform] = d.locked_fields;
       });
       setDraftsByPlatform(map);
       setLocalEdits(edits);
+      setLockedFieldsByPlatform((prev) => ({ ...prev, ...locks }));
       onDraftsChangeRef.current?.(map);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load saved metadata drafts.');
@@ -137,6 +146,9 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
       return updated;
     });
     setLocalEdits((prev) => ({ ...prev, [draft.platform]: { ...draft.current } }));
+    if (draft.locked_fields) {
+      setLockedFieldsByPlatform((prev) => ({ ...prev, [draft.platform]: draft.locked_fields || [] }));
+    }
   };
 
   const handleApplyToForm = (platform: string) => {
@@ -157,6 +169,10 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
         topic: topic.trim() || undefined,
         tone: tone.trim() || undefined,
         audience: audience.trim() || undefined,
+        metadata_language: metadataLanguage || undefined,
+        parent_video_title: parentVideoTitle.trim() || undefined,
+        locked_fields: lockedFieldsByPlatform[activeTab] || [],
+        force_overwrite: false,
       });
       generated.forEach(applyDraft);
       showNotice('Platform-specific metadata generated from clip evidence.');
@@ -171,9 +187,11 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
     setSaving(true);
     setError(null);
     try {
+      const locks = lockedFieldsByPlatform[platform] || [];
       const updated = await updateSocialMetadataDraft(exportId, platform, {
         project_id: projectId,
         metadata: localEdits[platform] || {},
+        ...(locks.length > 0 ? { locked_fields: locks } : {}),
       });
       applyDraft(updated);
       showNotice(`Saved ${platform} metadata draft.`);
@@ -209,6 +227,9 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
         topic: topic.trim() || undefined,
         tone: tone.trim() || undefined,
         audience: audience.trim() || undefined,
+        metadata_language: metadataLanguage || undefined,
+        parent_video_title: parentVideoTitle.trim() || undefined,
+        locked_fields: lockedFieldsByPlatform[platform] || [],
         force_overwrite: forceOverwrite,
       });
       applyDraft(updated);
@@ -232,12 +253,16 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
     setRegenField(fieldName);
     setError(null);
     try {
+      const locks = lockedFieldsByPlatform[platform] || [];
       const updated = await regenerateSocialMetadata(exportId, platform, {
         project_id: projectId,
         field_name: fieldName,
         topic: topic.trim() || undefined,
         tone: tone.trim() || undefined,
         audience: audience.trim() || undefined,
+        ...(metadataLanguage ? { metadata_language: metadataLanguage } : {}),
+        ...(parentVideoTitle.trim() ? { parent_video_title: parentVideoTitle.trim() } : {}),
+        ...(locks.length > 0 ? { locked_fields: locks } : {}),
       });
       applyDraft(updated);
       showNotice(`Regenerated ${fieldName} for ${platform}.`);
@@ -283,8 +308,18 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
     return Array.isArray(raw) ? raw.map(String) : [];
   }, [localEdits, activeTab, currentFields]);
 
+  const toggleFieldLock = (platform: string, fieldName: string) => {
+    setLockedFieldsByPlatform((prev) => {
+      const curr = prev[platform] || [];
+      const next = curr.includes(fieldName)
+        ? curr.filter((f) => f !== fieldName)
+        : [...curr, fieldName];
+      return { ...prev, [platform]: next };
+    });
+  };
+
   const tagsBudgetUsed = useMemo(() => {
-    return currentTags.join(',').length;
+    return currentTags.map((t) => (t.includes(' ') ? `"${t}"` : t)).join(',').length;
   }, [currentTags]);
 
   const handleAddTag = () => {
@@ -471,6 +506,26 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
             className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500"
           />
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select
+            aria-label="Metadata language"
+            value={metadataLanguage}
+            onChange={(e) => setMetadataLanguage(e.target.value)}
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white"
+          >
+            <option value="">Language: Auto (from clip transcript)</option>
+            <option value="en">Language: English (en)</option>
+            <option value="bn">Language: Bengali / বাংলা (bn)</option>
+            <option value="hi">Language: Hindi / हिन्दी (hi)</option>
+          </select>
+          <input
+            type="text"
+            value={parentVideoTitle}
+            onChange={(e) => setParentVideoTitle(e.target.value)}
+            placeholder="Optional original/parent video title (user-confirmed)"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500"
+          />
+        </div>
       </div>
 
       {notice && (
@@ -536,9 +591,9 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                 <Badge variant={reviewBadgeVariant(currentDraft.validation.status)} className="text-[10px] font-mono">
                   Review: {currentDraft.validation.status}
                 </Badge>
-                <span className="text-slate-500 font-mono">
-                  Mode: {currentDraft.generation_mode}
-                </span>
+                <Badge variant="default" className="text-[10px] font-mono border-slate-700 text-slate-300">
+                  Mode: {currentDraft.generation_mode === 'ai_model' ? `Ollama (${currentDraft.model_name || 'AI'})` : 'Grounded Fallback'}
+                </Badge>
               </div>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -563,15 +618,87 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
               </div>
             </div>
 
-            <div className="text-slate-400">
-              <strong className="text-slate-300">Source Clip Evidence:</strong>{' '}
-              {currentDraft.evidence.clip_start_time.toFixed(1)}s–{currentDraft.evidence.clip_end_time.toFixed(1)}s •{' '}
-              {currentDraft.evidence.transcript_segments.length} transcript segment(s) •{' '}
-              {currentDraft.evidence.scene_descriptions.length} scene observation(s)
+            <div className="text-slate-300 font-medium">
+              <strong className="text-indigo-300">Evidence Grounding:</strong>{' '}
+              {currentDraft.grounding_summary || currentDraft.evidence.evidence_summary || (
+                `${currentDraft.evidence.clip_start_time.toFixed(1)}s–${currentDraft.evidence.clip_end_time.toFixed(1)}s • ${currentDraft.evidence.transcript_segments.length} transcript segment(s) • ${currentDraft.evidence.scene_descriptions.length} scene observation(s)`
+              )}
             </div>
             {currentDraft.evidence.missing_evidence.length > 0 && (
               <div className="text-amber-300">
                 <strong>Missing Evidence Notice:</strong> {currentDraft.evidence.missing_evidence.join('; ')}
+              </div>
+            )}
+
+            {/* Parent Relationship & Quality Indicators (YT-06.2) */}
+            {activeTab === 'youtube' && (
+              <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                    <Link2 className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Parent Video:</span>
+                    <Badge
+                      variant={
+                        currentDraft.evidence.parent_relationship_status === 'verified' ||
+                        currentDraft.evidence.parent_relationship_status === 'user_confirmed'
+                          ? 'success'
+                          : 'default'
+                      }
+                      className="text-[10px]"
+                    >
+                      {currentDraft.evidence.parent_relationship_status || 'unavailable'}
+                    </Badge>
+                    {currentDraft.evidence.parent_video_title && (
+                      <span className="text-slate-200 font-medium truncate max-w-[260px]">
+                        {currentDraft.evidence.parent_video_title}
+                      </span>
+                    )}
+                  </div>
+                  {currentDraft.generation_latency_ms != null && (
+                    <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                      {currentDraft.generation_latency_ms.toFixed(1)} ms
+                    </span>
+                  )}
+                </div>
+
+                {currentDraft.quality_indicators && (
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300 tabular-nums">
+                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                      Quality: <strong>{currentDraft.quality_indicators.overall_score}/100</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                      Grounding: {currentDraft.quality_indicators.content_grounding}%
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                      Tag Relevance: {currentDraft.quality_indicators.tag_relevance}%
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                      Language: {currentDraft.quality_indicators.language_consistency}%
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span className="text-slate-400">Lock fields:</span>
+                  {(['title', 'description', 'tags', 'hashtags'] as const).map((lf) => {
+                    const isLocked = (lockedFieldsByPlatform[activeTab] || []).includes(lf);
+                    return (
+                      <button
+                        key={lf}
+                        type="button"
+                        onClick={() => toggleFieldLock(activeTab, lf)}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border transition ${
+                          isLocked
+                            ? 'bg-amber-950/50 border-amber-600/50 text-amber-200'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {isLocked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+                        <span className="capitalize">{lf}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -681,6 +808,8 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                   label="YouTube Shorts Title"
                   value={String(currentFields.title || '')}
                   maxChars={100}
+                  advisoryFold={70}
+                  advisoryNote="May truncate on mobile"
                   onChange={(v) => updateLocalField('youtube', 'title', v)}
                   onCopy={() => handleCopy(String(currentFields.title || ''), 'yt_title')}
                   copied={copiedField === 'yt_title'}
@@ -729,6 +858,16 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                       <span className={`text-[11px] font-mono ${tagsBudgetUsed > 500 ? 'text-red-400 font-bold' : tagsBudgetUsed > 450 ? 'text-amber-400' : 'text-slate-400'}`}>
                         {tagsBudgetUsed} / 500 chars budget
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleRegenerateField('youtube', 'tags')}
+                        disabled={regenField === 'tags'}
+                        className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 text-[11px]"
+                        title="Regenerate Tags"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${regenField === 'tags' ? 'animate-spin' : ''}`} />
+                        <span>Regen Tags</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleCopy(currentTags.join(', '), 'yt_all_tags')}
@@ -798,6 +937,8 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                   label="Instagram Reels Caption"
                   value={String(currentFields.caption || '')}
                   maxChars={2200}
+                  advisoryFold={125}
+                  advisoryNote="Fold at 125 chars"
                   multiline
                   onChange={(v) => updateLocalField('instagram', 'caption', v)}
                   onCopy={() => handleCopy(String(currentFields.caption || ''), 'ig_caption')}
@@ -829,6 +970,8 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                 label="Facebook Reels Description"
                 value={String(currentFields.description || '')}
                 maxChars={63206}
+                advisoryFold={480}
+                advisoryNote="Fold at 480 chars"
                 multiline
                 onChange={(v) => updateLocalField('facebook', 'description', v)}
                 onCopy={() => handleCopy(String(currentFields.description || ''), 'fb_desc')}
@@ -1136,6 +1279,8 @@ interface FieldEditorProps {
   label: string;
   value: string;
   maxChars?: number;
+  advisoryFold?: number;
+  advisoryNote?: string;
   multiline?: boolean;
   onChange: (val: string) => void;
   onCopy: () => void;
@@ -1148,6 +1293,8 @@ const FieldEditor: React.FC<FieldEditorProps> = ({
   label,
   value,
   maxChars,
+  advisoryFold,
+  advisoryNote,
   multiline,
   onChange,
   onCopy,
@@ -1156,13 +1303,17 @@ const FieldEditor: React.FC<FieldEditorProps> = ({
   regenerating,
 }) => {
   const overLimit = maxChars !== undefined && value.length > maxChars;
+  const overFold = advisoryFold !== undefined && value.length > advisoryFold && !overLimit;
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="text-xs font-semibold text-slate-300">{label}</label>
         <div className="flex items-center gap-2 text-[11px]">
+          {overFold && advisoryNote && (
+            <span className="text-amber-400 font-mono text-[10px]">{advisoryNote}</span>
+          )}
           {maxChars !== undefined && (
-            <span className={`font-mono ${overLimit ? 'text-red-400 font-bold' : 'text-slate-400'}`}>
+            <span className={`font-mono ${overLimit ? 'text-red-400 font-bold' : overFold ? 'text-amber-400' : 'text-slate-400'}`}>
               {value.length} / {maxChars}
             </span>
           )}

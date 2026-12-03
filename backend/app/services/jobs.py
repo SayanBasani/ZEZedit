@@ -647,7 +647,7 @@ class JobOrchestrator:
             return False, f"Concurrency limit reached for '{job_type}' ({active_count}/{limit} active)."
 
         # Check host CPU & RAM pressure via psutil if available (skipped in testing environment to avoid test runner CPU contention)
-        if psutil is not None and getattr(self.settings, "environment", "") != "testing":
+        if psutil is not None and getattr(self.settings, "environment", "") != "testing" and not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
                 vm = psutil.virtual_memory()
                 if vm.percent > 98.0 and vm.available < 256 * 1024 * 1024:
@@ -765,9 +765,10 @@ class JobOrchestrator:
                     from app.services.highlight_discovery import HighlightDiscoveryEngine
                     engine = HighlightDiscoveryEngine(settings=self.settings, db_path=self.db_path)
                     cfg = job.input_config
-                    engine.discover_highlights(
+                    media_asset_id = cfg.get("media_asset_id", job.media_asset_id or "")
+                    results = engine.discover_highlights(
                         project_id=job.project_id or "default",
-                        media_asset_id=cfg.get("media_asset_id", job.media_asset_id or ""),
+                        media_asset_id=media_asset_id,
                         analysis_run_id=cfg.get("analysis_run_id"),
                         job_id=job.id,
                         creative_direction=cfg.get("creative_direction", "best_overall"),
@@ -778,8 +779,43 @@ class JobOrchestrator:
                         duration_preference=cfg.get("duration_preference", "ai_best_duration"),
                         novelty_mode=cfg.get("novelty_mode", "strict"),
                         generation_type=cfg.get("generation_type"),
+                        use_ai_explanations=cfg.get("use_ai_explanations", True),
+                        selected_scene_ids=cfg.get("selected_scene_ids"),
+                        excluded_scene_ids=cfg.get("excluded_scene_ids"),
+                        force_rediscovery=cfg.get("force_rediscovery"),
+                        custom_weights=cfg.get("custom_weights"),
+                        min_score=cfg.get("min_score", 0.0),
+                        min_separation_seconds=cfg.get("min_separation_seconds", 0.0),
                     )
-                    self.complete_job(job.id, result_summary={"status": "completed"})
+                    if cfg.get("auto_render") and results:
+                        try:
+                            from app.services.export_service import ExportService
+                            from app.models.export import RenderExportRequest
+                            exp_svc = ExportService(settings=self.settings, db_path=self.db_path)
+                            preset_map = {
+                                "9:16": "shorts_reels_9_16",
+                                "1:1": "square_1_1",
+                                "16:9": "landscape_16_9",
+                                "4:5": "portrait_4_5",
+                            }
+                            target_preset = preset_map.get(cfg.get("aspect_ratio", "9:16"), "shorts_reels_9_16")
+                            for c_item in results:
+                                cid = c_item.get("id")
+                                if cid:
+                                    try:
+                                        exp_svc.submit_export_job(
+                                            project_id=job.project_id or "default",
+                                            request=RenderExportRequest(
+                                                candidate_id=cid,
+                                                preset_id=target_preset,
+                                            ),
+                                            auto_dispatch=False,
+                                        )
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+                    self.complete_job(job.id, result_summary={"status": "completed", "count": len(results)})
                 elif job.job_type == "media_analysis":
                     from app.services.analysis_pipeline import VideoAnalysisPipeline
                     pipeline = VideoAnalysisPipeline(settings=self.settings, db_path=self.db_path)

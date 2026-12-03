@@ -9,6 +9,8 @@ from app.schemas.core import (
     BulkDeleteProjectsRequest,
     BulkDeleteProjectsResponse,
     ProjectCreateRequest,
+    ProjectDeletionPreviewRequest,
+    ProjectDeletionPreviewResponse,
     ProjectEventResponse,
     ProjectListResponse,
     ProjectResponse,
@@ -92,6 +94,26 @@ def restore_project(
 ) -> ProjectResponse:
     rec = service.restore_project(project_id)
     return ProjectResponse(**rec.__dict__)
+
+
+@router.post("/bulk-delete-preview", response_model=ProjectDeletionPreviewResponse)
+def preview_bulk_delete_projects(
+    req: ProjectDeletionPreviewRequest,
+    service: ProjectService = Depends(get_project_service),
+) -> ProjectDeletionPreviewResponse:
+    """Preview the safety impact of bulk deleting projects (shared vs exclusive resources)."""
+    res = service.preview_bulk_delete_projects(project_ids=req.project_ids)
+    return ProjectDeletionPreviewResponse(**res)
+
+
+@router.get("/{project_id}/deletion-preview", response_model=ProjectDeletionPreviewResponse)
+def preview_single_project_deletion(
+    project_id: str,
+    service: ProjectService = Depends(get_project_service),
+) -> ProjectDeletionPreviewResponse:
+    """Preview the safety impact of deleting a single project."""
+    res = service.preview_bulk_delete_projects(project_ids=[project_id])
+    return ProjectDeletionPreviewResponse(**res)
 
 
 @router.post("/bulk-delete", response_model=BulkDeleteProjectsResponse)
