@@ -644,7 +644,8 @@ class SocialOAuthManager:
                 ]
 
             # Facebook Login for Business -> linked instagram_business_account discovery
-            access_token, expires_in = self._exchange_meta_code(client, creds, code)
+            user_token, expires_in = self._exchange_meta_code(client, creds, code)
+            access_token, expires_in, _ = self._upgrade_meta_user_token(client, creds, user_token, expires_in)
             pages_res = client.get(
                 "https://graph.facebook.com/v21.0/me/accounts",
                 params={
@@ -653,9 +654,10 @@ class SocialOAuthManager:
                 },
             )
             if pages_res.status_code >= 400:
+                err_detail = self._extract_meta_error_message(pages_res)
                 raise AppError(
                     code="META_DISCOVERY_FAILED",
-                    message="Failed to retrieve linked Instagram Business accounts from Meta.",
+                    message=f"Failed to retrieve linked Instagram Business accounts from Meta: {err_detail}" if err_detail else "Failed to retrieve linked Instagram Business accounts from Meta.",
                     status_code=502,
                 )
             results = []
@@ -674,21 +676,29 @@ class SocialOAuthManager:
                             "access_token": access_token,
                             "refresh_token": None,
                             "expires_in_seconds": expires_in,
-                            "metadata": {"linked_page_id": page["id"], "linked_page_name": page.get("name")},
+                            "metadata": {
+                                "auth_mode": "facebook_login",
+                                "linked_page_id": page["id"],
+                                "linked_page_name": page.get("name"),
+                            },
                         }
                     )
             return results
 
         # Facebook Pages
         user_token, expires_in = self._exchange_meta_code(client, creds, code)
+        long_lived_token, long_expires_in, is_long_lived = self._upgrade_meta_user_token(
+            client, creds, user_token, expires_in
+        )
         pages_res = client.get(
             "https://graph.facebook.com/v21.0/me/accounts",
-            params={"fields": "id,name,tasks,access_token", "access_token": user_token},
+            params={"fields": "id,name,tasks,access_token", "access_token": long_lived_token},
         )
         if pages_res.status_code >= 400:
+            err_detail = self._extract_meta_error_message(pages_res)
             raise AppError(
                 code="FACEBOOK_PAGE_DISCOVERY_FAILED",
-                message="Failed to retrieve managed Facebook Pages.",
+                message=f"Failed to retrieve managed Facebook Pages: {err_detail}" if err_detail else "Failed to retrieve managed Facebook Pages.",
                 status_code=502,
             )
         results = []
@@ -709,13 +719,52 @@ class SocialOAuthManager:
                     ),
                     "thumbnail_url": None,
                     "granted_scopes": FACEBOOK_SCOPES,
-                    "access_token": page_token or user_token,
+                    "access_token": page_token or long_lived_token,
                     "refresh_token": None,
-                    "expires_in_seconds": expires_in,
-                    "metadata": {"tasks": tasks},
+                    "expires_in_seconds": None if (is_long_lived and page_token) else long_expires_in,
+                    "metadata": {"tasks": tasks, "long_lived_page_token": bool(is_long_lived and page_token)},
                 }
             )
         return results
+
+    @staticmethod
+    def _extract_meta_error_message(res: httpx.Response) -> str:
+        try:
+            err = (res.json() or {}).get("error") or {}
+            msg = str(err.get("message") or "").strip()
+            code = err.get("code")
+            if msg and code is not None:
+                return f"{msg} (Meta error {code})"
+            return msg
+        except Exception:
+            return ""
+
+    def _upgrade_meta_user_token(
+        self,
+        client: httpx.Client,
+        creds: PlatformOAuthCredentials,
+        short_token: str,
+        expires_in: int,
+    ) -> tuple[str, int, bool]:
+        """Best-effort exchange for a long-lived Meta user token so /me/accounts yields non-expiring Page tokens."""
+        try:
+            res = client.get(
+                "https://graph.facebook.com/v21.0/oauth/access_token",
+                params={
+                    "grant_type": "fb_exchange_token",
+                    "client_id": creds.client_id,
+                    "client_secret": creds.client_secret,
+                    "fb_exchange_token": short_token,
+                },
+            )
+            if res.status_code == 200:
+                tok = res.json()
+                long_tok = str(tok.get("access_token") or "").strip()
+                if long_tok:
+                    return long_tok, int(tok.get("expires_in", 5184000)), True
+        except Exception:
+            pass
+        return short_token, expires_in, False
 
     def _exchange_meta_code(self, client: httpx.Client, creds: PlatformOAuthCredentials, code: str) -> tuple[str, int]:
         token_res = client.get(
@@ -728,9 +777,10 @@ class SocialOAuthManager:
             },
         )
         if token_res.status_code >= 400:
+            err_detail = self._extract_meta_error_message(token_res)
             raise AppError(
                 code="META_TOKEN_EXCHANGE_FAILED",
-                message="Meta rejected the authorization code exchange.",
+                message=f"Meta rejected the authorization code exchange: {err_detail}" if err_detail else "Meta rejected the authorization code exchange.",
                 status_code=502,
             )
         tok = token_res.json()
@@ -954,7 +1004,9 @@ class SocialOAuthManager:
             raise NotFoundError(f"Social account '{account_id}' not found.")
 
         # Decrypt access token to ensure integrity
-        self.cipher.decrypt(row["access_token_enc"], account_id=row["id"], platform=row["platform"], key_bytes=key_bytes)
+        access_tok = self.cipher.decrypt(
+            row["access_token_enc"], account_id=row["id"], platform=row["platform"], key_bytes=key_bytes
+        )
 
         now = datetime.now(timezone.utc)
         is_expired = False
@@ -963,6 +1015,64 @@ class SocialOAuthManager:
             if exp_dt.tzinfo is None:
                 exp_dt = exp_dt.replace(tzinfo=timezone.utc)
             is_expired = now > exp_dt
+
+        if row["platform"] in ("facebook", "instagram"):
+            if is_expired:
+                raise AppError(
+                    code="OAUTH_REAUTH_REQUIRED",
+                    message=f"{row['platform'].title()} access token has expired; please reconnect your account.",
+                    status_code=401,
+                )
+            if force and http_client is not None:
+                meta_info = {}
+                try:
+                    meta_info = json.loads(row["metadata_json"] or "{}") if "metadata_json" in row.keys() else {}
+                except Exception:
+                    meta_info = {}
+                is_ig_login = row["platform"] == "instagram" and meta_info.get("auth_mode") == "instagram_login"
+                try:
+                    if is_ig_login:
+                        res = http_client.get(
+                            "https://graph.instagram.com/refresh_access_token",
+                            params={"grant_type": "ig_refresh_token", "access_token": access_tok},
+                        )
+                    else:
+                        res = http_client.get(
+                            "https://graph.facebook.com/v21.0/me",
+                            params={"fields": "id", "access_token": access_tok},
+                        )
+                except httpx.HTTPError as exc:
+                    raise AppError(
+                        code="TOKEN_REFRESH_TEMPORARY_ERROR",
+                        message=f"Temporary network error validating {row['platform'].title()} token ({type(exc).__name__}).",
+                        status_code=503,
+                    ) from exc
+                if res.status_code >= 500:
+                    raise AppError(
+                        code="TOKEN_REFRESH_TEMPORARY_ERROR",
+                        message=f"Meta Graph API temporarily unavailable (HTTP {res.status_code}).",
+                        status_code=503,
+                    )
+                if res.status_code >= 400:
+                    raise AppError(
+                        code="OAUTH_REAUTH_REQUIRED",
+                        message=f"{row['platform'].title()} authorization was revoked or expired; please reconnect your account.",
+                        status_code=401,
+                    )
+                if is_ig_login:
+                    tok_data = res.json()
+                    refreshed_tok = str(tok_data.get("access_token") or "").strip()
+                    if refreshed_tok:
+                        new_exp = (now + timedelta(seconds=int(tok_data.get("expires_in", 5184000)))).isoformat()
+                        enc_new = self.cipher.encrypt(
+                            refreshed_tok, account_id=row["id"], platform="instagram", key_bytes=key_bytes
+                        )
+                        with sqlite_session(self.db_path) as conn:
+                            conn.execute(
+                                "UPDATE social_accounts SET access_token_enc = ?, token_expires_at = ?, last_validated_at = ?, updated_at = ? WHERE id = ?",
+                                (enc_new, new_exp, now.isoformat(), now.isoformat(), row["id"]),
+                            )
+                        return
 
         if (is_expired or force) and row["platform"] == "youtube" and row["refresh_token_enc"]:
             refresh_tok = self.cipher.decrypt(

@@ -61,6 +61,8 @@ class DiscoverHighlightsRequest(BaseModel):
     custom_weights: Optional[Dict[str, float]] = None
     min_score: float = Field(default=0.0)
     min_separation_seconds: float = Field(default=0.0)
+    edit_mode: str = Field(default="single", description="'single', 'montage', or 'auto'")
+    artistic_style: str = Field(default="natural", description="Artistic visual look & pacing preset")
 
 
 class UpdateCandidateRequest(BaseModel):
@@ -115,6 +117,9 @@ class CandidateResponse(BaseModel):
     visual_evidence: List[Dict[str, Any]] = Field(default_factory=list)
     audio_evidence: List[Dict[str, Any]] = Field(default_factory=list)
     ai_explanation: Dict[str, Any] = Field(default_factory=dict)
+    edit_mode: Optional[str] = "single"
+    montage_segments: List[Dict[str, Any]] = Field(default_factory=list)
+    artistic_style: Optional[str] = "natural"
     alternative_of_candidate_id: Optional[str] = None
     overlap_group_id: Optional[str] = None
     scoring_version: str
@@ -215,80 +220,17 @@ def _row_to_candidate_dict(row: sqlite3.Row) -> Dict[str, Any]:
         except Exception:
             d[dest] = default
 
+    ai_expl = d.get("ai_explanation") or {}
+    if isinstance(ai_expl, dict):
+        d["montage_segments"] = ai_expl.get("montage_segments", [])
+        d["edit_mode"] = ai_expl.get("edit_mode", "montage" if len(d["montage_segments"]) >= 2 else "single")
+        d["artistic_style"] = ai_expl.get("artistic_style", "natural")
+    else:
+        d["montage_segments"] = []
+        d["edit_mode"] = "single"
+        d["artistic_style"] = "natural"
+
     return d
-
-
-def _run_discovery_background(
-    engine: HighlightDiscoveryEngine,
-    project_id: str,
-    media_asset_id: str,
-    job_id: str,
-    payload: DiscoverHighlightsRequest,
-    job_orchestrator: JobOrchestrator,
-    db_path: Optional[Path] = None,
-    settings: Optional[Any] = None,
-):
-    try:
-        engine.discover_highlights(
-            project_id=project_id,
-            media_asset_id=media_asset_id,
-            analysis_run_id=payload.analysis_run_id,
-            job_id=job_id,
-            creative_direction=payload.creative_direction,
-            aspect_ratio=payload.aspect_ratio,
-            min_duration=payload.min_duration or 12.0,
-            max_duration=payload.max_duration or 60.0,
-            target_clip_count=payload.target_clip_count,
-            duration_preference=payload.duration_preference,
-            novelty_mode=payload.novelty_mode,
-            generation_type=payload.generation_type,
-            use_ai_explanations=payload.use_ai_explanations,
-            selected_scene_ids=payload.selected_scene_ids,
-            excluded_scene_ids=payload.excluded_scene_ids,
-            force_rediscovery=payload.force_rediscovery,
-            custom_weights=payload.custom_weights,
-            min_score=payload.min_score,
-            min_separation_seconds=payload.min_separation_seconds,
-        )
-        if getattr(payload, "auto_render", True) and db_path:
-            try:
-                from app.services.export_service import ExportService
-                from app.models.export import RenderExportRequest
-                exp_svc = ExportService(settings=settings, db_path=db_path)
-                preset_map = {
-                    "9:16": "shorts_reels_9_16",
-                    "1:1": "square_1_1",
-                    "16:9": "landscape_16_9",
-                    "4:5": "portrait_4_5",
-                }
-                target_preset = preset_map.get(payload.aspect_ratio, "shorts_reels_9_16")
-                with sqlite_session(db_path) as conn:
-                    conn.row_factory = sqlite3.Row
-                    c_rows = conn.execute(
-                        "SELECT id FROM shorts_candidates WHERE project_id = ? AND media_asset_id = ? AND job_id = ?",
-                        (project_id, media_asset_id, job_id),
-                    ).fetchall()
-                    for cr in c_rows:
-                        try:
-                            exp_svc.submit_export_job(
-                                project_id=project_id,
-                                request=RenderExportRequest(
-                                    candidate_id=cr["id"],
-                                    preset_id=target_preset,
-                                ),
-                            )
-                        except Exception as sub_err:
-                            logger.warning("Could not auto-enqueue export render for %s: %s", cr["id"], sub_err)
-                    try:
-                        exp_svc.jobs.dispatch_queued_jobs()
-                    except Exception as disp_err:
-                        logger.warning("Queue dispatch after auto-render encountered error: %s", disp_err)
-            except Exception as auto_err:
-                logger.warning("Auto-render background pipeline submission encountered error: %s", auto_err)
-        job_orchestrator.complete_job(job_id=job_id, result_summary={"status": "completed"})
-    except Exception as exc:
-        logger.exception("Candidate discovery background task failed: %s", exc)
-        job_orchestrator.fail_job(job_id=job_id, error_message=str(exc))
 
 
 # --- Endpoints ---
@@ -374,6 +316,8 @@ def start_highlight_discovery(
             "custom_weights": payload.custom_weights,
             "min_score": payload.min_score,
             "min_separation_seconds": payload.min_separation_seconds,
+            "edit_mode": payload.edit_mode,
+            "artistic_style": payload.artistic_style,
             "use_ai_explanations": payload.use_ai_explanations,
             "selected_scene_ids": payload.selected_scene_ids,
             "excluded_scene_ids": payload.excluded_scene_ids,
@@ -406,6 +350,8 @@ def start_highlight_discovery(
                 custom_weights=payload.custom_weights,
                 min_score=payload.min_score,
                 min_separation_seconds=payload.min_separation_seconds,
+                edit_mode=payload.edit_mode,
+                artistic_style=payload.artistic_style,
             )
             if not results:
                 job_orchestrator.complete_job(job.id, result_summary={"status": "completed", "count": 0})

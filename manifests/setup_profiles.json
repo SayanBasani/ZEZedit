@@ -1,0 +1,292 @@
+{
+  "schema_version": "1.1.0",
+  "dependency_classification": {
+    "core_required": ["python", "nodejs", "fastapi", "uvicorn", "pydantic", "ffmpeg", "ffprobe"],
+    "optional_feature": ["opencv-python-headless", "faster-whisper"],
+    "optional_ai_engine": ["onnxruntime", "openvino", "pytorch_cuda"],
+    "optional_model_weights": ["wan2.1-vace-1.3b", "demucs-htdemucs", "whisper-base"],
+    "external_service": ["ollama", "youtube_oauth", "meta_graph_api"]
+  },
+  "profiles": {
+    "Core": {
+      "id": "Core",
+      "name": "Core Application",
+      "description": "FastAPI backend, React frontend, SQLite WAL storage, and core editing APIs.",
+      "required": true,
+      "target_environment": "backend/.venv",
+      "requires_model_download": false,
+      "gpu_acceleration_supported": false,
+      "hardware_notes": "Runs on Windows 11 64-bit CPU (tested on Intel Core i3-1220P, 20 GB RAM).",
+      "dependencies": [
+        {
+          "name": "python",
+          "version": ">=3.11,<3.15",
+          "required": true,
+          "target_environment": "system",
+          "supported_python": "3.11-3.14",
+          "platform": "win32",
+          "license": "PSF",
+          "source": "https://www.python.org/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python --version"
+        },
+        {
+          "name": "nodejs",
+          "version": ">=20.0.0",
+          "required": true,
+          "target_environment": "system",
+          "supported_python": "N/A",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "https://nodejs.org/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "node -v && npm -v"
+        },
+        {
+          "name": "fastapi",
+          "version": ">=0.115.0,<1.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import fastapi\""
+        },
+        {
+          "name": "uvicorn",
+          "version": ">=0.30.0,<1.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "BSD-3-Clause",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import uvicorn\""
+        },
+        {
+          "name": "pydantic",
+          "version": ">=2.8.0,<3.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import pydantic\""
+        }
+      ]
+    },
+    "Video": {
+      "id": "Video",
+      "name": "Video Processing",
+      "description": "FFmpeg/FFprobe media probing, proxy generation, timeline rendering, and CPU/Intel QSV export.",
+      "required": true,
+      "target_environment": "system",
+      "requires_model_download": false,
+      "gpu_acceleration_supported": true,
+      "hardware_notes": "CPU software encoding (libx264/libx265) always available; Intel QSV optional.",
+      "dependencies": [
+        {
+          "name": "ffmpeg",
+          "version": ">=6.0",
+          "required": true,
+          "target_environment": "system",
+          "supported_python": "N/A",
+          "platform": "win32",
+          "license": "GPL/LGPL",
+          "source": "https://www.gyan.dev/ffmpeg/builds/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": true,
+          "verification_method": "ffmpeg -version"
+        },
+        {
+          "name": "ffprobe",
+          "version": ">=6.0",
+          "required": true,
+          "target_environment": "system",
+          "supported_python": "N/A",
+          "platform": "win32",
+          "license": "GPL/LGPL",
+          "source": "https://www.gyan.dev/ffmpeg/builds/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "ffprobe -version"
+        },
+        {
+          "name": "opencv-python-headless",
+          "version": ">=4.8.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "Apache-2.0",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import cv2\""
+        }
+      ]
+    },
+    "AIAnalysis": {
+      "id": "AIAnalysis",
+      "name": "AI Analysis",
+      "description": "Local Faster-Whisper transcription, highlight discovery, and optional Ollama vision/LLM metadata.",
+      "required": false,
+      "target_environment": "backend/.venv",
+      "requires_model_download": false,
+      "gpu_acceleration_supported": false,
+      "hardware_notes": "Faster-Whisper runs on CPU via CTranslate2; Ollama is optional and falls back to deterministic CPU generation.",
+      "dependencies": [
+        {
+          "name": "faster-whisper",
+          "version": ">=1.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import faster_whisper\""
+        },
+        {
+          "name": "ollama",
+          "version": "optional",
+          "required": false,
+          "target_environment": "system",
+          "supported_python": "N/A",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "https://ollama.com/",
+          "requires_model_download": true,
+          "gpu_acceleration_supported": true,
+          "verification_method": "GET http://127.0.0.1:11434/api/tags"
+        }
+      ]
+    },
+    "Stylizer": {
+      "id": "Stylizer",
+      "name": "AI Video Stylization (Isolated)",
+      "description": "Isolated Python 3.10-3.12 runtime infrastructure for future Wan 2.1 VACE / Fun Control / ID-V2V workflows.",
+      "required": false,
+      "target_environment": "envs/stylizer-wan",
+      "requires_model_download": true,
+      "gpu_acceleration_supported": true,
+      "hardware_notes": "Requires NVIDIA CUDA GPU (6-24+ GB VRAM) or optional Remote GPU. Not suitable for Intel UHD CPU-only inference. Model weights are NOT downloaded automatically.",
+      "dependencies": [
+        {
+          "name": "torch",
+          "version": "UNVERIFIED (requires CUDA/Python 3.10-3.12 target validation)",
+          "required": true,
+          "target_environment": "envs/stylizer-wan",
+          "supported_python": ">=3.10,<3.13",
+          "platform": "win32",
+          "license": "BSD-3-Clause",
+          "source": "https://pytorch.org/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": true,
+          "verification_method": "python -c \"import torch; print(torch.cuda.is_available())\""
+        },
+        {
+          "name": "wan2.1-vace-weights",
+          "version": "UNVERIFIED (user-consented manual/Phase 6 download)",
+          "required": false,
+          "target_environment": "models/stylizer",
+          "supported_python": ">=3.10,<3.13",
+          "platform": "win32",
+          "license": "Apache-2.0",
+          "source": "https://github.com/Wan-Video/Wan2.1",
+          "requires_model_download": true,
+          "gpu_acceleration_supported": true,
+          "verification_method": "sha256_manifest"
+        }
+      ]
+    },
+    "VoiceStudio": {
+      "id": "VoiceStudio",
+      "name": "Audio Transformation (Isolated)",
+      "description": "Isolated Python 3.10-3.12 runtime infrastructure for future Demucs, pyannote, and Seed-VC/RVC workflows.",
+      "required": false,
+      "target_environment": "envs/voice-studio",
+      "requires_model_download": true,
+      "gpu_acceleration_supported": true,
+      "hardware_notes": "Recommended 4-8 GB NVIDIA VRAM; short clips may run on CPU. Model weights are NOT downloaded automatically.",
+      "dependencies": [
+        {
+          "name": "demucs",
+          "version": "UNVERIFIED (pinned in Phase 8)",
+          "required": true,
+          "target_environment": "envs/voice-studio",
+          "supported_python": ">=3.10,<3.13",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "https://github.com/facebookresearch/demucs",
+          "requires_model_download": true,
+          "gpu_acceleration_supported": true,
+          "verification_method": "python -c \"import demucs\""
+        },
+        {
+          "name": "pyannote.audio",
+          "version": "UNVERIFIED (pinned in Phase 8)",
+          "required": true,
+          "target_environment": "envs/voice-studio",
+          "supported_python": ">=3.10,<3.13",
+          "platform": "win32",
+          "license": "MIT (weights CC-BY-4.0)",
+          "source": "https://github.com/pyannote/pyannote-audio",
+          "requires_model_download": true,
+          "gpu_acceleration_supported": true,
+          "verification_method": "python -c \"import pyannote.audio\""
+        }
+      ]
+    },
+    "Social": {
+      "id": "Social",
+      "name": "Social Publishing",
+      "description": "AES-256-GCM OAuth token encryption, YouTube resumable upload, and SEO metadata engine.",
+      "required": false,
+      "target_environment": "backend/.venv",
+      "requires_model_download": false,
+      "gpu_acceleration_supported": false,
+      "hardware_notes": "Requires ZEZEDIT_SOCIAL_PUBLISHING_ENABLED=true, 256-bit ZEZEDIT_SOCIAL_ENCRYPTION_KEY, and OAuth client credentials in .env.",
+      "dependencies": [
+        {
+          "name": "cryptography",
+          "version": ">=42.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "Apache-2.0 / BSD-3-Clause",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"from cryptography.hazmat.primitives.ciphers.aead import AESGCM\""
+        },
+        {
+          "name": "httpx",
+          "version": ">=0.27.0,<1.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "BSD-3-Clause",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import httpx\""
+        }
+      ]
+    }
+  }
+}

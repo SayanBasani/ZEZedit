@@ -173,6 +173,26 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
   // Stage 6 multi-destination publishing state
   const [reviewContract, setReviewContract] = useState<ExportReviewContractResponse | null>(null);
   const [confirmedExternalSend, setConfirmedExternalSend] = useState(false);
+  const [publishMode, setPublishMode] = useState<'now' | 'schedule'>('now');
+  const [scheduleLocalDateTime, setScheduleLocalDateTime] = useState<string>('');
+  const localTimeZone = useMemo(
+    () => (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Local'),
+    []
+  );
+  const scheduleIsoUtc = useMemo(() => {
+    if (publishMode !== 'schedule' || !scheduleLocalDateTime) return null;
+    const d = new Date(scheduleLocalDateTime);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString();
+  }, [publishMode, scheduleLocalDateTime]);
+  const scheduleValidationError = useMemo(() => {
+    if (publishMode !== 'schedule') return null;
+    if (!scheduleLocalDateTime) return 'Select a future date and time to schedule YouTube publication.';
+    const d = new Date(scheduleLocalDateTime);
+    if (Number.isNaN(d.getTime())) return 'Invalid scheduled date/time.';
+    if (d.getTime() <= Date.now()) return 'Scheduled time must be strictly in the future.';
+    return null;
+  }, [publishMode, scheduleLocalDateTime]);
   const [acknowledgedNeedsReview, setAcknowledgedNeedsReview] = useState(false);
   const [activePublishRequest, setActivePublishRequest] = useState<PublishRequestResponse | null>(null);
   const [submittingMulti, setSubmittingMulti] = useState(false);
@@ -506,7 +526,9 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
       const privacySettings: Record<string, string> = {};
       selectedAccounts.forEach((acc) => {
         privacySettings[acc.id] =
-          formData[acc.platform]?.privacyStatus || (acc.platform === 'youtube' ? 'private' : 'public');
+          acc.platform === 'youtube' && publishMode === 'schedule'
+            ? 'private'
+            : formData[acc.platform]?.privacyStatus || (acc.platform === 'youtube' ? 'private' : 'public');
       });
 
       const idemKey =
@@ -523,6 +545,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
         privacy_settings: privacySettings,
         acknowledged_warnings: acknowledgedNeedsReview,
         allow_reupload: allowReupload,
+        publish_at: scheduleIsoUtc || undefined,
       });
       setActivePublishRequest(req);
     } catch (err) {
@@ -1069,6 +1092,59 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     </div>
                   </div>
                 </div>
+                {/* Native YouTube Schedule (Phase 2) */}
+                <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">
+                      Publication Timing (Timezone: {localTimeZone})
+                    </span>
+                    <div className="flex items-center gap-3 text-xs">
+                      <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+                        <input
+                          type="radio"
+                          name="ytPublishMode"
+                          value="now"
+                          checked={publishMode === 'now'}
+                          onChange={() => setPublishMode('now')}
+                          className="text-indigo-600 bg-slate-950 border-border"
+                        />
+                        Publish now
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+                        <input
+                          type="radio"
+                          name="ytPublishMode"
+                          value="schedule"
+                          checked={publishMode === 'schedule'}
+                          onChange={() => {
+                            setPublishMode('schedule');
+                            updatePlatformFormField('privacyStatus', 'private');
+                          }}
+                          className="text-indigo-600 bg-slate-950 border-border"
+                        />
+                        Schedule for later
+                      </label>
+                    </div>
+                  </div>
+                  {publishMode === 'schedule' && (
+                    <div className="space-y-1.5 pt-1">
+                      <input
+                        type="datetime-local"
+                        aria-label="Scheduled YouTube publish date and time"
+                        value={scheduleLocalDateTime}
+                        onChange={(e) => setScheduleLocalDateTime(e.target.value)}
+                        className="w-full sm:w-auto px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white focus:outline-none focus:border-indigo-500"
+                      />
+                      <p className="text-[11px] text-slate-400">
+                        YouTube native scheduling (`status.publishAt`) uploads the video as <strong>private</strong> and publishes it at the selected UTC time
+                        {scheduleIsoUtc ? ` (${scheduleIsoUtc})` : ''}.
+                      </p>
+                      {scheduleValidationError && (
+                        <p className="text-[11px] text-red-400">{scheduleValidationError}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1486,6 +1562,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 !confirmedExternalSend ||
                 Boolean(reviewContract?.any_blocked) ||
                 Boolean(reviewContract?.any_stale) ||
+                Boolean(scheduleValidationError) ||
                 (Boolean(duplicateCheck?.has_duplicates) && !allowReupload)
               }
               onClick={() => void handleConfirmMultiPublish()}

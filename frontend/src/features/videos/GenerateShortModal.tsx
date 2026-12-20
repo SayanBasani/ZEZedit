@@ -29,6 +29,8 @@ export interface GenerateShortsModalConfig {
   maxDurationSec?: number;
   noveltyMode: string;
   trackingMode: string;
+  editMode?: 'single' | 'montage' | 'auto';
+  artisticStyle?: string;
 }
 
 export interface GenerateShortModalProps {
@@ -49,9 +51,15 @@ const CREATIVE_DIRECTIONS = [
   },
   {
     id: 'action',
-    label: 'Action & High Energy',
-    desc: 'Intense cuts, dynamic motion & punch',
+    label: 'Action & Fight Montage',
+    desc: 'Fighting skills, rapid motion & combat cuts',
     icon: Flame,
+  },
+  {
+    id: 'attitude_edit',
+    label: 'Attitude & Presence',
+    desc: 'Confident stare, swag & sharp dominant beats',
+    icon: Sparkles,
   },
   {
     id: 'dialogue',
@@ -61,8 +69,8 @@ const CREATIVE_DIRECTIONS = [
   },
   {
     id: 'emotional',
-    label: 'Emotional Moments',
-    desc: 'Sentiment, pauses & facial reactions',
+    label: 'Emotional / Sad Story',
+    desc: 'Sentiment, sadness beats & facial reactions',
     icon: Heart,
   },
   {
@@ -83,6 +91,15 @@ const CREATIVE_DIRECTIONS = [
     desc: 'Punchlines & comedic timing',
     icon: Smile,
   },
+];
+
+const ARTISTIC_STYLES = [
+  { id: 'natural', label: 'Natural Clean', sub: 'True-to-source look & balanced cuts' },
+  { id: 'action_fight', label: 'Action / Fight Punch', sub: 'Crisp high-contrast + snappy cuts' },
+  { id: 'attitude_sigma', label: 'Attitude / Moody', sub: 'Dark sharp contrast + bold presence' },
+  { id: 'emotional_sad', label: 'Emotional / Sad', sub: 'Muted somber tone + gentle fades' },
+  { id: 'cinematic_teal', label: 'Cinematic Film', sub: 'Warm highlights & cool shadows' },
+  { id: 'viral_punch', label: 'Vibrant Reels Pop', sub: 'High-retention vivid color pop' },
 ];
 
 const ASPECT_RATIOS = [
@@ -129,6 +146,8 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
 
   // Creative direction & framing
   const [creativeDirection, setCreativeDirection] = useState('best_overall');
+  const [artisticStyle, setArtisticStyle] = useState('natural');
+  const [editMode, setEditMode] = useState<'single' | 'montage'>('montage');
   const [aspectRatio, setAspectRatio] = useState('9:16');
   const [durationPref, setDurationPref] = useState('ai_best_duration');
   const [minDurationSec, setMinDurationSec] = useState<number>(15);
@@ -162,6 +181,8 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       maxDurationSec: durationPref === 'custom' ? maxDurationSec : undefined,
       noveltyMode,
       trackingMode,
+      editMode,
+      artisticStyle,
     };
     // Close modal immediately so user is never blocked and can navigate tabs freely
     onClose();
@@ -279,11 +300,57 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
             )}
           </div>
 
-          {/* Section 2: Creative Direction (7 Supported Options) */}
+          {/* Section 1.5: Master Edit vs Standard Cut Mode */}
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
+              <span>Editing Structure</span>
+              <span className="text-[11px] font-normal text-text-muted">
+                {editMode === 'montage' ? 'Gap Removal + Multi-Cut Arc' : 'Single Contiguous Window'}
+              </span>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setEditMode('montage')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  editMode === 'montage'
+                    ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
+                    : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-text-primary">Master Edit Montage</span>
+                  {editMode === 'montage' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                </div>
+                <p className="text-[11px] text-text-muted mt-0.5">
+                  Removes dead gaps and stitches top Hook, Buildup &amp; Climax scenes across the video.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditMode('single')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  editMode === 'single'
+                    ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
+                    : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-text-primary">Standard Single Cut</span>
+                  {editMode === 'single' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                </div>
+                <p className="text-[11px] text-text-muted mt-0.5">
+                  Extracts one continuous uninterrupted moment per Short.
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* Section 2: Creative Direction (8 Supported Options) */}
           <div className="space-y-2.5">
             <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
               <span>Creative Direction</span>
-              <span className="text-[11px] font-normal text-text-muted">7 Styles Supported</span>
+              <span className="text-[11px] font-normal text-text-muted">8 Styles Supported</span>
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {CREATIVE_DIRECTIONS.map((dir) => {
@@ -293,7 +360,17 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                   <button
                     type="button"
                     key={dir.id}
-                    onClick={() => setCreativeDirection(dir.id)}
+                    onClick={() => {
+                      setCreativeDirection(dir.id);
+                      const autoStyle: Record<string, string> = {
+                        action: 'action_fight',
+                        attitude_edit: 'attitude_sigma',
+                        emotional: 'emotional_sad',
+                        dramatic: 'cinematic_teal',
+                        best_overall: 'natural',
+                      };
+                      if (autoStyle[dir.id]) setArtisticStyle(autoStyle[dir.id]);
+                    }}
                     className={`p-3 rounded-xl border text-left transition flex items-start gap-3 ${
                       isSelected
                         ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary shadow-2xs'
@@ -316,6 +393,37 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                       </div>
                       <p className="text-[11px] text-text-muted truncate mt-0.5">{dir.desc}</p>
                     </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section 2.5: Artistic Visual Style & Pacing */}
+          <div className="space-y-2.5">
+            <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
+              <span>Artistic Visual Look &amp; Pacing</span>
+              <span className="text-[11px] font-normal text-text-muted">Color, Contrast &amp; Cut Rhythm</span>
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {ARTISTIC_STYLES.map((st) => {
+                const isSelected = artisticStyle === st.id;
+                return (
+                  <button
+                    type="button"
+                    key={st.id}
+                    onClick={() => setArtisticStyle(st.id)}
+                    className={`p-2.5 rounded-lg border text-left transition ${
+                      isSelected
+                        ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
+                        : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-text-primary">{st.label}</span>
+                      {isSelected && <Check className="w-3 h-3 text-indigo-400" />}
+                    </div>
+                    <p className="text-[10px] text-text-muted mt-0.5 line-clamp-1">{st.sub}</p>
                   </button>
                 );
               })}

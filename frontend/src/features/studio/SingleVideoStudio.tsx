@@ -26,6 +26,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
+import { formatBinaryBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
@@ -106,6 +107,7 @@ const CREATIVE_DIRECTION_LABELS: Record<string, string> = {
   viral_punchy: 'Viral & Punchy',
   dramatic: 'Dramatic',
   action_motion: 'Action & Motion',
+  attitude_edit: 'Attitude & Presence',
   emotional_sad: 'Emotional / Sad',
   engaging_dialogue: 'Engaging Dialogue',
   humorous: 'Humorous',
@@ -314,13 +316,7 @@ export const SingleVideoStudio: React.FC<SingleVideoStudioProps> = ({
   }, [activeJob, analysisRuns, asset?.id, asset?.project_id, loadStudioData]);
 
   // Format Helpers
-  const formatBytes = (bytes?: number | null): string => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
-  };
+  const formatBytes = (bytes?: number | null): string => formatBinaryBytes(bytes, 1, true);
 
   const formatDuration = (seconds?: number | null): string => {
     if (!seconds || seconds <= 0) return '00:00';

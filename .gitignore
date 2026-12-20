@@ -37,6 +37,10 @@ storage/
 *.log
 graphify-out/cache/
 
+# Isolated AI Environments & Model Weights (Phase 1+)
+envs/
+models/
+
 # OS / Editor
 .DS_Store
 Thumbs.db

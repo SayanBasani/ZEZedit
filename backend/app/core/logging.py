@@ -3,12 +3,55 @@
 import logging
 import os
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Dict
 
 # Suppress noisy OpenCV backend/C++ messages in headless environments
 os.environ.setdefault("OPENCV_LOG_LEVEL", "WARNING")
 os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
+
+
+class PollingAccessFilter(logging.Filter):
+    """Suppress repetitive 200 OK polling access logs while keeping errors and mutations."""
+
+    _NOISY_PATHS = (
+        "/api/v1/health",
+        "/health",
+        "/api/v1/system/resources",
+        "/api/v1/jobs",
+        "/api/v1/jobs/stats",
+        "/api/v1/processes",
+        "/api/v1/system/traffic-metrics",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+            if '"GET ' in msg and ('" 200' in msg or '" 304' in msg):
+                for p in self._NOISY_PATHS:
+                    if f'"GET {p} ' in msg or f'"GET {p}?' in msg:
+                        return False
+        except Exception:
+            pass
+        return True
+
+
+class TransitionLogThrottle:
+    """Log state changes immediately and suppress identical repeats within cooldown_seconds."""
+
+    def __init__(self, cooldown_seconds: float = 300.0) -> None:
+        self._cooldown = cooldown_seconds
+        self._last: Dict[str, tuple[str, float]] = {}
+
+    def should_log(self, key: str, state: str) -> bool:
+        now = time.monotonic()
+        prev = self._last.get(key)
+        if prev is None or prev[0] != state or (now - prev[1]) >= self._cooldown:
+            self._last[key] = (state, now)
+            return True
+        return False
 
 
 def configure_opencv_logging() -> None:
@@ -51,3 +94,10 @@ def configure_logging(log_level: str = "INFO", log_dir: Path | None = None) -> N
         )
         file_handler.setFormatter(formatter)
         root_logger.addHandler(file_handler)
+
+    # Suppress noisy per-probe HTTP client logs & repetitive 200 OK polling access logs
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    uvicorn_access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, PollingAccessFilter) for f in uvicorn_access.filters):
+        uvicorn_access.addFilter(PollingAccessFilter())

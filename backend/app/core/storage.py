@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.core.errors import NotFoundError, ValidationError
 from app.core.security import validate_storage_root_path
 
 
@@ -66,3 +67,24 @@ class StorageLayout:
     @property
     def db_file(self) -> Path:
         return self.db / "zezedit.db"
+
+
+def resolve_managed_path(storage_root: Path, relative_or_subpath: str) -> Path:
+    """Resolve a managed media/export path strictly inside storage_root."""
+    if not relative_or_subpath or not str(relative_or_subpath).strip():
+        raise ValidationError("Asset storage path is empty.")
+    root = storage_root.resolve()
+    raw = Path(relative_or_subpath)
+    candidate = raw if raw.is_absolute() else (root / "media" / raw)
+    if not candidate.exists():
+        candidate_root = root / raw
+        if candidate_root.exists():
+            candidate = candidate_root
+    if candidate.is_symlink():
+        raise ValidationError("Symlink asset paths are not permitted.")
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(root):
+        raise ValidationError("Asset path escapes the managed storage root.")
+    if not resolved.exists() or not resolved.is_file():
+        raise NotFoundError("Source media file was not found on disk.")
+    return resolved

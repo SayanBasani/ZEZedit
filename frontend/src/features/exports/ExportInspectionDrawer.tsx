@@ -19,6 +19,7 @@ import {
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { ExportBatchRecord, ExportItem, StreamTopology } from '../../types/exports';
+import { formatBinaryBytes } from '../../utils/formatters';
 import {
   fetchExportTopology,
   getExportDownloadUrl,
@@ -107,13 +108,7 @@ export const ExportInspectionDrawer: React.FC<ExportInspectionDrawerProps> = ({
     );
   };
 
-  const formatBytes = (bytes: number) => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
-  };
+  const formatBytes = (bytes: number) => formatBinaryBytes(bytes, 2);
 
   const formatSeconds = (sec: number) => {
     if (!sec || isNaN(sec)) return '0:00';

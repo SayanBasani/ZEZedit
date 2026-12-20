@@ -1466,7 +1466,35 @@ class StorageService:
                     deleted_files_count += cat_count
                     freed_bytes += cat_bytes
 
-            # Step 3: Purge user-owned database records while preserving schema & migrations
+            # Clear staging directory safely if present without traversing symlinks/junctions
+            def _is_link_or_junction(p: Path) -> bool:
+                try:
+                    return p.is_symlink() or os.path.islink(str(p)) or p.is_junction()
+                except Exception:
+                    return p.is_symlink()
+
+            models_staging = self.layout.root / "models" / "staging"
+            if (
+                models_staging.exists()
+                and not _is_link_or_junction(models_staging)
+                and models_staging.resolve().is_relative_to(root_resolved)
+            ):
+                staging_resolved = models_staging.resolve()
+                for stg_item in list(models_staging.iterdir()):
+                    try:
+                        if _is_link_or_junction(stg_item):
+                            # Never recurse into symlinks or Windows junctions
+                            stg_item.unlink(missing_ok=True)
+                        elif not stg_item.resolve().is_relative_to(staging_resolved):
+                            logger.warning("Refusing to delete staging item outside staging root: '%s'", stg_item)
+                        elif stg_item.is_dir():
+                            shutil.rmtree(stg_item, ignore_errors=False)
+                        elif stg_item.is_file():
+                            stg_item.unlink(missing_ok=True)
+                    except OSError as stg_err:
+                        logger.warning("Could not clear model staging item '%s': %s", stg_item, stg_err)
+
+            # Step 3: Purge user-owned database records while preserving schema, migrations & installed models
             truncated_tables: List[str] = []
             if self.layout.db_file.exists():
                 with sqlite_session(self.layout.db_file) as conn:
@@ -1477,7 +1505,17 @@ class StorageService:
                         SELECT name FROM sqlite_master
                         WHERE type='table'
                           AND name NOT LIKE 'sqlite_%'
-                          AND name NOT IN ('schema_migrations', 'app_settings')
+                          AND name NOT IN (
+                              'schema_migrations',
+                              'app_settings',
+                              'model_registry',
+                              'model_capabilities',
+                              'model_task_assignments',
+                              'model_assignment_history',
+                              'model_benchmarks',
+                              'model_installation_manifests',
+                              'model_download_jobs'
+                          )
                         """
                     ).fetchall()
                     table_names = [r[0] for r in tables_rows]

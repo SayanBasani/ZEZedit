@@ -73,6 +73,17 @@ from app.social.publishing.schemas import (
     RequestSyncResponse,
     RetryEligibilityResponse,
 )
+from app.social.publishing.scheduler import (
+    BulkBatchCreateRequest,
+    BulkBatchValidateRequest,
+    BulkBatchValidateResponse,
+    BulkReorderRequest,
+    BulkRescheduleRequest,
+    BulkSchedulerService,
+    OverdueRecoverRequest,
+    PublicationBatchResponse,
+    ScheduledPublicationResponse,
+)
 from app.social.publishing.storage import stream_file_chunks
 
 logger = logging.getLogger("zezedit.social.api")
@@ -91,6 +102,19 @@ def get_social_service(request: Request) -> SocialService:
         settings.storage_root
     )
     return SocialService(settings=settings, db_path=layout.db_file)
+
+
+def get_bulk_scheduler(request: Request) -> BulkSchedulerService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    if not is_social_publishing_enabled(settings):
+        raise HTTPException(
+            status_code=404,
+            detail="Social publishing subsystem is disabled.",
+        )
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    return BulkSchedulerService(settings=settings, db_path=layout.db_file)
 
 
 def get_metadata_service(request: Request) -> SocialMetadataService:
@@ -297,6 +321,7 @@ def remove_platform_credentials(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.post("/configuration/platforms/{platform}/test", response_model=PlatformValidationResponse)
 def test_platform_configuration(
     platform: str,
@@ -321,6 +346,7 @@ def import_credentials_from_env(
         return service.import_from_env(owner_key=owner_key, overwrite=req.overwrite)
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
 
 
 @router.get("/configuration/guides", response_model=List[SetupGuideSection])
@@ -348,6 +374,7 @@ def start_oauth_flow(
         raise HTTPException(status_code=400, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
 
 
 @router.get("/oauth/callback/{platform}")
@@ -412,6 +439,7 @@ def oauth_callback_api(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.get("/oauth/sessions/{session_id}", response_model=OAuthSessionStatusResponse)
 def get_oauth_session_status(
     session_id: str,
@@ -446,6 +474,7 @@ def finalize_oauth_session(
         raise HTTPException(status_code=400, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
 
 
 # -----------------------------------------------------------------------------
@@ -506,6 +535,7 @@ def validate_social_account(
         raise HTTPException(status_code=404, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
 
 
 @router.delete("/accounts/{account_id}")
@@ -590,6 +620,94 @@ def generate_social_metadata(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+@router.post("/metadata/bulk-generate")
+def bulk_generate_social_metadata(
+    req: dict,
+    owner_key: str = Depends(get_owner_key),
+    service: SocialMetadataService = Depends(get_metadata_service),
+):
+    from app.social.metadata.schemas import BulkMetadataGenerateRequest
+
+    try:
+        parsed = BulkMetadataGenerateRequest(**req)
+        return service.generate_bulk_metadata(parsed, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.post("/metadata/generate-fields")
+def generate_independent_metadata_fields(
+    req: dict,
+    owner_key: str = Depends(get_owner_key),
+    service: SocialMetadataService = Depends(get_metadata_service),
+):
+    from app.social.metadata.schemas import IndependentFieldsGenerateRequest
+
+    try:
+        parsed = IndependentFieldsGenerateRequest(**req)
+        return service.generate_fields(parsed, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.post("/metadata/bulk-validate")
+def bulk_validate_social_metadata(
+    req: dict,
+    service: SocialMetadataService = Depends(get_metadata_service),
+):
+    from app.social.metadata.schemas import BulkValidateRequest
+
+    try:
+        parsed = BulkValidateRequest(**req)
+        return service.validate_bulk_metadata(parsed)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.get("/metadata/{export_id}/unified")
+def get_unified_social_metadata(
+    export_id: str,
+    project_id: Optional[str] = Query(default=None),
+    owner_key: str = Depends(get_owner_key),
+    service: SocialMetadataService = Depends(get_metadata_service),
+):
+    try:
+        return service.get_unified_bundle(export_id, project_id=project_id, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.put("/metadata/{export_id}/shared")
+def update_shared_social_metadata(
+    export_id: str,
+    req: dict,
+    owner_key: str = Depends(get_owner_key),
+    service: SocialMetadataService = Depends(get_metadata_service),
+):
+    from app.social.metadata.schemas import SharedMetadataUpdateRequest
+
+    try:
+        parsed = SharedMetadataUpdateRequest(**req)
+        return service.update_shared_context(export_id, parsed, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+
 @router.get("/metadata/{export_id}", response_model=List[SocialMetadataDraftResponse])
 def list_social_metadata_drafts(
     export_id: str,
@@ -651,6 +769,7 @@ def regenerate_social_metadata(
         raise HTTPException(status_code=400, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
 
 
 @router.post("/metadata/{export_id}/{platform}/restore", response_model=SocialMetadataDraftResponse)
@@ -814,6 +933,7 @@ def submit_multi_destination_publish(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.get("/publishing/requests/{request_id}", response_model=PublishRequestResponse)
 def get_publish_request_status(
     request_id: str,
@@ -852,6 +972,7 @@ def retry_publish_job(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.post("/publishing/jobs/{job_id}/reconcile", response_model=PublishJobResponse)
 def reconcile_publish_job(
     job_id: str,
@@ -883,6 +1004,7 @@ def sync_publish_job_status(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.get("/publishing/jobs/{job_id}/sync-status", response_model=JobSyncResponse)
 def get_publish_job_sync_status(
     job_id: str,
@@ -900,6 +1022,7 @@ def get_publish_job_sync_status(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.post("/publishing/requests/{request_id}/sync", response_model=RequestSyncResponse)
 def sync_publish_request_status(
     request_id: str,
@@ -915,6 +1038,7 @@ def sync_publish_request_status(
         raise HTTPException(status_code=400, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
 
 
 
@@ -950,6 +1074,7 @@ def check_publishing_duplicates(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.get("/publishing/history", response_model=PublishingHistoryListResponse)
 def get_publishing_history(
     project_id: Optional[str] = Query(None, description="Optional project ID filter"),
@@ -982,6 +1107,7 @@ def get_publishing_history(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.get("/publishing/jobs/{job_id}/details", response_model=PublishingJobDetailResponse)
 def get_publishing_job_detail(
     job_id: str,
@@ -999,6 +1125,7 @@ def get_publishing_job_detail(
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+
 @router.get("/publishing/jobs/{job_id}/retry-eligibility", response_model=RetryEligibilityResponse)
 def get_publishing_job_retry_eligibility(
     job_id: str,
@@ -1014,6 +1141,7 @@ def get_publishing_job_retry_eligibility(
         raise HTTPException(status_code=400, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
 
 
 @router.post("/publishing/manual-confirm")
@@ -1051,3 +1179,204 @@ def deliver_scoped_social_media(
         raise HTTPException(status_code=400, detail=str(exc))
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: Bulk Scheduling Endpoints (BP-01 to BP-10)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/publishing/youtube-quota")
+def get_youtube_daily_quota_status(
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    """Return remaining daily YouTube Data API v3 upload capacity (~6 videos/day)."""
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    return scheduler.get_youtube_daily_quota_status(owner_key=owner_key)
+
+
+@router.post("/publishing/bulk/validate", response_model=BulkBatchValidateResponse)
+def validate_bulk_schedule_items(
+    req: BulkBatchValidateRequest,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    """Validate eligibility of asset/account/platform combinations before bulk scheduling."""
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    return scheduler.validate_items(req, owner_key=owner_key)
+
+
+@router.post("/publishing/bulk/batches", response_model=PublicationBatchResponse)
+def create_bulk_schedule_batch(
+    req: BulkBatchCreateRequest,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    """Create a persistent bulk publishing batch with deterministic schedule timestamps."""
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.create_batch(req, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/publishing/bulk/batches", response_model=List[PublicationBatchResponse])
+def list_bulk_schedule_batches(
+    limit: int = Query(default=25, ge=1, le=100),
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    """List persistent bulk publishing batches and their scheduled jobs."""
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    return scheduler.list_batches(owner_key=owner_key, limit=limit)
+
+
+@router.get("/publishing/bulk/batches/{batch_id}", response_model=PublicationBatchResponse)
+def get_bulk_schedule_batch(
+    batch_id: str,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    batch = scheduler.get_batch(batch_id, owner_key=owner_key)
+    if not batch:
+        raise HTTPException(status_code=404, detail=f"Batch '{batch_id}' not found.")
+    return batch
+
+
+@router.post("/publishing/bulk/batches/{batch_id}/pause", response_model=PublicationBatchResponse)
+def pause_bulk_schedule_batch(
+    batch_id: str,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.pause_batch(batch_id, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/publishing/bulk/batches/{batch_id}/resume", response_model=PublicationBatchResponse)
+def resume_bulk_schedule_batch(
+    batch_id: str,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.resume_batch(batch_id, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/publishing/bulk/batches/{batch_id}/reorder", response_model=PublicationBatchResponse)
+def reorder_bulk_schedule_batch(
+    batch_id: str,
+    req: BulkReorderRequest,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.reorder_batch_jobs(batch_id, req.ordered_job_ids, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/publishing/bulk/jobs/{job_id}/pause", response_model=ScheduledPublicationResponse)
+def pause_bulk_schedule_job(
+    job_id: str,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.pause_job(job_id, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/publishing/bulk/jobs/{job_id}/resume", response_model=ScheduledPublicationResponse)
+def resume_bulk_schedule_job(
+    job_id: str,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.resume_job(job_id, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/publishing/bulk/jobs/{job_id}/cancel", response_model=ScheduledPublicationResponse)
+def cancel_bulk_schedule_job(
+    job_id: str,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.cancel_job(job_id, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/publishing/bulk/jobs/{job_id}/reschedule", response_model=ScheduledPublicationResponse)
+def reschedule_bulk_schedule_job(
+    job_id: str,
+    req: BulkRescheduleRequest,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.reschedule_job(job_id, req, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/publishing/bulk/jobs/{job_id}/recover-overdue", response_model=ScheduledPublicationResponse)
+def recover_overdue_bulk_job(
+    job_id: str,
+    req: OverdueRecoverRequest,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.recover_overdue_job(job_id, req, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/publishing/bulk/jobs/{job_id}/retry", response_model=ScheduledPublicationResponse)
+def retry_bulk_schedule_job(
+    job_id: str,
+    x_zezedit_owner: Optional[str] = Header(default=None),
+    scheduler: BulkSchedulerService = Depends(get_bulk_scheduler),
+):
+    owner_key = (x_zezedit_owner or "default").strip() or "default"
+    try:
+        return scheduler.retry_job(job_id, owner_key=owner_key)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

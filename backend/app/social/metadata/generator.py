@@ -218,6 +218,35 @@ class EvidenceExtractor:
 
                 if project_name and project_name.lower() not in ("default", "default project", "untitled"):
                     parent_terms.append(project_name)
+                # Extract clean topic/creator/game terms from source video filename (e.g. "CARRYMINATI PLAYS GTA VI [id].mp4")
+                if source_filename:
+                    clean_fname = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", source_filename)
+                    clean_fname = re.sub(r"\[[A-Za-z0-9_-]{6,}\]", "", clean_fname)
+                    clean_fname = re.sub(r"[_|]+", " ", clean_fname)
+                    clean_fname = re.sub(r"\s+", " ", clean_fname).strip(" -")
+                    if clean_fname and len(clean_fname) >= 3:
+                        if not parent_title or parent_title.lower() in ("default", "default project", "untitled"):
+                            parent_title = clean_fname[:100]
+                        if clean_fname not in parent_terms:
+                            parent_terms.append(clean_fname)
+                        for tok in re.findall(r"[A-Za-z0-9\u0980-\u09FF\u0900-\u097F]{3,}", clean_fname):
+                            if tok.lower() not in ("plays", "video", "full", "episode", "part", "mp4", "mkv") and tok not in parent_terms:
+                                parent_terms.append(tok)
+                # Also pull top source-wide character/entity labels so whole-video context enriches Short tags
+                all_ent_rows = conn.execute(
+                    """
+                    SELECT DISTINCT cc.label
+                    FROM character_observations co
+                    JOIN character_candidates cc ON cc.id = co.candidate_id
+                    WHERE co.media_asset_id = ?
+                    LIMIT 6
+                    """,
+                    (media_asset_id,),
+                ).fetchall()
+                for er in all_ent_rows:
+                    lbl = (er["label"] or "").strip()
+                    if lbl and lbl not in parent_entities:
+                        parent_entities.append(lbl)
             elif source_duration > duration + 5.0:
                 parent_status = "unknown"
                 parent_reason = "Clip is shorter than source media, but no verified candidate lineage was recorded."
@@ -360,7 +389,7 @@ class MetadataGenerator:
     ) -> Optional[Tuple[Dict[str, Any], List[MetadataVariant], str]]:
         base_url = (getattr(self.settings, "ollama_base_url", "") or "").rstrip("/")
         model_name = getattr(self.settings, "default_model", "qwen3-vl:4b-instruct")
-        timeout = float(getattr(self.settings, "ollama_timeout_seconds", 8.0) or 8.0)
+        timeout = min(8.0, float(getattr(self.settings, "ollama_timeout_seconds", 8.0) or 8.0))
         if not base_url:
             return None
 
@@ -490,6 +519,9 @@ class MetadataGenerator:
             "- Use ONLY facts present in the clip evidence below. Do NOT invent dialogue, names, stats, links, chapters, or virality promises.\n"
             "- Match the video's spoken language naturally (do NOT prepend English prefixes to Bengali/Hindi titles).\n"
             "- YouTube limits: title <= 100 chars; description <= 5000 UTF-8 bytes; tags comma-separated <= 500 chars (multi-word phrases allowed, no duplicates).\n"
+            "- Tags SEO: include 10-18 grounded tags mixing exact clip subjects/scenes AND realistic phrases viewers search for (never use generic spam like 'viral', 'fyp', 'trending').\n"
+            "- Hashtags: include 4-5 relevant, discoverable hashtags (e.g., topic + #Shorts / #Reels).\n"
+            "- Engagement: write a punchy, curiosity-driven title and an interactive description ending with a viewer discussion question.\n"
             f"Clip Range: {evidence.clip_start_time:.1f}s - {evidence.clip_end_time:.1f}s ({evidence.duration_seconds:.1f}s)\n"
             f"Clip Title: {evidence.candidate_title or evidence.export_title}\n"
             f"Highlight Reason: {evidence.highlight_reason or 'N/A'}\n"
@@ -536,6 +568,17 @@ class MetadataGenerator:
             title = self._sanitize_text(raw_title, evidence)
             raw_desc = str(payload.get("description") or "").strip()
             desc = self._sanitize_text(raw_desc, evidence)
+            if not desc:
+                desc = build_youtube_description(
+                    evidence=evidence,
+                    title=title,
+                    transcript=" ".join(s.get("text", "") for s in evidence.transcript_segments)[:420],
+                    scenes_text="; ".join(s.get("description", "") for s in evidence.scene_descriptions)[:240],
+                    topic=None,
+                    publishing_context=None,
+                    hashtags=hashtags,
+                    metadata_language=self._detect_language(evidence),
+                )
             raw_pinned = str(payload.get("pinned_comment_suggestion") or "").strip()
             pinned = self._sanitize_text(raw_pinned, evidence)
 
@@ -675,6 +718,7 @@ class MetadataGenerator:
                 transcript=transcript_snippet,
                 scenes_text=scene_snippet,
                 topic=topic,
+                publishing_context=publishing_context,
                 hashtags=yt_hashtags,
                 metadata_language=lang_code,
             )

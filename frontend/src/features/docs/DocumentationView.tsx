@@ -27,6 +27,19 @@ export const DocumentationView: React.FC = () => {
   const [articleDetail, setArticleDetail] = useState<DocArticleDetail | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [interactivePlatform, setInteractivePlatform] = useState<string | null>(null);
+  const [audienceFilter, setAudienceFilter] = useState<'all' | 'quickstart' | 'technical'>('all');
+
+  const isTechnicalCategory = (catId: string, nameOrTitle = '') => {
+    const text = `${catId} ${nameOrTitle}`.toLowerCase();
+    return (
+      text.includes('architecture') ||
+      text.includes('system') ||
+      text.includes('operation') ||
+      text.includes('api') ||
+      text.includes('diagnostic') ||
+      text.includes('technical')
+    );
+  };
 
   useEffect(() => {
     const loadCategories = async () => {
@@ -58,6 +71,8 @@ export const DocumentationView: React.FC = () => {
   }, [selectedArticleId]);
 
   const filteredArticles = articles.filter((a) => {
+    if (audienceFilter === 'quickstart' && isTechnicalCategory(a.category, a.title)) return false;
+    if (audienceFilter === 'technical' && !isTechnicalCategory(a.category, a.title)) return false;
     if (selectedCategory !== 'all' && a.category !== selectedCategory) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -101,6 +116,33 @@ export const DocumentationView: React.FC = () => {
       <div className="flex-1 flex overflow-hidden">
         {/* Left Navigation Sidebar */}
         <div className="w-72 shrink-0 border-r border-border bg-surface flex flex-col h-full overflow-hidden">
+          {/* Quick-Start vs Technical Audience Switch */}
+          <div className="p-2.5 border-b border-border flex items-center gap-1 bg-canvas/40">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'quickstart', label: 'Quick-Start' },
+                { id: 'technical', label: 'Technical' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setAudienceFilter(opt.id);
+                  setSelectedCategory('all');
+                }}
+                className={`flex-1 px-2 py-1 rounded-md text-[11px] font-medium transition ${
+                  audienceFilter === opt.id
+                    ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40'
+                    : 'text-text-muted hover:text-text-primary hover:bg-surface-hover border border-transparent'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           {/* Category Tabs */}
           <div className="p-3 border-b border-border space-y-1">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-text-muted px-2">
@@ -154,10 +196,13 @@ export const DocumentationView: React.FC = () => {
                 >
                   <div className="font-medium text-xs text-text-primary line-clamp-1">{art.title}</div>
                   <div className="text-[11px] text-text-muted line-clamp-2 leading-relaxed">{art.summary}</div>
-                  <div className="flex items-center gap-2 pt-1 text-[10px] text-text-muted font-mono">
+                  <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-text-muted font-mono">
                     <span className="flex items-center gap-1">
                       <Clock className="w-3 h-3" />
                       <span>{art.reading_time_minutes}m read</span>
+                    </span>
+                    <span className="font-sans px-1.5 py-0.5 rounded bg-surface border border-border text-[9px]">
+                      {isTechnicalCategory(art.category, art.title) ? 'Technical' : 'Quick-Start'}
                     </span>
                   </div>
                 </button>

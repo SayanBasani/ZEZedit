@@ -39,6 +39,18 @@ class FacebookPublishingConnector(PublishingConnector):
                 message="Facebook Reels API publishing only supports Facebook Pages, not personal profiles or groups.",
                 retry_strategy="manual_intervention_required",
             )
+        if ctx.scopes:
+            scope_set = {s.strip() for s in ctx.scopes if s and s.strip()}
+            if "pages_manage_posts" not in scope_set and "publish_video" not in scope_set:
+                raise PublishingPlatformError(
+                    category="permission_denied",
+                    code="FB_MISSING_PUBLISH_SCOPE",
+                    message=(
+                        "Connected Facebook Page is missing required publishing permissions "
+                        "(pages_manage_posts / publish_video). Reconnect the Page and grant permissions."
+                    ),
+                    retry_strategy="manual_intervention_required",
+                )
 
     def validate_metadata(self, ctx: PublishContext) -> None:
         desc = str(ctx.metadata.get("description") or "").strip()
@@ -86,7 +98,13 @@ class FacebookPublishingConnector(PublishingConnector):
             self._close_if_owned(client)
 
         if resp.status_code not in (200, 201):
-            raise classify_http_failure(platform="facebook", status_code=resp.status_code, body_text=resp.text)
+            raise classify_http_failure(
+                platform="facebook",
+                status_code=resp.status_code,
+                body_text=resp.text,
+                headers=resp.headers,
+                api_operation="facebook.video_reels.start",
+            )
 
         data = resp.json()
         video_id = data.get("video_id")
@@ -102,6 +120,13 @@ class FacebookPublishingConnector(PublishingConnector):
 
     @staticmethod
     def _split_session(session_id: str) -> Tuple[str, str]:
+        if "|" not in session_id:
+            raise PublishingPlatformError(
+                category="upload_interrupted",
+                code="FB_INVALID_SESSION",
+                message="Facebook Reels upload session ID is malformed; reinitializing upload.",
+                retry_strategy="safe_automatic_retry",
+            )
         video_id, upload_url = session_id.split("|", 1)
         return video_id, upload_url
 
@@ -166,6 +191,8 @@ class FacebookPublishingConnector(PublishingConnector):
                 status_code=resp.status_code,
                 body_text=resp.text,
                 remote_session_id=session_id,
+                headers=resp.headers,
+                api_operation="facebook.video_reels.upload",
             )
 
         return str(video_id)
@@ -227,6 +254,8 @@ class FacebookPublishingConnector(PublishingConnector):
                     during_final_commit=True,
                     remote_session_id=session_id,
                     remote_media_id=video_id,
+                    headers=resp.headers,
+                    api_operation="facebook.video_reels.finish",
                 )
 
             data = resp.json()
@@ -260,7 +289,7 @@ class FacebookPublishingConnector(PublishingConnector):
                 remote_media_id=video_id,
                 remote_publication_id=post_id,
                 published_url=permalink or f"https://www.facebook.com/reel/{video_id}",
-                processing_state="PUBLISHED",
+                processing_state=video_state,
             )
         finally:
             self._close_if_owned(client)
@@ -272,22 +301,33 @@ class FacebookPublishingConnector(PublishingConnector):
         try:
             resp = client.get(
                 f"{META_GRAPH_BASE}/{ctx.remote_media_id}",
-                params={"fields": "status,permalink_url", "access_token": ctx.access_token},
+                params={"fields": "status,published,permalink_url", "access_token": ctx.access_token},
             )
             if resp.status_code != 200:
                 return None
             data = resp.json()
+            st = data.get("status") or {}
+            video_status = str(st.get("video_status") or "").lower()
+            if video_status in ("error", "failed", "processing", "uploading"):
+                return None
+            is_published = bool(data.get("published", True))
             plink = data.get("permalink_url")
-            if plink:
-                full_url = plink if str(plink).startswith("http") else f"https://www.facebook.com{plink}"
+            if plink or (video_status in ("ready", "complete") and is_published):
+                full_url = (
+                    plink
+                    if (plink and str(plink).startswith("http"))
+                    else (f"https://www.facebook.com{plink}" if plink else f"https://www.facebook.com/reel/{ctx.remote_media_id}")
+                )
                 return PublishExecutionResult(
                     status="published",
                     remote_session_id=ctx.remote_session_id,
                     remote_media_id=ctx.remote_media_id,
                     remote_publication_id=ctx.remote_media_id,
                     published_url=full_url,
-                    processing_state="PUBLISHED",
+                    processing_state="PUBLISHED" if is_published else "DRAFT",
                 )
+        except httpx.HTTPError:
+            return None
         finally:
             self._close_if_owned(client)
         return None
@@ -345,14 +385,15 @@ class FacebookPublishingConnector(PublishingConnector):
                 remote_proc = "processed" if full_url else "processing"
                 remote_pub = "published" if full_url else "not_published"
 
+            vis_status = "public" if remote_pub == "published" else ("private" if (remote_proc == "processed" and not is_published) else "unknown")
             return StatusSyncResult(
                 remote_processing_status=remote_proc,
                 remote_publication_status=remote_pub,
-                visibility_status="public",
+                visibility_status=vis_status,
                 remote_session_id=ctx.remote_session_id,
                 remote_media_id=ctx.remote_media_id,
                 remote_publication_id=ctx.remote_media_id,
-                published_url=full_url or f"https://www.facebook.com/reel/{ctx.remote_media_id}",
+                published_url=full_url or (f"https://www.facebook.com/reel/{ctx.remote_media_id}" if remote_pub == "published" else None),
                 details={"video_status": video_status, "published": is_published},
             )
         except Exception as exc:

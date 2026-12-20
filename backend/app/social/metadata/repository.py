@@ -172,3 +172,60 @@ class SocialMetadataRepository:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
+
+    def get_shared_context(self, *, owner_key: str, export_id: str) -> Optional[Dict[str, Any]]:
+        with sqlite_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM shared_metadata_contexts WHERE owner_key = ? AND export_id = ?",
+                (owner_key, export_id),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "project_id": row["project_id"],
+            "export_id": row["export_id"],
+            "shared": json.loads(row["shared_json"] or "{}"),
+            "lineage": json.loads(row["lineage_info_json"] or "{}"),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def upsert_shared_context(
+        self,
+        *,
+        owner_key: str,
+        project_id: str,
+        export_id: str,
+        shared_dict: Dict[str, Any],
+        lineage_dict: Dict[str, Any],
+    ) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with sqlite_session(self.db_path) as conn:
+            existing = conn.execute(
+                "SELECT id, created_at FROM shared_metadata_contexts WHERE owner_key = ? AND export_id = ?",
+                (owner_key, export_id),
+            ).fetchone()
+            ctx_id = existing["id"] if existing else f"smc_{uuid.uuid4().hex[:12]}"
+            created_at = existing["created_at"] if existing else now_iso
+            conn.execute(
+                """
+                INSERT INTO shared_metadata_contexts (
+                    id, owner_key, project_id, export_id, shared_json, lineage_info_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(owner_key, export_id) DO UPDATE SET
+                    shared_json = excluded.shared_json,
+                    lineage_info_json = excluded.lineage_info_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    ctx_id,
+                    owner_key,
+                    project_id,
+                    export_id,
+                    json.dumps(shared_dict),
+                    json.dumps(lineage_dict),
+                    created_at,
+                    now_iso,
+                ),
+            )

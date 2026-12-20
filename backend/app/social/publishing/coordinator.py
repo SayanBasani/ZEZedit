@@ -2,9 +2,11 @@
 
 import json
 import logging
+import random
 import threading
+import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -38,9 +40,24 @@ from app.social.publishing.schemas import (
 )
 from app.social.publishing.storage import ScopedMediaDeliveryManager, resolve_safe_export_file
 from app.social.publishing.sync import PublishStatusSynchronizer
-from app.social.publishing.youtube import YouTubePublishingConnector
+from app.social.publishing.youtube import YouTubePublishingConnector, validate_and_normalize_publish_at
 
 logger = logging.getLogger("zezedit.social.publishing")
+
+
+def compute_backoff_delay_seconds(
+    attempt: int,
+    retry_after_seconds: Optional[float] = None,
+    *,
+    base_seconds: float = 1.0,
+    max_seconds: float = 30.0,
+) -> float:
+    """Compute bounded exponential backoff with jitter, respecting Retry-After when provided."""
+    if retry_after_seconds is not None and retry_after_seconds > 0:
+        return min(max_seconds, float(retry_after_seconds))
+    exp = min(max_seconds, base_seconds * (2 ** max(0, attempt)))
+    jitter = random.uniform(0.0, min(1.0, exp * 0.25))
+    return round(min(max_seconds, exp + jitter), 3)
 _UPLOAD_CONCURRENCY_SEMAPHORE = threading.BoundedSemaphore(2)
 
 
@@ -214,11 +231,22 @@ class MultiPublishCoordinator:
             )
             if plat == "youtube" and privacy not in ("private", "unlisted", "public"):
                 raise ValidationError(f"Unsupported YouTube privacy status '{privacy}'. Must be private, unlisted, or public.")
+            meta_snapshot = dict(draft.current)
+            if req.publish_at:
+                if plat != "youtube":
+                    raise ValidationError("Native publishAt scheduling in Phase 2 is supported for YouTube only.")
+                normalized_pa = validate_and_normalize_publish_at(req.publish_at)
+                if normalized_pa:
+                    if privacy != "private":
+                        raise ValidationError(
+                            "YouTube scheduled publishing (publishAt) requires privacy_status='private' during initial upload."
+                        )
+                    meta_snapshot["publish_at"] = normalized_pa
             child_specs.append(
                 {
                     "account_id": row["id"],
                     "platform": plat,
-                    "metadata_snapshot": draft.current,
+                    "metadata_snapshot": meta_snapshot,
                     "review_snapshot": {
                         "status": draft.validation.status,
                         "metadata_hash": c.current_metadata_hash,
@@ -341,6 +369,7 @@ class MultiPublishCoordinator:
                 file_size_bytes=file_size,
                 metadata=job.metadata_snapshot,
                 privacy_status=job.privacy_status,
+                publish_at=job.metadata_snapshot.get("publish_at"),
                 remote_session_id=job.remote_session_id,
                 remote_media_id=job.remote_media_id,
                 media_url=media_url,
@@ -364,12 +393,12 @@ class MultiPublishCoordinator:
                 )
 
             try:
-                result = self._run_connector_pipeline(connector, ctx, _on_progress)
+                result = self._run_connector_pipeline_with_backoff(connector, ctx, _on_progress)
             except PublishingPlatformError as first_err:
                 if first_err.retry_strategy == "refresh_token_and_retry" and acc["refresh_token_enc"]:
                     refreshed = self._force_refresh_token(acc)
                     ctx.access_token = refreshed
-                    result = self._run_connector_pipeline(connector, ctx, _on_progress)
+                    result = self._run_connector_pipeline_with_backoff(connector, ctx, _on_progress)
                 else:
                     raise
 
@@ -383,8 +412,29 @@ class MultiPublishCoordinator:
                 "authentication_required",
                 "permission_denied",
                 "account_ineligible",
+                "quota_exceeded",
             ):
                 status = "requires_user_action"
+
+            next_retry_at: Optional[str] = None
+            if exc.retry_strategy == "safe_automatic_retry" and not exc.quota_reset_required:
+                delay_s = compute_backoff_delay_seconds(job.retry_count, exc.retry_after_seconds)
+                next_retry_at = (datetime.now(timezone.utc) + timedelta(seconds=delay_s)).isoformat()
+            elif exc.quota_reset_required:
+                # Daily quota resets at midnight PT (~24h max); expose explicit wait guidance without auto-retrying
+                next_retry_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+
+            with sqlite_session(self.db_path) as conn:
+                rev_snap = dict(job.review_snapshot or {})
+                rev_snap["next_retry_at"] = next_retry_at
+                rev_snap["retry_reason"] = exc.message
+                rev_snap["quota_reset_required"] = bool(exc.quota_reset_required)
+                if exc.api_operation:
+                    rev_snap["api_operation"] = exc.api_operation
+                conn.execute(
+                    "UPDATE social_publish_jobs SET review_snapshot_json = ? WHERE id = ?",
+                    (json.dumps(rev_snap), job.id),
+                )
 
             self.repo.update_job_progress(
                 job_id=job.id,
@@ -420,6 +470,42 @@ class MultiPublishCoordinator:
         assert final_job is not None
         return final_job
 
+    def _run_connector_pipeline_with_backoff(
+        self,
+        connector: PublishingConnector,
+        ctx: PublishContext,
+        progress_cb,
+        *,
+        max_transient_retries: int = 2,
+    ) -> PublishExecutionResult:
+        """Execute connector pipeline with bounded exponential backoff for transient rate/network errors."""
+        attempt = 0
+        while True:
+            try:
+                return self._run_connector_pipeline(connector, ctx, progress_cb)
+            except PublishingPlatformError as exc:
+                if (
+                    exc.category == "rate_limited"
+                    and exc.retry_strategy == "safe_automatic_retry"
+                    and not exc.quota_reset_required
+                    and attempt < max_transient_retries
+                ):
+                    if exc.remote_session_id:
+                        ctx.remote_session_id = exc.remote_session_id
+                    if exc.remote_media_id:
+                        ctx.remote_media_id = exc.remote_media_id
+                    delay_s = compute_backoff_delay_seconds(
+                        attempt,
+                        exc.retry_after_seconds,
+                        base_seconds=0.05 if self.http_client is not None else 1.0,
+                        max_seconds=0.25 if self.http_client is not None else 30.0,
+                    )
+                    if delay_s > 0:
+                        time.sleep(delay_s)
+                    attempt += 1
+                    continue
+                raise
+
     def _run_connector_pipeline(
         self,
         connector: PublishingConnector,
@@ -442,7 +528,9 @@ class MultiPublishCoordinator:
         return connector.complete_publication(ctx, session_id, media_id, progress_cb=progress_cb)
 
     def _finalize_job_result(self, job: PublishJobResponse, result: PublishExecutionResult) -> None:
-        if result.status == "published":
+        if result.status in ("published", "scheduled"):
+            is_scheduled = result.status == "scheduled"
+            target_status: Any = "scheduled" if is_scheduled else "published"
             now_iso = datetime.now(timezone.utc).isoformat()
             actual_vis = result.actual_privacy_status or job.privacy_status or "unknown"
             mismatch_err: Optional[str] = None
@@ -453,8 +541,8 @@ class MultiPublishCoordinator:
                 )
             self.repo.update_job_progress(
                 job_id=job.id,
-                status="published",
-                current_stage="published",
+                status=target_status,
+                current_stage=target_status,
                 upload_bytes_sent=job.upload_total_bytes,
                 upload_progress_pct=100.0,
                 remote_session_id=result.remote_session_id,
@@ -467,7 +555,7 @@ class MultiPublishCoordinator:
             self.repo.update_job_sync_status(
                 job_id=job.id,
                 remote_processing_status="processed",
-                remote_publication_status="published",
+                remote_publication_status=target_status,
                 visibility_status=actual_vis,
                 last_synced_at=now_iso,
                 sync_error=mismatch_err,
@@ -481,9 +569,9 @@ class MultiPublishCoordinator:
                 post_url=result.published_url,
                 title=str(job.metadata_snapshot.get("title") or ""),
                 caption=str(job.metadata_snapshot.get("caption") or job.metadata_snapshot.get("description") or ""),
-                status="published",
+                status=target_status,
                 error_message=mismatch_err,
-                published_at=now_iso,
+                published_at=result.publish_at or now_iso,
                 sha256=job.sha256,
                 metadata={
                     "account_id": job.account_id,
@@ -492,6 +580,7 @@ class MultiPublishCoordinator:
                     "requested_privacy": job.privacy_status,
                     "actual_privacy": actual_vis,
                     "privacy_mismatch": bool(result.privacy_mismatch),
+                    "publish_at": result.publish_at,
                 },
             )
         else:
@@ -708,11 +797,12 @@ class MultiPublishCoordinator:
             file_size_bytes=job.upload_total_bytes,
             metadata=job.metadata_snapshot,
             privacy_status=job.privacy_status,
+            publish_at=job.metadata_snapshot.get("publish_at"),
             remote_session_id=job.remote_session_id,
             remote_media_id=job.remote_media_id,
         )
         res = connector.reconcile_status(ctx)
-        if res and res.status == "published":
+        if res and res.status in ("published", "scheduled"):
             self._finalize_job_result(job, res)
         else:
             self.repo.update_job_progress(

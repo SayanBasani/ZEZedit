@@ -18,7 +18,7 @@ from app.social.publishing.schemas import (
     RetryEligibilityResponse,
 )
 
-TERMINAL_STATUSES = {"published", "failed", "cancelled", "requires_user_action", "outcome_unknown"}
+TERMINAL_STATUSES = {"published", "scheduled", "failed", "cancelled", "requires_user_action", "outcome_unknown"}
 
 
 def derive_parent_status(jobs: List[PublishJobResponse]) -> PublishJobStatus:
@@ -33,13 +33,15 @@ def derive_parent_status(jobs: List[PublishJobResponse]) -> PublishJobStatus:
                 return s  # type: ignore[return-value]
     if all(s == "published" for s in statuses):
         return "published"
+    if all(s in ("published", "scheduled") for s in statuses):
+        return "scheduled"
     if all(s == "cancelled" for s in statuses):
         return "cancelled"
     if "outcome_unknown" in statuses:
         return "outcome_unknown"
     if "requires_user_action" in statuses:
         return "requires_user_action"
-    if "published" in statuses and any(s in ("failed", "cancelled") for s in statuses):
+    if any(s in ("published", "scheduled") for s in statuses) and any(s in ("failed", "cancelled") for s in statuses):
         # Partial success: surface requires_user_action so user sees partial failures without losing published child
         return "requires_user_action"
     return "failed"
@@ -473,6 +475,10 @@ class SocialPublishingRepository:
         vis_stat = row["visibility_status"] if "visibility_status" in keys and row["visibility_status"] else (row["privacy_status"] or "unknown")
         last_sync = row["last_synced_at"] if "last_synced_at" in keys else None
         s_err = row["sync_error"] if "sync_error" in keys else None
+        meta_snap = json.loads(row["metadata_snapshot_json"] or "{}")
+        rev_snap = json.loads(row["review_snapshot_json"] or "{}")
+        req_reconcile = bool(s_err and "Privacy mismatch" in str(s_err))
+        obs_remote_priv = vis_stat if (req_reconcile and vis_stat != "unknown") else None
         return PublishJobResponse(
             id=row["id"],
             request_id=row["request_id"],
@@ -497,8 +503,8 @@ class SocialPublishingRepository:
             error_category=row["error_category"],
             error_code=row["error_code"],
             error_message=row["error_message"],
-            metadata_snapshot=json.loads(row["metadata_snapshot_json"] or "{}"),
-            review_snapshot=json.loads(row["review_snapshot_json"] or "{}"),
+            metadata_snapshot=meta_snap,
+            review_snapshot=rev_snap,
             can_retry=can_retry,
             can_cancel=can_cancel,
             can_reconcile=can_reconcile,
@@ -509,6 +515,13 @@ class SocialPublishingRepository:
             visibility_status=vis_stat,
             last_synced_at=last_sync,
             sync_error=s_err,
+            publish_at=meta_snap.get("publish_at"),
+            next_retry_at=rev_snap.get("next_retry_at"),
+            retry_reason=rev_snap.get("retry_reason"),
+            quota_reset_required=bool(rev_snap.get("quota_reset_required", False)),
+            requires_reconciliation=req_reconcile,
+            api_operation=rev_snap.get("api_operation"),
+            observed_remote_privacy=obs_remote_priv,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             completed_at=row["completed_at"],

@@ -3,13 +3,17 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Facebook,
   HelpCircle,
   Instagram,
+  Key,
   Loader2,
   RefreshCw,
+  Save,
   X,
   Youtube,
 } from 'lucide-react';
@@ -18,6 +22,7 @@ import { Button } from '../../components/ui/Button';
 import {
   fetchOAuthSessionStatus,
   finalizeSocialOAuthSession,
+  savePlatformCredentials,
   startSocialOAuth,
 } from '../../services/apiClient';
 import {
@@ -299,6 +304,7 @@ interface SocialConnectionWizardProps {
   initialSessionId?: string | null;
   onClose: () => void;
   onConnected: (accounts: SocialAccountResponse[]) => void;
+  onCredentialsSaved?: () => void;
   onOpenSetupGuide: () => void;
 }
 
@@ -309,6 +315,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
   initialSessionId,
   onClose,
   onConnected,
+  onCredentialsSaved,
   onOpenSetupGuide,
 }) => {
   const steps = STEPS_BY_PLATFORM[platform];
@@ -321,6 +328,33 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [cfgClientId, setCfgClientId] = useState('');
+  const [cfgClientSecret, setCfgClientSecret] = useState('');
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
+
+  const handleSaveInlineCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cfgClientId.trim() || !cfgClientSecret.trim()) {
+      setErrorMsg('Please enter both App/Client ID and App/Client Secret.');
+      return;
+    }
+    setSavingCreds(true);
+    setErrorMsg(null);
+    try {
+      const targetPlat = platform === 'youtube' ? 'youtube' : 'meta';
+      await savePlatformCredentials(targetPlat, {
+        client_id: cfgClientId.trim(),
+        client_secret: cfgClientSecret.trim(),
+      });
+      setCfgClientSecret('');
+      onCredentialsSaved?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save app credentials.');
+    } finally {
+      setSavingCreds(false);
+    }
+  };
 
   // Restore safe wizard progress (only platform, stepIndex, sessionId — never secrets)
   useEffect(() => {
@@ -547,23 +581,111 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Missing App Config Warning */}
+          {/* Inline App Credentials Setup Form (No .env or code edits required) */}
           {platformInfo && platformInfo.oauth_configured === false && (
-            <div className="p-3.5 rounded-xl bg-amber-950/50 border border-amber-700/50 text-amber-200 text-xs space-y-1.5">
-              <div className="font-semibold flex items-center gap-1.5 text-amber-300">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>One-time application configuration incomplete</span>
+            <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-700/50 text-amber-100 text-xs space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold flex items-center gap-1.5 text-amber-300">
+                  <Key className="w-4 h-4 shrink-0" />
+                  <span>
+                    {platform === 'youtube'
+                      ? 'Enter Google OAuth App Credentials'
+                      : `Enter Meta App Credentials (${platform === 'instagram' ? 'Instagram & Facebook' : 'Facebook'})`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenSetupGuide}
+                  className="text-[11px] text-indigo-300 hover:underline font-medium shrink-0"
+                >
+                  Full Setup Guide →
+                </button>
               </div>
+
               <p className="text-[11px] text-amber-200/80">
-                Missing: {(platformInfo.missing_config_fields || []).join(', ')}. Configure these once in your server environment.
+                Save your {platform === 'youtube' ? 'Google Client ID & Secret' : 'Meta App ID & App Secret'} below—stored encrypted in your local database without editing <code className="font-mono">.env</code>.
               </p>
-              <button
-                type="button"
-                onClick={onOpenSetupGuide}
-                className="text-[11px] text-indigo-300 hover:underline font-medium"
-              >
-                Open Application Setup Guide →
-              </button>
+
+              {platform !== 'youtube' && (
+                <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-300">
+                  <li>
+                    Open{' '}
+                    <a
+                      href="https://developers.facebook.com/apps/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-indigo-300 hover:underline inline-flex items-center gap-0.5"
+                    >
+                      Meta for Developers <ExternalLink className="w-3 h-3" />
+                    </a>{' '}
+                    and create an app (select <strong>Business</strong> / <strong>Manage Business Integrations</strong>).
+                  </li>
+                  <li>
+                    In <strong>App Settings → Basic</strong>, copy your <strong>App ID</strong> and <strong>App Secret</strong>.
+                  </li>
+                  <li>
+                    Add <strong>Facebook Login for Business</strong> → <strong>Settings</strong>, and paste this Redirect URI:
+                  </li>
+                </ol>
+              )}
+
+              {platformInfo.redirect_uri && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-200">
+                  <span className="truncate">{platformInfo.redirect_uri}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(platformInfo.redirect_uri || '');
+                      setCopiedRedirect(true);
+                      setTimeout(() => setCopiedRedirect(false), 2000);
+                    }}
+                    className="text-indigo-300 hover:text-indigo-200 inline-flex items-center gap-1 shrink-0"
+                  >
+                    {copiedRedirect ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedRedirect ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveInlineCredentials} className="space-y-2.5 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1">
+                      {platform === 'youtube' ? 'Google Client ID' : 'Meta App ID'}
+                    </label>
+                    <input
+                      type="text"
+                      value={cfgClientId}
+                      onChange={(e) => setCfgClientId(e.target.value)}
+                      placeholder={platform === 'youtube' ? '123456-abc.apps.googleusercontent.com' : '123456789012345'}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-hidden focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1">
+                      {platform === 'youtube' ? 'Google Client Secret' : 'Meta App Secret'}
+                    </label>
+                    <input
+                      type="password"
+                      value={cfgClientSecret}
+                      onChange={(e) => setCfgClientSecret(e.target.value)}
+                      placeholder="Paste secret here"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-hidden focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="primary"
+                    isLoading={savingCreds}
+                    leftIcon={<Save className="w-3.5 h-3.5" />}
+                  >
+                    Save &amp; Unlock Connect
+                  </Button>
+                </div>
+              </form>
             </div>
           )}
 

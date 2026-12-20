@@ -503,3 +503,32 @@ ZezEdit incorporates the [Unslop](https://github.com/heydamir/unslop) design ski
 - [Character Studio Architecture](docs/architecture/CHARACTER_STUDIO.md)
 - [Security & Data Safety](docs/architecture/SECURITY_AND_DATA_SAFETY.md)
 - [Technology Decisions](docs/architecture/TECHNOLOGY_DECISIONS.md)
+
+
+---
+
+## Phase 19: Fresh Installation, Backup/Restore, Troubleshooting & CPU Limitations
+
+### Quick Windows Setup & Launch (`setup.bat` / `start.bat`)
+- **Supported OS & Hardware:** Windows 11 (64-bit), multi-core CPU (tested on Intel Core i3-1220P), ~20 GB RAM, Python 3.11+ (tested 3.14.6), Node.js 20+ / npm 10+ (tested v24.18.1 / 12.2.0), FFmpeg/FFprobe on `PATH` (tested 9.1). No NVIDIA GPU / CUDA required for core editing or CPU V2V filters.
+- **Install / Check / Repair / Diagnostics:**
+  - `setup.bat Check` — inspect prerequisites without modifying files.
+  - `setup.bat` (or `setup.bat Install`) — create isolated `backend\.venv`, install `backend\pyproject.toml` dependencies, run `npm ci` & `npm run build` in `frontend\`, and initialize `.env` from `.env.example` if missing.
+  - `setup.bat Repair` — reinstall missing packages without touching `.env` or `storage\db\zezedit.db`.
+  - `setup.bat Diagnostics` — write JSON diagnostic report under `storage\logs\setup\`.
+- **Start & Stop:**
+  - **Recommended Production Mode:** Run `Start-ZEZEdit.bat` (or `.\Start-ZEZEdit.ps1`) to launch the single-port production server (`http://127.0.0.1:8000`) with PID tracking and health polling; run `Stop-ZEZEdit.bat` (or `.\Stop-ZEZEdit.ps1`) to stop cleanly. (The `.bat` wrappers pass `-ExecutionPolicy Bypass` automatically so PowerShell execution policy does not block execution.)
+  - **Developer / Readiness Check Mode:** Run `start.bat --check` to verify `backend\.venv` and `frontend\node_modules` exist, or `start.bat` to launch dual dev servers (`:8000` + Vite `:5173`).
+- **Key `.env` Variable Names (never commit `.env`):**
+  - `ZEZEDIT_STORAGE_ROOT`, `ZEZEDIT_API_HOST`, `ZEZEDIT_API_PORT`, `ZEZEDIT_CORS_ORIGINS`, `ZEZEDIT_FFMPEG_PATH`, `ZEZEDIT_FFPROBE_PATH`, `ZEZEDIT_OLLAMA_BASE_URL`, `ZEZEDIT_DEFAULT_MODEL`, `ZEZEDIT_MAX_CONCURRENT_JOBS`, `ZEZEDIT_FFMPEG_THREADS`, `ZEZEDIT_MAX_MEMORY_MB`, `ZEZEDIT_SOCIAL_PUBLISHING_ENABLED`, `ZEZEDIT_SOCIAL_ENCRYPTION_KEY`.
+
+### Backup & Restore
+- **Included in a full backup:** `storage\db\zezedit.db` (plus `-wal`/`-shm` when server is stopped), `storage\media\`, `storage\exports\`, `storage\timelines\`, and `.env` (stored securely/encrypted).
+- **Not required in a backup (regenerable):** `backend\.venv\`, `frontend\node_modules\`, `frontend\dist\`, `storage\proxies\`, `storage\thumbnails\`, `storage\temp\`, `storage\logs\`.
+- **Procedure:** Stop ZEZEdit cleanly, copy `storage\db\zezedit.db` (or use `sqlite3 ... ".backup ..."`), `storage\media\`, `storage\exports\`, and `.env` to backup storage. To restore on a fresh install, run `setup.bat`, stop ZEZEdit, restore those files, and start ZEZEdit (`PRAGMA integrity_check` should return `ok`).
+
+### CPU-Only & Optional AI Limitations
+- **Shorts Generator & Multi-Track Timeline:** Full CPU-first ingestion, Whisper ASR, 9-factor highlight discovery, OpenCV reframing, NLE timeline editing, and FFmpeg export rendering.
+- **Voice Cloning (`rvc_v2`, `seed_vc`) & Optional Extensions:** Requires compatible runtime/model setup outside core Python 3.14; AI Video Stylizer (`V2V`, `I2I`, Video Transformation, and Model Manager) has been completely removed from this workspace.
+- **Hardware Media Encoding (`h264_qsv`):** Intel Quick Sync Video accelerates H.264 video encoding only; it does **not** accelerate AI inference.
+- **Interrupted Jobs:** If the server shuts down mid-job, startup recovery marks active jobs `failed` (`INTERRUPTED_BY_RESTART`); users can retry cleanly without corrupting source media.

@@ -23,6 +23,7 @@ RemoteProcessingStatus = Literal[
 
 RemotePublicationStatus = Literal[
     "not_published",
+    "scheduled",
     "published",
     "rejected",
     "deleted",
@@ -50,6 +51,7 @@ class StatusSyncResult:
     remote_publication_id: Optional[str] = None
     published_url: Optional[str] = None
     sync_error: Optional[str] = None
+    requires_reconciliation: bool = False
     details: Optional[Dict[str, Any]] = None
 
 
@@ -69,6 +71,7 @@ class PublishContext:
     file_size_bytes: int
     metadata: Dict[str, Any]
     privacy_status: str
+    publish_at: Optional[str] = None
     remote_session_id: Optional[str] = None
     remote_media_id: Optional[str] = None
     media_url: Optional[str] = None
@@ -92,6 +95,7 @@ class PublishExecutionResult:
     processing_state: Optional[str] = None
     actual_privacy_status: Optional[str] = None
     privacy_mismatch: bool = False
+    publish_at: Optional[str] = None
 
 
 def _extract_error_detail(body_text: str) -> str:
@@ -121,6 +125,33 @@ def _extract_error_detail(body_text: str) -> str:
     return ""
 
 
+def _extract_meta_error_code(body_text: str) -> Optional[int]:
+    try:
+        data = json.loads(body_text or "{}")
+        if isinstance(data, dict) and isinstance(data.get("error"), dict):
+            code = data["error"].get("code")
+            if isinstance(code, int):
+                return code
+            if isinstance(code, str) and code.isdigit():
+                return int(code)
+    except Exception:
+        pass
+    return None
+
+
+def _parse_retry_after(headers: Optional[Any]) -> Optional[float]:
+    if not headers:
+        return None
+    val = headers.get("Retry-After") or headers.get("retry-after")
+    if not val:
+        return None
+    try:
+        secs = float(str(val).strip())
+        return max(0.0, secs)
+    except ValueError:
+        return None
+
+
 def classify_http_failure(
     *,
     platform: str,
@@ -129,10 +160,87 @@ def classify_http_failure(
     during_final_commit: bool = False,
     remote_session_id: Optional[str] = None,
     remote_media_id: Optional[str] = None,
+    headers: Optional[Any] = None,
+    api_operation: Optional[str] = None,
 ) -> PublishingPlatformError:
     """Map HTTP status & safe body snippets into structured, secret-free error categories."""
     low = (body_text or "").lower()
     detail = _extract_error_detail(body_text)
+    retry_after = _parse_retry_after(headers)
+    meta_code = _extract_meta_error_code(body_text) if platform in ("facebook", "instagram") else None
+
+    if meta_code == 190:
+        msg = f"{platform.title()} OAuth token is expired or revoked (Meta code 190): {detail}" if detail else f"{platform.title()} OAuth token is expired or revoked. Reconnect your account."
+        return PublishingPlatformError(
+            category="authentication_required",
+            code=f"{platform.upper()}_AUTH_EXPIRED",
+            message=msg,
+            retry_strategy="refresh_token_and_retry",
+            platform_error_code="190",
+            remote_session_id=remote_session_id,
+            remote_media_id=remote_media_id,
+            api_operation=api_operation,
+        )
+    if meta_code in (10, 200, 299):
+        msg = f"{platform.title()} denied permission (Meta code {meta_code}): {detail}" if detail else f"{platform.title()} denied permission (Meta code {meta_code}). Verify Page role, App Review, and granted scopes."
+        return PublishingPlatformError(
+            category="permission_denied",
+            code=f"{platform.upper()}_PERMISSION_DENIED",
+            message=msg,
+            retry_strategy="manual_intervention_required",
+            platform_error_code=str(meta_code),
+            remote_session_id=remote_session_id,
+            remote_media_id=remote_media_id,
+            api_operation=api_operation,
+        )
+    if meta_code in (4, 17, 32, 341, 613):
+        msg = f"{platform.title()} rate limit reached (Meta code {meta_code}): {detail}" if detail else f"{platform.title()} rate limit reached (Meta code {meta_code}). Retry after cooldown."
+        return PublishingPlatformError(
+            category="rate_limited",
+            code=f"{platform.upper()}_RATE_LIMITED",
+            message=msg,
+            retry_strategy="safe_automatic_retry",
+            platform_error_code=str(meta_code),
+            remote_session_id=remote_session_id,
+            remote_media_id=remote_media_id,
+            retry_after_seconds=retry_after,
+            api_operation=api_operation,
+        )
+    if meta_code == 368:
+        msg = f"{platform.title()} temporarily blocked this action (Meta code 368): {detail}" if detail else f"{platform.title()} temporarily blocked this action (Meta code 368)."
+        return PublishingPlatformError(
+            category="publication_rejected",
+            code=f"{platform.upper()}_POLICY_BLOCKED",
+            message=msg,
+            retry_strategy="manual_intervention_required",
+            platform_error_code="368",
+            remote_session_id=remote_session_id,
+            remote_media_id=remote_media_id,
+            api_operation=api_operation,
+        )
+    if meta_code in (6000, 6001, 1363030):
+        if during_final_commit:
+            return PublishingPlatformError(
+                category="outcome_unknown",
+                code=f"{platform.upper()}_COMMIT_UNCERTAIN",
+                message=f"{platform.title()} returned Meta error {meta_code} during final publication: {detail}".strip(),
+                retry_strategy="reconcile_remote_status_first",
+                platform_error_code=str(meta_code),
+                remote_session_id=remote_session_id,
+                remote_media_id=remote_media_id,
+                api_operation=api_operation,
+            )
+        msg = f"{platform.title()} video upload error (Meta code {meta_code}): {detail}" if detail else f"{platform.title()} video upload error (Meta code {meta_code})."
+        return PublishingPlatformError(
+            category="upload_interrupted",
+            code=f"{platform.upper()}_UPLOAD_ERROR",
+            message=msg,
+            retry_strategy="safe_automatic_retry",
+            platform_error_code=str(meta_code),
+            remote_session_id=remote_session_id,
+            remote_media_id=remote_media_id,
+            api_operation=api_operation,
+        )
     if status_code == 401:
         msg = f"{platform.title()} rejected the access token (HTTP 401): {detail}" if detail else f"{platform.title()} rejected the access token (HTTP 401). Reconnect or refresh the account."
         return PublishingPlatformError(
@@ -143,16 +251,32 @@ def classify_http_failure(
             platform_error_code="401",
             remote_session_id=remote_session_id,
             remote_media_id=remote_media_id,
+            api_operation=api_operation,
         )
     if status_code == 403:
-        if "quota" in low or "quotaexceeded" in low:
-            msg = f"{platform.title()} API quota exceeded: {detail}" if detail else f"{platform.title()} API quota exceeded. Try again later or use Manual Upload Fallback."
+        if any(k in low for k in ("quotaexceeded", "dailylimitexceeded", "quota")):
+            msg = f"{platform.title()} daily API quota exceeded: {detail}" if detail else f"{platform.title()} daily API quota exceeded. Wait for quota reset or use Manual Upload Fallback."
             return PublishingPlatformError(
                 category="quota_exceeded",
                 code=f"{platform.upper()}_QUOTA_EXCEEDED",
                 message=msg,
                 retry_strategy="manual_intervention_required",
                 platform_error_code="403_quota",
+                api_operation=api_operation,
+                quota_reset_required=True,
+            )
+        if any(k in low for k in ("ratelimitexceeded", "userratelimitexceeded")):
+            msg = f"{platform.title()} rate limit exceeded (HTTP 403): {detail}" if detail else f"{platform.title()} rate limit exceeded. Retry after cooldown."
+            return PublishingPlatformError(
+                category="rate_limited",
+                code=f"{platform.upper()}_RATE_LIMITED",
+                message=msg,
+                retry_strategy="safe_automatic_retry",
+                platform_error_code="403_rate_limit",
+                remote_session_id=remote_session_id,
+                remote_media_id=remote_media_id,
+                retry_after_seconds=retry_after,
+                api_operation=api_operation,
             )
         msg = f"{platform.title()} denied permission (HTTP 403): {detail}" if detail else f"{platform.title()} denied permission (HTTP 403). Verify account scopes and publishing role."
         return PublishingPlatformError(
@@ -161,6 +285,7 @@ def classify_http_failure(
             message=msg,
             retry_strategy="manual_intervention_required",
             platform_error_code="403",
+            api_operation=api_operation,
         )
     if status_code == 429:
         msg = f"{platform.title()} rate limit reached (HTTP 429): {detail}" if detail else f"{platform.title()} rate limit reached (HTTP 429). Retry after a short cooldown."
@@ -172,6 +297,8 @@ def classify_http_failure(
             platform_error_code="429",
             remote_session_id=remote_session_id,
             remote_media_id=remote_media_id,
+            retry_after_seconds=retry_after,
+            api_operation=api_operation,
         )
     if status_code == 400:
         cat = "invalid_media" if ("video" in low or "codec" in low or "media" in low) else "invalid_metadata"

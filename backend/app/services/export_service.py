@@ -134,15 +134,40 @@ class ExportService:
                 (request.candidate_id,),
             ).fetchone()
 
+            # Check for multi-segment montage cut list & artistic style in ai_explanation_json
+            montage_segments: List[Dict[str, Any]] = []
+            cand_artistic_style = "natural"
+            try:
+                ai_expl = json.loads(cand["ai_explanation_json"] or "{}") if "ai_explanation_json" in cand.keys() and cand["ai_explanation_json"] else {}
+                if isinstance(ai_expl, dict) and ai_expl.get("artistic_style"):
+                    cand_artistic_style = str(ai_expl["artistic_style"])
+                raw_msegs = ai_expl.get("montage_segments", []) if isinstance(ai_expl, dict) else []
+                if isinstance(raw_msegs, list) and len(raw_msegs) >= 2:
+                    montage_segments = [
+                        {
+                            "start_time": float(s["start_time"]),
+                            "end_time": float(s["end_time"]),
+                            "role": str(s.get("role", "beat")),
+                        }
+                        for s in raw_msegs
+                        if float(s.get("end_time", 0.0)) > float(s.get("start_time", 0.0))
+                    ]
+            except Exception:
+                montage_segments = []
+
             # Resolve effective interval
             if clip_edit_row and clip_edit_row["edited_start_time"] is not None and clip_edit_row["edited_end_time"] is not None:
                 start_t = float(clip_edit_row["edited_start_time"])
                 end_t = float(clip_edit_row["edited_end_time"])
+                montage_segments = []
             else:
                 start_t = float(cand["start_time"])
                 end_t = float(cand["end_time"])
 
-            duration = round(end_t - start_t, 3)
+            if len(montage_segments) >= 2:
+                duration = round(sum(s["end_time"] - s["start_time"] for s in montage_segments), 3)
+            else:
+                duration = round(end_t - start_t, 3)
             if duration < 1.0:
                 raise ValidationError(f"Invalid candidate duration: {duration}s. Minimum export duration is 1.0s.")
 
@@ -220,6 +245,8 @@ class ExportService:
                 "is_preview": request.is_preview,
                 "clip_start_time": start_t,
                 "clip_end_time": end_t,
+                "montage_segments": montage_segments,
+                "artistic_style": request.artistic_style or cand_artistic_style,
                 "acceleration_mode": request.acceleration_mode,
             }
 
@@ -1615,17 +1642,51 @@ class ExportService:
                 (candidate_id,),
             ).fetchone()
 
+            montage_segments: List[Dict[str, Any]] = []
+            raw_cfg_msegs = cfg.get("montage_segments")
+            if isinstance(raw_cfg_msegs, list) and len(raw_cfg_msegs) >= 2:
+                montage_segments = [
+                    {
+                        "start_time": float(s["start_time"]),
+                        "end_time": float(s["end_time"]),
+                        "role": str(s.get("role", "beat")),
+                    }
+                    for s in raw_cfg_msegs
+                    if float(s.get("end_time", 0.0)) > float(s.get("start_time", 0.0))
+                ]
+            elif not (clip_edit_row and clip_edit_row["edited_start_time"] is not None):
+                try:
+                    ai_expl = json.loads(cand["ai_explanation_json"] or "{}") if "ai_explanation_json" in cand.keys() and cand["ai_explanation_json"] else {}
+                    raw_db_msegs = ai_expl.get("montage_segments", []) if isinstance(ai_expl, dict) else []
+                    if isinstance(raw_db_msegs, list) and len(raw_db_msegs) >= 2:
+                        montage_segments = [
+                            {
+                                "start_time": float(s["start_time"]),
+                                "end_time": float(s["end_time"]),
+                                "role": str(s.get("role", "beat")),
+                            }
+                            for s in raw_db_msegs
+                            if float(s.get("end_time", 0.0)) > float(s.get("start_time", 0.0))
+                        ]
+                except Exception:
+                    montage_segments = []
+
             if cfg.get("clip_start_time") is not None and cfg.get("clip_end_time") is not None:
                 clip_start = float(cfg["clip_start_time"])
                 clip_end = float(cfg["clip_end_time"])
             elif clip_edit_row and clip_edit_row["edited_start_time"] is not None and clip_edit_row["edited_end_time"] is not None:
                 clip_start = float(clip_edit_row["edited_start_time"])
                 clip_end = float(clip_edit_row["edited_end_time"])
+                montage_segments = []
             else:
                 clip_start = float(cand["start_time"])
                 clip_end = float(cand["end_time"])
 
-            duration = max(0.5, round(clip_end - clip_start, 3))
+            is_montage = len(montage_segments) >= 2
+            if is_montage:
+                duration = max(0.5, round(sum(s["end_time"] - s["start_time"] for s in montage_segments), 3))
+            else:
+                duration = max(0.5, round(clip_end - clip_start, 3))
 
             # Stage 3: Resolve original media
             asset = conn.execute(
@@ -1741,6 +1802,55 @@ class ExportService:
                 # Stage 8 & 9: Build video filtergraph (Dynamic Crop + Scaling + Pixel Format)
                 self.jobs.transition_job_state(job_id, "running", progress_pct=25.0 if attempt == 0 else 30.0, stage="compiling_filtergraph")
 
+                caption_start = 0.0 if is_montage else clip_start
+                caption_end = duration if is_montage else clip_end
+                caption_segments = segments
+
+                if is_montage:
+                    # Remap transcript segments and word timings onto stitched montage timeline
+                    remapped_segments: List[Dict[str, Any]] = []
+                    timeline_offset = 0.0
+                    for seg in montage_segments:
+                        ms = seg["start_time"]
+                        me = seg["end_time"]
+                        seg_dur = me - ms
+                        for tr in segments:
+                            ts0 = float(tr.get("start_time", 0.0))
+                            te0 = float(tr.get("end_time", 0.0))
+                            if te0 <= ms or ts0 >= me:
+                                continue
+                            new_tr = dict(tr)
+                            clipped_s = max(ms, ts0)
+                            clipped_e = min(me, te0)
+                            new_tr["start_time"] = round(timeline_offset + (clipped_s - ms), 3)
+                            new_tr["end_time"] = round(timeline_offset + (clipped_e - ms), 3)
+                            if tr.get("words_json"):
+                                try:
+                                    wlist = json.loads(tr["words_json"]) if isinstance(tr["words_json"], str) else list(tr["words_json"])
+                                    new_words = []
+                                    for w in wlist:
+                                        ws = float(w.get("start", w.get("start_time", 0.0)))
+                                        we = float(w.get("end", w.get("end_time", 0.0)))
+                                        if we > ms and ws < me:
+                                            nw = dict(w)
+                                            nw_s = round(timeline_offset + (max(ms, ws) - ms), 3)
+                                            nw_e = round(timeline_offset + (min(me, we) - ms), 3)
+                                            if "start" in nw:
+                                                nw["start"] = nw_s
+                                            if "start_time" in nw:
+                                                nw["start_time"] = nw_s
+                                            if "end" in nw:
+                                                nw["end"] = nw_e
+                                            if "end_time" in nw:
+                                                nw["end_time"] = nw_e
+                                            new_words.append(nw)
+                                    new_tr["words_json"] = json.dumps(new_words)
+                                except Exception:
+                                    pass
+                            remapped_segments.append(new_tr)
+                        timeline_offset += seg_dur
+                    caption_segments = remapped_segments
+
                 crop_filter, cw, ch = build_crop_filter_expression(
                     keyframes=keyframes,
                     start_time=clip_start,
@@ -1752,20 +1862,29 @@ class ExportService:
                 )
 
                 vf_filters = [crop_filter]
+                from app.models.export import ARTISTIC_STYLE_PRESETS
+                style_key = str(cfg.get("artistic_style") or "natural").lower().strip()
+                style_preset = ARTISTIC_STYLE_PRESETS.get(style_key, ARTISTIC_STYLE_PRESETS["natural"])
+                style_vf = str(style_preset.get("video_filter") or "").strip()
+                style_fade_sec = float(style_preset.get("audio_fade_sec", 0.025))
+                if style_vf:
+                    vf_filters.append(style_vf)
 
                 # Stage 10: Generate and attach captions if requested
+                ass_generated = False
                 if caption_cfg.mode != "none":
                     caption_engine = CaptionEngine(caption_cfg)
                     ass_path = job_temp_dir / "captions.ass"
                     generated_ass = caption_engine.generate_ass_file(
-                        transcript_segments=segments,
-                        clip_start_time=clip_start,
-                        clip_end_time=clip_end,
+                        transcript_segments=caption_segments,
+                        clip_start_time=caption_start,
+                        clip_end_time=caption_end,
                         output_file_path=ass_path,
                         canvas_width=target_w,
                         canvas_height=target_h,
                     )
                     if generated_ass and generated_ass.exists():
+                        ass_generated = True
                         # Use relative filename inside job_temp_dir to completely avoid Windows path escaping issues
                         vf_filters.append("ass=filename=captions.ass")
 
@@ -1786,22 +1905,80 @@ class ExportService:
                 # Stage 12: Encode video and audio with real-time FFmpeg progress
                 self.jobs.transition_job_state(job_id, "running", progress_pct=50.0, stage="rendering_video")
 
-                cmd = [
-                    self.settings.ffmpeg_path or "ffmpeg",
-                    "-y",
-                    "-ss", f"{clip_start:.3f}",
-                    "-t", f"{duration:.3f}",
-                    "-i", str(media_path.resolve()),
-                ]
-                if extra_audio_args:
-                    cmd.extend(extra_audio_args)
-                    cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-shortest"])
+                if is_montage:
+                    # Multi-segment FFmpeg filter_complex stitching with gap removal + 25ms audio fades
+                    fc_parts: List[str] = []
+                    v_labels: List[str] = []
+                    a_labels: List[str] = []
+                    # Compute static centered/median crop for montage segments cleanly
+                    static_crop = f"crop={cw}:{ch}:{keyframes[0].crop_x if keyframes else max(0, (source_w - cw) // 2)}:{keyframes[0].crop_y if keyframes else 0},scale={target_w}:{target_h},setsar=1"
+                    for idx_m, seg in enumerate(montage_segments):
+                        ms = seg["start_time"]
+                        me = seg["end_time"]
+                        seg_dur = max(0.2, me - ms)
+                        fc_parts.append(
+                            f"[0:v]trim=start={ms:.3f}:end={me:.3f},setpts=PTS-STARTPTS,{static_crop}[v{idx_m}]"
+                        )
+                        v_labels.append(f"[v{idx_m}]")
+                        if has_audio:
+                            fade_d = min(style_fade_sec, seg_dur * 0.15)
+                            fade_out_st = max(0.0, seg_dur - fade_d)
+                            fc_parts.append(
+                                f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS,"
+                                f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx_m}]"
+                            )
+                            a_labels.append(f"[a{idx_m}]")
 
-                cmd.extend(["-vf", vf_str])
-                cmd.extend(attempt_enc.output_args)
+                    n_segs = len(montage_segments)
+                    v_post: List[str] = []
+                    if style_vf:
+                        v_post.append(style_vf)
+                    if ass_generated:
+                        v_post.append("ass=filename=captions.ass")
+                    if attempt_enc.filter_format:
+                        v_post.append(attempt_enc.filter_format)
+                    if v_post:
+                        fc_parts.append(f"{''.join(v_labels)}concat=n={n_segs}:v=1:a=0[vcat]")
+                        fc_parts.append(f"[vcat]{','.join(v_post)}[vout]")
+                    else:
+                        fc_parts.append(f"{''.join(v_labels)}concat=n={n_segs}:v=1:a=0[vout]")
 
-                if af_str:
-                    cmd.extend(["-af", af_str])
+                    cmd = [
+                        self.settings.ffmpeg_path or "ffmpeg",
+                        "-y",
+                        "-i", str(media_path.resolve()),
+                    ]
+                    if has_audio:
+                        if af_str:
+                            fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[acat]")
+                            fc_parts.append(f"[acat]{af_str}[aout]")
+                        else:
+                            fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[aout]")
+                        cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[vout]", "-map", "[aout]"])
+                    else:
+                        if extra_audio_args:
+                            cmd.extend(extra_audio_args)
+                            cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[vout]", "-map", "1:a:0", "-shortest"])
+                        else:
+                            cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[vout]"])
+                    cmd.extend(attempt_enc.output_args)
+                else:
+                    cmd = [
+                        self.settings.ffmpeg_path or "ffmpeg",
+                        "-y",
+                        "-ss", f"{clip_start:.3f}",
+                        "-t", f"{duration:.3f}",
+                        "-i", str(media_path.resolve()),
+                    ]
+                    if extra_audio_args:
+                        cmd.extend(extra_audio_args)
+                        cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-shortest"])
+
+                    cmd.extend(["-vf", vf_str])
+                    cmd.extend(attempt_enc.output_args)
+
+                    if af_str:
+                        cmd.extend(["-af", af_str])
 
                 cmd.extend([
                     "-c:a", preset.audio_codec,

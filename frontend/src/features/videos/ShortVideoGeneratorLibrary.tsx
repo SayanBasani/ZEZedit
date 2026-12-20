@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { formatBinaryBytes } from '../../utils/formatters';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import {
@@ -641,13 +642,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const formatBytes = (bytes?: number | null) => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-  };
+  const formatBytes = (bytes?: number | null) => formatBinaryBytes(bytes, 1);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -688,10 +683,11 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
           <Button
             variant="primary"
             size="sm"
+            isLoading={uploading}
             onClick={() => fileInputRef.current?.click()}
             leftIcon={<Upload className="w-3.5 h-3.5" />}
           >
-            Upload New Video
+            {uploading ? 'Uploading...' : 'Upload New Video'}
           </Button>
           <input
             ref={fileInputRef}
@@ -737,10 +733,29 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         }`}
       >
         {uploading ? (
-          <div className="py-6 flex flex-col items-center justify-center space-y-3">
-            <Loader2 className="w-6 h-6 text-text-muted animate-spin" />
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-text-primary">{uploadProgressText}</p>
+          <div className="py-6 flex flex-col items-center justify-center space-y-3 max-w-md mx-auto">
+            <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
+            <div className="space-y-1.5 w-full">
+              <p className="text-sm font-medium text-text-primary">{uploadProgressText || 'Uploading...'}</p>
+              {(() => {
+                const tot = uploadItems.reduce((s, it) => s + (it.total ?? it.file.size ?? 0), 0);
+                const lod = uploadItems.reduce((s, it) => s + Math.min(it.total ?? it.file.size ?? it.loaded, it.loaded), 0);
+                const pct = tot > 0 ? Math.min(100, Math.round((lod / tot) * 1000) / 10) : 0;
+                const remMb = Math.max(0, (tot - lod) / (1024 * 1024));
+                return (
+                  <>
+                    <div className="w-full h-2.5 rounded-full bg-surface-hover overflow-hidden border border-border">
+                      <div
+                        className="h-full bg-indigo-500 transition-all duration-150 rounded-full"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <p className="text-xs font-mono text-text-secondary">
+                      {pct.toFixed(1)}% completed • {remMb.toFixed(1)} MB left
+                    </p>
+                  </>
+                );
+              })()}
               <p className="text-xs text-text-muted">
                 Extracting metadata, creating proxy, and registering into video dashboard...
               </p>

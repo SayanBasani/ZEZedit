@@ -177,11 +177,24 @@ class SocialService:
         all_accounts = self.list_connected_accounts(owner_key=owner_key)
         results: List[SocialPlatformInfo] = []
 
+        from app.social.configuration import SocialPlatformConfigRepository
+
+        cfg_repo = SocialPlatformConfigRepository(self.db_path)
+
         for plat_id, data in PLATFORM_SPECS.items():
             plat_accounts = [a for a in all_accounts if a.platform == plat_id]
             active_accounts = [a for a in plat_accounts if a.connection_status == "connected"]
             primary = active_accounts[0] if active_accounts else None
-            missing = self.config.get_platform_missing_fields(plat_id)
+            db_plat = "meta" if plat_id in ("instagram", "facebook") else "youtube"
+            try:
+                db_cred = cfg_repo.get_credential(owner_key, db_plat)
+            except Exception:
+                db_cred = None
+
+            if db_cred and db_cred.client_id.strip() and db_cred.client_secret_enc.strip():
+                missing = [] if db_cred.is_enabled else [f"{db_plat}_integration_disabled"]
+            else:
+                missing = self.config.get_platform_missing_fields(plat_id)
             results.append(
                 SocialPlatformInfo(
                     platform=plat_id,

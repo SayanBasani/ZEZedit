@@ -208,30 +208,58 @@ def rank_youtube_tags(
 
     # 5. Verified / user-confirmed parent video context ONLY (SEO-02 / SEO-04)
     if evidence.parent_relationship_status in ("verified", "user_confirmed"):
-        for term in evidence.parent_topic_terms[:4]:
+        for idx, term in enumerate(evidence.parent_topic_terms[:8]):
             add_candidate(
                 term,
                 "parent_topic",
                 f"parent_{evidence.parent_relationship_status}",
-                85.0,
+                87.0 - idx * 1.5,
                 "high" if evidence.parent_relationship_status == "verified" else "medium",
                 f"From {evidence.parent_relationship_status} parent video context",
             )
-        for ent in evidence.parent_entities[:3]:
+        for idx, ent in enumerate(evidence.parent_entities[:5]):
             add_candidate(
                 ent,
                 "parent_topic",
                 f"parent_{evidence.parent_relationship_status}",
-                83.0,
+                84.0 - idx * 1.5,
                 "medium",
                 f"Entity from {evidence.parent_relationship_status} parent video",
             )
 
-    # 6. Format / genre context (only when meaningful)
-    if not evidence.is_short and evidence.duration_seconds >= 120.0:
+    # 6. Search-intent & viewer-discovery query expansion (grounded in verified core terms)
+    core_anchors: List[str] = []
+    if topic and topic.strip():
+        core_anchors.append(re.sub(r"\s+", " ", topic.strip()))
+    for ent in evidence.detected_entities[:3]:
+        if ent.strip() and ent.strip() not in core_anchors:
+            core_anchors.append(ent.strip())
+    if not core_anchors and title_tokens:
+        core_anchors.append(" ".join(title_tokens[:2]))
+
+    for anchor in core_anchors[:3]:
+        if evidence.is_short:
+            add_candidate(f"{anchor} shorts", "search_intent", "discovery_expansion", 80.0, "medium", f"Viewer search query for '{anchor}' Shorts")
+            add_candidate(f"{anchor} clip", "search_intent", "discovery_expansion", 78.0, "medium", f"Viewer search query for '{anchor}' clips")
+            add_candidate(f"{anchor} edit", "search_intent", "discovery_expansion", 75.0, "medium", f"Viewer search query for '{anchor}' edits")
+            add_candidate(f"{anchor} moment", "search_intent", "discovery_expansion", 74.0, "medium", f"Viewer search query for '{anchor}' moments")
+        else:
+            add_candidate(f"{anchor} explained", "search_intent", "discovery_expansion", 79.0, "medium", f"Viewer search query for '{anchor}'")
+            add_candidate(f"{anchor} highlights", "search_intent", "discovery_expansion", 77.0, "medium", f"Viewer search query for '{anchor}' highlights")
+            add_candidate(f"{anchor} full scene", "search_intent", "discovery_expansion", 75.0, "medium", f"Viewer search query for '{anchor}' scene")
+
+    if evidence.is_short:
+        add_candidate("youtube shorts", "format_genre", "format", 73.0, "high", "Short-form discovery format")
+        if metadata_language == "bn":
+            add_candidate("bangla shorts", "format_genre", "language", 74.0, "high", "Bengali Shorts search discovery")
+        elif metadata_language == "hi":
+            add_candidate("hindi shorts", "format_genre", "language", 74.0, "high", "Hindi Shorts search discovery")
+    elif evidence.duration_seconds >= 120.0:
         add_candidate("full video", "format_genre", "duration", 68.0, "high", "Long-form video format")
-    elif evidence.scene_descriptions and any("game" in s.get("description", "").lower() for s in evidence.scene_descriptions):
+    if evidence.scene_descriptions and any("game" in s.get("description", "").lower() for s in evidence.scene_descriptions):
         add_candidate("gameplay clip", "format_genre", "visual_observations", 72.0, "medium", "Gameplay visual context")
+    if evidence.scene_descriptions and any(w in s.get("description", "").lower() for s in evidence.scene_descriptions for w in ("fight", "action", "combat", "battle")):
+        add_candidate("action scene", "scene_action", "visual_observations", 76.0, "medium", "Action/fight scene discovery")
 
     # 7. Plausible spelling / transliteration variants for high-confidence terms
     snapshot = list(candidates)
@@ -261,7 +289,7 @@ def rank_youtube_tags(
         if _is_semantic_duplicate(low, selected_lowers):
             continue
         trial = normalize_youtube_tags(selected + [cand.text])
-        if len(trial) > 15:
+        if len(trial) > 30:
             details_out.append(cand.model_copy(update={"included": False}))
             continue
         if compute_youtube_tags_serialized_length(trial) > max_budget:
@@ -293,20 +321,22 @@ def build_youtube_hashtags(
     for tok in _extract_tokens(f"{title} {transcript}"):
         if tok.isascii():
             clean = re.sub(r"[^A-Za-z0-9_]", "", tok.title())
-            if clean and clean.lower() not in _GENERIC_SPAM_TERMS and clean.lower() != "shorts":
+            if clean and clean.lower() not in _GENERIC_SPAM_TERMS and clean.lower() not in ("shorts", "dramatic", "highlight", "yeah", "okay"):
                 raw_terms.append(clean)
         if len(raw_terms) >= 6:
             break
 
-    hashtags = normalize_hashtags(raw_terms)[:4]
+    if evidence.is_short:
+        raw_terms.append("Shorts")
+    hashtags = normalize_hashtags(raw_terms)[:5]
     if not hashtags:
         # Only use format hashtag if no ASCII topic terms exist (e.g. pure non-Latin or silent clip)
         if metadata_language == "bn":
-            hashtags = ["#Bangla", "#Video"]
+            hashtags = ["#Bangla", "#Shorts"] if evidence.is_short else ["#Bangla", "#Video"]
         elif metadata_language == "hi":
-            hashtags = ["#Hindi", "#Video"]
+            hashtags = ["#Hindi", "#Shorts"] if evidence.is_short else ["#Hindi", "#Video"]
         else:
-            hashtags = ["#VideoClip"]
+            hashtags = ["#Shorts", "#VideoClip"] if evidence.is_short else ["#VideoClip"]
     return hashtags
 
 
@@ -318,6 +348,7 @@ def build_youtube_description(
     scenes_text: str,
     topic: Optional[str],
     hashtags: List[str],
+    publishing_context: Optional[str] = None,
     metadata_language: str = "en",
     max_bytes: int = 5000,
 ) -> str:
@@ -334,6 +365,16 @@ def build_youtube_description(
         parts.append(scenes_text.strip())
     if topic and topic.strip():
         parts.append(f"Topic: {topic.strip()}")
+    if publishing_context and publishing_context.strip():
+        parts.append(publishing_context.strip())
+
+    # Interactive viewer prompt grounded in clip language
+    if metadata_language == "bn":
+        parts.append("এই মুহূর্তটা আপনার কেমন লাগল? কমেন্টে জানান।")
+    elif metadata_language == "hi":
+        parts.append("आपको यह पल कैसा लगा? कमेंट में अपनी राय बताएं।")
+    else:
+        parts.append("What did you think of this moment? Share your take in the comments.")
 
     # Verified / user-confirmed parent video reference (SEO-02 / SEO-05)
     if evidence.parent_relationship_status in ("verified", "user_confirmed") and evidence.parent_video_title:
@@ -371,19 +412,47 @@ def build_youtube_title_variants(
     topic: Optional[str],
 ) -> List[Dict[str, str]]:
     """Build 3 distinct, factual title options with explanations."""
-    clean_base = re.sub(r"[<>]", "", (base_title or "").strip())[:100] or "Video Highlight"
-    entity_prefix = evidence.detected_entities[0] if evidence.detected_entities else (topic or "")
+    raw_base = re.sub(r"[<>]", "", (base_title or "").strip())
+    is_weak_generic = (
+        not raw_base
+        or len(raw_base.split()) <= 2
+        or bool(re.search(r"^(dramatic|funny|epic|cool|best)?\s*(highlight|clip|short|moment)\s*(\(\d+:\d+\))?$", raw_base, re.I))
+        or raw_base.lower() in ("oh yeah", "yeah", "okay", "ok", "wow", "video highlight", "clip highlight")
+    )
+    entity_prefix = (
+        evidence.detected_entities[0]
+        if evidence.detected_entities
+        else (topic or (evidence.parent_topic_terms[0] if evidence.parent_topic_terms else ""))
+    )
     scene_hint = (evidence.scene_descriptions[0].get("description", "") if evidence.scene_descriptions else "").strip()
+    clean_base = raw_base[:100] or "Video Highlight"
 
-    # 1. Recommended: Clear search-oriented title
-    rec_title = clean_base[:100]
+    # Upgrade weak/generic titles when richer factual context exists
+    tr_first = re.split(r"[.!?\n]+", transcript.strip())[0].strip() if transcript.strip() else ""
+    if is_weak_generic:
+        if entity_prefix and tr_first and len(tr_first.split()) >= 3:
+            rec_title = f"{entity_prefix}: {tr_first}"[:100]
+        elif entity_prefix and scene_hint:
+            rec_title = f"{entity_prefix} — {scene_hint}"[:100]
+        elif tr_first and len(tr_first.split()) >= 4:
+            rec_title = tr_first[:100]
+        elif scene_hint:
+            rec_title = scene_hint[:100]
+        elif entity_prefix:
+            rec_title = f"{entity_prefix} — {clean_base}"[:100]
+        else:
+            rec_title = clean_base[:100]
+    else:
+        rec_title = (
+            f"{entity_prefix} | {clean_base}"[:100]
+            if (entity_prefix and len(clean_base) < 35 and entity_prefix.lower() not in clean_base.lower())
+            else clean_base[:100]
+        )
 
     # 2. Alt 1: Curiosity / factual hook from transcript or entity
     tr_hook = ""
-    if transcript.strip():
-        first_sent = re.split(r"[.!?\n]+", transcript.strip())[0].strip()
-        if first_sent and first_sent.lower() != rec_title.lower():
-            tr_hook = first_sent[:100]
+    if tr_first and tr_first.lower() != rec_title.lower():
+        tr_hook = tr_first[:100]
     if not tr_hook:
         tr_hook = f"{entity_prefix}: {clean_base}"[:100] if entity_prefix and entity_prefix.lower() not in clean_base.lower() else f"{clean_base} (Clip)"[:100]
 
@@ -391,9 +460,9 @@ def build_youtube_title_variants(
     if scene_hint and scene_hint.lower() != rec_title.lower():
         scene_title = f"{entity_prefix} — {scene_hint}"[:100] if entity_prefix else scene_hint[:100]
     elif evidence.parent_relationship_status in ("verified", "user_confirmed") and evidence.parent_video_title:
-        scene_title = f"{clean_base} | {evidence.parent_video_title}"[:100]
+        scene_title = f"{rec_title[:58]} | {evidence.parent_video_title}"[:100]
     else:
-        scene_title = f"{clean_base} ({int(round(evidence.duration_seconds))}s)"[:100]
+        scene_title = f"{rec_title[:85]} ({int(round(evidence.duration_seconds))}s)"[:100]
 
     return [
         {

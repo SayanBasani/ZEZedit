@@ -79,7 +79,29 @@ export interface CandidateItem {
     risks?: string[];
     scoring_version?: string;
     provider?: string;
+    edit_mode?: 'single' | 'montage';
+    artistic_style?: string;
+    montage_segments?: Array<{
+      order: number;
+      role: string;
+      start_time: number;
+      end_time: number;
+      duration: number;
+      score?: number;
+      summary?: string;
+    }>;
   };
+  edit_mode?: 'single' | 'montage';
+  artistic_style?: string;
+  montage_segments?: Array<{
+    order: number;
+    role: string;
+    start_time: number;
+    end_time: number;
+    duration: number;
+    score?: number;
+    summary?: string;
+  }>;
   alternative_of_candidate_id?: string | null;
   overlap_group_id?: string | null;
   scoring_version: string;
@@ -170,6 +192,8 @@ export interface DiscoverHighlightsOptions {
   custom_weights?: Record<string, number>;
   min_score?: number;
   min_separation_seconds?: number;
+  edit_mode?: 'single' | 'montage' | 'auto';
+  artistic_style?: string;
 }
 
 export interface UpdateCandidatePayload {

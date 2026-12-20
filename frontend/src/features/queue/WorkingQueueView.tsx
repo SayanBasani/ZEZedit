@@ -24,6 +24,7 @@ import {
   fetchQueueStats,
   retryJob,
 } from '../../services/apiClient';
+import { usePageVisibility } from '../../services/pollingCoordinator';
 import { JobItem, ProjectItem } from '../../types/projects';
 import { JobLogs, QueueStats } from '../../types/system';
 
@@ -55,8 +56,11 @@ function categorizeJobType(jobType: string): CategoryFilter {
   if (jt.includes('highlight') || jt.includes('candidate') || jt.includes('short') || jt.includes('script')) {
     return 'generation';
   }
-  if (jt.includes('export') || jt.includes('render') || jt.includes('reframe') || jt.includes('transcode')) {
+  if (jt.includes('export') || jt.includes('render') || jt.includes('reframe') || jt.includes('transcode') || jt.includes('video_transformation') || jt.includes('stylizer') || jt.includes('voice')) {
     return 'rendering';
+  }
+  if (jt.includes('social_publish')) {
+    return 'media';
   }
   if (jt.includes('cleanup') || jt.includes('storage') || jt.includes('clear') || jt.includes('backup')) {
     return 'storage';
@@ -128,14 +132,24 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
     }
   }, [selectedVideoId, statusFilter, searchQuery]);
 
+  const isPageVisible = usePageVisibility();
+  const hasActiveQueueWork = jobs.some(
+    (j) =>
+      j.status === 'running' ||
+      (j.status === 'queued' && j.job_type !== 'social_publish'),
+  );
+
   useEffect(() => {
     void loadData();
-    if (!autoRefresh) return;
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!autoRefresh || !isPageVisible || !hasActiveQueueWork) return;
     const interval = setInterval(() => {
       void loadData();
     }, 3000);
     return () => clearInterval(interval);
-  }, [loadData, autoRefresh]);
+  }, [loadData, autoRefresh, isPageVisible, hasActiveQueueWork]);
 
   // Keep selectedJob synced with updated list
   useEffect(() => {

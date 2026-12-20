@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import shutil
-import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +19,7 @@ from app.api.v1.health import get_health
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.request_telemetry import RequestTelemetryMiddleware
 from app.core.storage import StorageLayout
 from app.db.migrator import run_migrations
 from app.schemas.health import HealthResponse
@@ -187,6 +187,14 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         if recovered:
             logger.warning("Recovered %d interrupted job(s) on startup: %s", len(recovered), recovered)
         try:
+            from app.voice_studio.service import VoiceStudioService
+
+            vs_rec = VoiceStudioService(settings=settings, db_path=layout.db_file).recover_interrupted_jobs()
+            if vs_rec:
+                logger.warning("Marked %d interrupted Voice Studio job(s) as failed on startup.", vs_rec)
+        except Exception as exc:
+            logger.debug("Voice Studio startup recovery skipped: %s", exc)
+        try:
             orch_startup.dispatch_queued_jobs()
         except Exception as exc:
             logger.warning("Startup queue dispatch failed: %s", exc)
@@ -300,6 +308,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(LargeUploadPreflightMiddleware, settings=settings)
+    app.add_middleware(RequestTelemetryMiddleware)
 
     app.include_router(build_api_v1_router(settings), prefix="/api/v1")
 

@@ -3,7 +3,7 @@
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 
@@ -20,8 +20,17 @@ from app.social.metadata.policy_review import (
 from app.social.metadata.repository import SocialMetadataRepository
 from app.social.metadata.schemas import (
     REVIEW_DISCLAIMER,
+    BulkMetadataGenerateItemResult,
+    BulkMetadataGenerateRequest,
+    BulkMetadataGenerateResponse,
+    BulkValidateRequest,
+    BulkValidateResponse,
     ClipEvidenceBundle,
     ExportReviewContractResponse,
+    FieldGenerationResult,
+    IndependentFieldsGenerateRequest,
+    IndependentFieldsGenerateResponse,
+    LineageMetadataInfo,
     MetadataAcknowledgeRequest,
     MetadataDraftUpdateRequest,
     MetadataGenerateRequest,
@@ -30,9 +39,14 @@ from app.social.metadata.schemas import (
     MetadataSelectVariantRequest,
     PlatformReviewContract,
     ReviewStatus,
+    SharedMetadataContext,
+    SharedMetadataUpdateRequest,
     SocialMetadataDraftResponse,
+    UnifiedMetadataBundleResponse,
 )
+from app.social.metadata.quality import evaluate_platform_quality
 from app.social.metadata.seo_engine import score_metadata_quality
+from app.social.metadata.validators import strip_incompatible_platform_fields
 
 SUPPORTED_METADATA_PLATFORMS = ("youtube", "instagram", "facebook")
 
@@ -569,4 +583,487 @@ class SocialMetadataService:
             any_stale=any_stale,
             platforms=contracts,
             disclaimer=REVIEW_DISCLAIMER,
+        )
+
+    # --- Phase 10: Unified Canonical Metadata, Lineage Inheritance & Bulk Workflows ---
+
+    def _extract_lineage_info(self, export_id: str) -> LineageMetadataInfo:
+        """Inspect Phase 9 asset_lineage/production_pipelines without claiming blocked/fake AI."""
+        with sqlite_session(self.db_path) as conn:
+            exp = conn.execute("SELECT media_asset_id FROM exports WHERE id = ?", (export_id,)).fetchone()
+            if not exp:
+                return LineageMetadataInfo()
+            media_asset_id = exp["media_asset_id"]
+            try:
+                lin = conn.execute(
+                    "SELECT * FROM asset_lineage WHERE derived_export_id = ? OR derived_asset_id = ? ORDER BY created_at DESC LIMIT 1",
+                    (export_id, media_asset_id),
+                ).fetchone()
+            except Exception:
+                return LineageMetadataInfo()
+            if not lin:
+                return LineageMetadataInfo()
+            src_row = conn.execute(
+                "SELECT original_filename FROM media_assets WHERE id = ?",
+                (lin["source_asset_id"],),
+            ).fetchone()
+            pipe_order = None
+            stylizer_applied = False
+            voice_applied = False
+            if lin["pipeline_id"]:
+                p_row = conn.execute(
+                    "SELECT pipeline_order, stylizer_job_id, voice_job_id, status FROM production_pipelines WHERE id = ?",
+                    (lin["pipeline_id"],),
+                ).fetchone()
+                if p_row and p_row["status"] == "completed":
+                    pipe_order = p_row["pipeline_order"]
+                    stylizer_applied = bool(p_row["stylizer_job_id"])
+                    voice_applied = bool(p_row["voice_job_id"])
+            return LineageMetadataInfo(
+                is_derived_output=True,
+                original_source_asset_id=lin["source_asset_id"],
+                original_source_filename=src_row["original_filename"] if src_row else None,
+                pipeline_id=lin["pipeline_id"],
+                pipeline_order=pipe_order,
+                stylizer_applied=stylizer_applied,
+                voice_applied=voice_applied,
+                note="Derived via Phase 9 Production Pipeline; original source context preserved separately.",
+            )
+
+    def get_unified_bundle(
+        self,
+        export_id: str,
+        *,
+        project_id: Optional[str] = None,
+        owner_key: str = "default",
+    ) -> UnifiedMetadataBundleResponse:
+        self._require_enabled()
+        with sqlite_session(self.db_path) as conn:
+            exp = conn.execute("SELECT project_id FROM exports WHERE id = ?", (export_id,)).fetchone()
+            if not exp:
+                raise NotFoundError(f"Export '{export_id}' not found.")
+            eff_project_id = project_id or exp["project_id"]
+            if exp["project_id"] != eff_project_id:
+                raise NotFoundError(f"Export '{export_id}' does not belong to project '{eff_project_id}'.")
+
+        evidence = self.extractor.extract(eff_project_id, export_id)
+        lineage = self._extract_lineage_info(export_id)
+        saved_ctx = self.repo.get_shared_context(owner_key=owner_key, export_id=export_id)
+        if saved_ctx and saved_ctx.get("shared"):
+            shared = SharedMetadataContext(**saved_ctx["shared"])
+        else:
+            shared = SharedMetadataContext(
+                topic=", ".join(evidence.parent_topic_terms[:2]),
+                main_subject=evidence.detected_entities[0] if evidence.detected_entities else "",
+                source_video_title=evidence.parent_video_title or "",
+                source_video_url=evidence.parent_video_url or "",
+                clip_context=evidence.candidate_description or evidence.export_title or "",
+                key_entities=list(evidence.detected_entities[:5]),
+                language=evidence.spoken_language or "en",
+                keywords=list(evidence.parent_topic_terms[:6]),
+            )
+
+        drafts_list = self.repo.list_drafts_for_export(owner_key=owner_key, export_id=export_id)
+        platforms_map = {d.platform: d for d in drafts_list}
+        provenance: Dict[str, Dict[str, str]] = {}
+        quality_map: Dict[str, Any] = {}
+        for plat, d in platforms_map.items():
+            prov: Dict[str, str] = {}
+            for k in d.current.keys():
+                if k in d.locked_fields or d.is_user_edited:
+                    prov[k] = "manual"
+                elif shared.source_video_title and k in ("description", "tags") and d.current.get(k):
+                    prov[k] = "inherited"
+                else:
+                    prov[k] = "generated"
+            provenance[plat] = prov  # type: ignore[assignment]
+            quality_map[plat] = evaluate_platform_quality(
+                platform=plat,
+                metadata=strip_incompatible_platform_fields(plat, d.current),
+                evidence=evidence,
+            ).model_dump()
+
+        return UnifiedMetadataBundleResponse(
+            project_id=eff_project_id,
+            export_id=export_id,
+            shared=shared,
+            lineage=lineage,
+            platforms=platforms_map,
+            field_provenance=provenance,  # type: ignore[arg-type]
+            quality=quality_map,
+        )
+
+    def update_shared_context(
+        self,
+        export_id: str,
+        req: SharedMetadataUpdateRequest,
+        *,
+        owner_key: str = "default",
+    ) -> UnifiedMetadataBundleResponse:
+        self._require_enabled()
+        self._verify_export_relationship(req.project_id, export_id)
+        lineage = self._extract_lineage_info(export_id)
+        self.repo.upsert_shared_context(
+            owner_key=owner_key,
+            project_id=req.project_id,
+            export_id=export_id,
+            shared_dict=req.shared.model_dump(),
+            lineage_dict=lineage.model_dump(),
+        )
+        return self.get_unified_bundle(export_id, project_id=req.project_id, owner_key=owner_key)
+
+    def generate_bulk_metadata(
+        self,
+        req: BulkMetadataGenerateRequest,
+        *,
+        owner_key: str = "default",
+    ) -> BulkMetadataGenerateResponse:
+        """Generate metadata for multiple exports with partial-failure isolation and cross-clip quality checks."""
+        self._require_enabled()
+        results: List[BulkMetadataGenerateItemResult] = []
+        succeeded = 0
+        failed = 0
+
+        for item in req.items:
+            try:
+                drafts = self.generate_metadata(
+                    MetadataGenerateRequest(
+                        project_id=item.project_id,
+                        export_id=item.export_id,
+                        platforms=req.platforms,
+                        topic=req.topic,
+                        tone=req.tone,
+                        audience=req.audience,
+                        publishing_context=req.publishing_context,
+                        metadata_language=req.metadata_language,
+                        force_overwrite=req.force_overwrite,
+                    ),
+                    owner_key=owner_key,
+                )
+                # Persist shared context snapshot if topic/context provided
+                if req.topic or req.publishing_context:
+                    bundle = self.get_unified_bundle(
+                        item.export_id, project_id=item.project_id, owner_key=owner_key
+                    )
+                    updated_shared = bundle.shared.model_copy(
+                        update={
+                            "topic": req.topic or bundle.shared.topic,
+                            "publishing_context": req.publishing_context or bundle.shared.publishing_context,
+                            "language": req.metadata_language or bundle.shared.language,
+                        }
+                    )
+                    self.repo.upsert_shared_context(
+                        owner_key=owner_key,
+                        project_id=item.project_id,
+                        export_id=item.export_id,
+                        shared_dict=updated_shared.model_dump(),
+                        lineage_dict=bundle.lineage.model_dump(),
+                    )
+                drafts_map = {d.platform: d for d in drafts}
+                qual_map = {
+                    d.platform: evaluate_platform_quality(
+                        platform=d.platform,
+                        metadata=strip_incompatible_platform_fields(d.platform, d.current),
+                        evidence=d.evidence,
+                    ).model_dump()
+                    for d in drafts
+                }
+                field_status_map: Dict[str, Dict[str, Any]] = {}
+                for d in drafts:
+                    cur = d.current or {}
+                    locked_set = set(d.locked_fields or [])
+                    fs: Dict[str, Any] = {}
+                    title_val = str(cur.get("title") or "").strip()
+                    desc_val = str(cur.get("description") or cur.get("caption") or "").strip()
+                    tags_val = cur.get("tags") or []
+                    thumb_val = cur.get("thumbnail_ref") or cur.get("cover_frame_ref") or d.evidence.thumbnail_ref
+                    fs["title"] = {
+                        "status": "manual" if "title" in locked_set else ("generated" if title_val else "failed"),
+                        "error_message": None if title_val else "Title is empty.",
+                    }
+                    fs["description"] = {
+                        "status": "manual" if "description" in locked_set else ("generated" if len(desc_val) >= 10 else "failed"),
+                        "error_message": None if len(desc_val) >= 10 else "Description missing or too short.",
+                    }
+                    fs["tags"] = {
+                        "status": "manual" if "tags" in locked_set else ("generated" if isinstance(tags_val, list) else "needs_review"),
+                        "error_message": None,
+                    }
+                    fs["thumbnail"] = {
+                        "status": "generated" if thumb_val else "needs_review",
+                        "source_kind": "extracted_frame" if thumb_val else None,
+                        "error_message": None if thumb_val else "No thumbnail frame available.",
+                    }
+                    field_status_map[d.platform] = fs
+
+                results.append(
+                    BulkMetadataGenerateItemResult(
+                        project_id=item.project_id,
+                        export_id=item.export_id,
+                        success=True,
+                        drafts=drafts_map,
+                        quality=qual_map,
+                        field_statuses=field_status_map,
+                    )
+                )
+                succeeded += 1
+            except Exception as exc:
+                failed += 1
+                results.append(
+                    BulkMetadataGenerateItemResult(
+                        project_id=item.project_id,
+                        export_id=item.export_id,
+                        success=False,
+                        error_message=str(exc)[:300],
+                    )
+                )
+
+        return BulkMetadataGenerateResponse(
+            total=len(req.items),
+            succeeded=succeeded,
+            failed=failed,
+            results=results,
+        )
+
+    def validate_bulk_metadata(self, req: BulkValidateRequest) -> BulkValidateResponse:
+        self._require_enabled()
+        seen_bodies: Dict[tuple[str, str], int] = {}
+        for it in req.items:
+            key = "caption" if it.platform == "instagram" else "description"
+            body = str(it.metadata.get(key) or "").strip().lower()
+            if body:
+                seen_bodies[(it.platform, body)] = seen_bodies.get((it.platform, body), 0) + 1
+
+        results: List[Dict[str, Any]] = []
+        worst_rank = 0
+        rank_map = {"ready": 0, "warning": 1, "needs_edit": 2, "invalid": 3}
+        inv_rank = {0: "ready", 1: "warning", 2: "needs_edit", 3: "invalid"}
+
+        for it in req.items:
+            dup_set = {
+                body
+                for (plat, body), cnt in seen_bodies.items()
+                if plat == it.platform and cnt > 1
+            }
+            diag = evaluate_platform_quality(
+                platform=it.platform,
+                metadata=it.metadata,
+                duplicate_descriptions=dup_set,
+            )
+            worst_rank = max(worst_rank, rank_map.get(diag.status, 0))
+            results.append({"export_id": it.export_id, **diag.model_dump()})
+
+        return BulkValidateResponse(
+            overall_status=inv_rank[worst_rank],  # type: ignore[arg-type]
+            results=results,
+        )
+
+    def generate_fields(
+        self,
+        req: IndependentFieldsGenerateRequest,
+        *,
+        owner_key: str = "default",
+    ) -> IndependentFieldsGenerateResponse:
+        """Generate and validate requested metadata fields independently while preserving manual edits."""
+        self._require_enabled()
+        self._verify_export_relationship(req.project_id, req.export_id)
+        evidence = self.extractor.extract(req.project_id, req.export_id)
+
+        missing_notes: List[str] = []
+        if not evidence.transcript_segments:
+            missing_notes.append("No transcript segments available for this clip; grounded in title/context only.")
+        if not evidence.scene_descriptions:
+            missing_notes.append("No visual scene descriptions available; visual assumptions omitted.")
+
+        existing = self.repo.get_draft(owner_key=owner_key, export_id=req.export_id, platform=req.platform)
+        base_current = dict(existing.current) if existing else {}
+        locked = set(req.locked_fields or (existing.locked_fields if existing else []))
+        requested = set(req.requested_fields)
+
+        # Call generator once for any non-manual fields needed
+        rec: Dict[str, Any] = {}
+        gen_error: Optional[str] = None
+        provider_name = "deterministic"
+        model_name = "grounded_seo_v2"
+        mode = "deterministic_fallback"
+        alts: List[Any] = []
+        if requested - {"thumbnail"}:
+            try:
+                rec, alts, mode, provider_name, model_name = self.generator.generate_for_platform(
+                    platform=req.platform,
+                    evidence=evidence,
+                    topic=req.topic,
+                    tone=req.tone,
+                    audience=req.audience,
+                    publishing_context=req.publishing_context,
+                    metadata_language=req.metadata_language,
+                )
+            except Exception as exc:
+                gen_error = str(exc)[:240]
+
+        fields_out: Dict[str, FieldGenerationResult] = {}
+        merged = dict(base_current)
+
+        def _is_protected(fname: str) -> bool:
+            if req.overwrite_manual:
+                return False
+            return fname in locked or (fname in req.manual_values and str(req.manual_values.get(fname) or "").strip() != "")
+
+        # 1. Title
+        if "title" in requested:
+            if _is_protected("title"):
+                val = req.manual_values.get("title", base_current.get("title", ""))
+                merged["title"] = val
+                fields_out["title"] = FieldGenerationResult(
+                    field="title", status="manual", value=val, provenance="manual"
+                )
+            elif gen_error and not rec.get("title"):
+                fields_out["title"] = FieldGenerationResult(
+                    field="title", status="failed", value=base_current.get("title", ""), error_message=gen_error
+                )
+            else:
+                val = str(rec.get("title") or "").strip()
+                if not val or len(val) > 100 or "<" in val or ">" in val:
+                    fields_out["title"] = FieldGenerationResult(
+                        field="title",
+                        status="failed",
+                        value=val,
+                        error_message="Generated title is empty or violates YouTube limits (1..100 chars, no < or >).",
+                    )
+                else:
+                    merged["title"] = val
+                    fields_out["title"] = FieldGenerationResult(
+                        field="title", status="generated", value=val, provenance="generated", warnings=missing_notes
+                    )
+
+        # 2. Description (strictly validated: empty/short is NEVER marked generated)
+        if "description" in requested:
+            if _is_protected("description"):
+                val = req.manual_values.get("description", base_current.get("description", ""))
+                merged["description"] = val
+                fields_out["description"] = FieldGenerationResult(
+                    field="description", status="manual", value=val, provenance="manual"
+                )
+            elif gen_error and not rec.get("description"):
+                fields_out["description"] = FieldGenerationResult(
+                    field="description",
+                    status="failed",
+                    value=base_current.get("description", ""),
+                    error_message=gen_error,
+                )
+            else:
+                val = str(rec.get("description") or "").strip()
+                if len(val) < 10:
+                    fields_out["description"] = FieldGenerationResult(
+                        field="description",
+                        status="failed",
+                        value=val,
+                        error_message="Description generation returned empty or insufficient text (<10 chars).",
+                    )
+                else:
+                    merged["description"] = val
+                    fields_out["description"] = FieldGenerationResult(
+                        field="description", status="generated", value=val, provenance="generated", warnings=missing_notes
+                    )
+
+        # 3. Tags
+        if "tags" in requested:
+            if _is_protected("tags"):
+                val = req.manual_values.get("tags", base_current.get("tags", []))
+                merged["tags"] = val
+                fields_out["tags"] = FieldGenerationResult(
+                    field="tags", status="manual", value=val, provenance="manual"
+                )
+            elif gen_error and not rec.get("tags"):
+                fields_out["tags"] = FieldGenerationResult(
+                    field="tags", status="failed", value=base_current.get("tags", []), error_message=gen_error
+                )
+            else:
+                val = rec.get("tags") or []
+                merged["tags"] = val
+                fields_out["tags"] = FieldGenerationResult(
+                    field="tags",
+                    status="generated" if val else "needs_review",
+                    value=val,
+                    provenance="generated",
+                    warnings=[] if val else ["No tags generated."],
+                )
+
+        # 4. Thumbnail (extracted video frame)
+        if "thumbnail" in requested:
+            if _is_protected("thumbnail"):
+                val = req.manual_values.get("thumbnail", base_current.get("thumbnail_ref"))
+                merged["thumbnail_ref"] = val
+                fields_out["thumbnail"] = FieldGenerationResult(
+                    field="thumbnail", status="manual", value=val, provenance="manual"
+                )
+            else:
+                thumb_ref = rec.get("thumbnail_ref") or evidence.thumbnail_ref
+                if thumb_ref:
+                    merged["thumbnail_ref"] = thumb_ref
+                    fields_out["thumbnail"] = FieldGenerationResult(
+                        field="thumbnail",
+                        status="generated",
+                        value=thumb_ref,
+                        provenance="extracted_frame",
+                        source_kind="extracted_frame",
+                    )
+                else:
+                    fields_out["thumbnail"] = FieldGenerationResult(
+                        field="thumbnail",
+                        status="needs_review",
+                        value=None,
+                        provenance="extracted_frame",
+                        source_kind="extracted_frame",
+                        warnings=["No extracted frame thumbnail available for this export."],
+                    )
+
+        if "hashtags" in rec and "hashtags" not in merged:
+            merged["hashtags"] = rec["hashtags"]
+
+        validation = review_metadata_against_evidence(req.platform, merged, evidence)
+        draft = self.repo.upsert_draft(
+            owner_key=owner_key,
+            project_id=req.project_id,
+            export_id=req.export_id,
+            platform=req.platform,
+            recommended=rec or (existing.recommended if existing else merged),
+            alternatives=alts or (existing.alternatives if existing else []),
+            current=merged,
+            active_variant_id="recommended",
+            is_user_edited=bool(locked or req.manual_values),
+            provider_name=provider_name,
+            model_name=model_name,
+            generation_mode=mode,
+            evidence=evidence,
+            validation=validation,
+            locked_fields=sorted(locked),
+            quality_indicators=(
+                score_metadata_quality(
+                    evidence=evidence,
+                    metadata=merged,
+                    validation=validation,
+                    metadata_language=req.metadata_language or evidence.spoken_language or "en",
+                    tag_details=list(self.generator._last_tag_details) if req.platform == "youtube" else [],
+                )
+                if req.platform == "youtube"
+                else None
+            ),
+            tag_details=list(self.generator._last_tag_details) if req.platform == "youtube" else [],
+        )
+
+        overall_ready = all(
+            f.status in ("generated", "manual")
+            for k, f in fields_out.items()
+            if k in ("title", "description")
+        ) and not any(f.status == "failed" for f in fields_out.values())
+
+        return IndependentFieldsGenerateResponse(
+            project_id=req.project_id,
+            export_id=req.export_id,
+            platform=req.platform,
+            overall_ready=overall_ready,
+            fields=fields_out,
+            missing_context_notes=missing_notes,
+            draft=draft,
         )

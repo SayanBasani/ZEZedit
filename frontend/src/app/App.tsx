@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   BookOpen,
-  Brain,
   ChevronLeft,
   ChevronRight,
   Film,
@@ -17,6 +16,7 @@ import {
   Shield,
   Sparkles,
   Sun,
+  Wrench,
   X,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
@@ -25,21 +25,50 @@ import { ResourceInspector } from '../components/system/ResourceInspector';
 import { useToast } from '../components/system/ToastNotificationCenter';
 import { useTheme } from '../context/ThemeContext';
 import { DashboardView } from '../features/dashboard/DashboardView';
-import { ProjectsView } from '../features/projects/ProjectsView';
-import { SettingsManager } from '../features/settings/SettingsManager';
-import { WorkingQueueView } from '../features/queue/WorkingQueueView';
-import { AIProviderManager } from '../features/providers/AIProviderManager';
-import { DocumentationView } from '../features/docs/DocumentationView';
-import { ShortVideoGeneratorLibrary } from '../features/videos/ShortVideoGeneratorLibrary';
-import { VideoEditDashboard } from '../features/videos/VideoEditDashboard';
-import { SocialAccountsPage, SocialConfigurationCenter } from '../features/social';
-import { TimelineEditor } from '../features/timeline/TimelineEditor';
+
+const ProjectsView = lazy(() =>
+  import('../features/projects/ProjectsView').then((m) => ({ default: m.ProjectsView })),
+);
+const SettingsManager = lazy(() =>
+  import('../features/settings/SettingsManager').then((m) => ({ default: m.SettingsManager })),
+);
+const WorkingQueueView = lazy(() =>
+  import('../features/queue/WorkingQueueView').then((m) => ({ default: m.WorkingQueueView })),
+);
+const DocumentationView = lazy(() =>
+  import('../features/docs/DocumentationView').then((m) => ({ default: m.DocumentationView })),
+);
+const ShortVideoGeneratorLibrary = lazy(() =>
+  import('../features/videos/ShortVideoGeneratorLibrary').then((m) => ({
+    default: m.ShortVideoGeneratorLibrary,
+  })),
+);
+const VideoEditDashboard = lazy(() =>
+  import('../features/videos/VideoEditDashboard').then((m) => ({ default: m.VideoEditDashboard })),
+);
+const SocialAccountsPage = lazy(() =>
+  import('../features/social/SocialAccountsPage').then((m) => ({ default: m.SocialAccountsPage })),
+);
+const SocialConfigurationCenter = lazy(() =>
+  import('../features/social/SocialConfigurationCenter').then((m) => ({
+    default: m.SocialConfigurationCenter,
+  })),
+);
+const SetupDiagnosticsView = lazy(() =>
+  import('../features/setup/SetupDiagnosticsView').then((m) => ({
+    default: m.SetupDiagnosticsView,
+  })),
+);
+const TimelineEditor = lazy(() =>
+  import('../features/timeline/TimelineEditor').then((m) => ({ default: m.TimelineEditor })),
+);
 import {
   fetchHealth,
   fetchJobs,
   fetchProjectMedia,
   fetchProjects,
 } from '../services/apiClient';
+import { sharedPollingCoordinator, usePageVisibility } from '../services/pollingCoordinator';
 import { HealthResponse } from '../types/health';
 import { JobItem, MediaAssetItem, ProjectItem } from '../types/projects';
 
@@ -64,7 +93,8 @@ export type NavSection =
   | 'social-accounts'
   | 'social-settings'
   | 'settings'
-  | 'diagnostics';
+  | 'diagnostics'
+  | 'setup';
 
 export const App: React.FC = () => {
   const { theme, setTheme } = useTheme();
@@ -153,11 +183,16 @@ export const App: React.FC = () => {
         }
       }
       if (path === '/videos' || path === '/media') setActiveTab('videos');
+      else if (path === '/projects') setActiveTab('projects');
       else if (path === '/timeline') setActiveTab('timeline');
       else if (path === '/processes' || path === '/queue') setActiveTab('queue');
       else if (path === '/ai-providers') setActiveTab('ai-providers');
-      else if (path === '/social/accounts') setActiveTab('social-accounts');
-      else if (path === '/social/settings') setActiveTab('social-settings');
+      else if (path === '/social/accounts' || path === '/social-accounts') setActiveTab('social-accounts');
+      else if (path === '/social/settings' || path === '/social-settings') setActiveTab('social-settings');
+      else if (path === '/setup') setActiveTab('setup');
+      else if (path === '/diagnostics') setActiveTab('diagnostics');
+      else if (path === '/docs') setActiveTab('docs');
+      else if (path === '/exports') setActiveTab('exports');
       else if (path === '/settings') setActiveTab('settings');
       else if (path === '/' || path === '/dashboard') setActiveTab('dashboard');
     };
@@ -201,22 +236,54 @@ export const App: React.FC = () => {
     }
   }, [selectedProjectId, loadProjectMedia]);
 
+  const isPageVisible = usePageVisibility();
+  const hasLiveJobRef = useRef(false);
+
+  const hasLiveExecutingJob = useCallback((items: JobItem[]) => {
+    return items.some(
+      (j) =>
+        j.status === 'running' ||
+        (j.status === 'queued' && j.job_type !== 'social_publish'),
+    );
+  }, []);
+
+  useEffect(() => {
+    hasLiveJobRef.current = hasLiveExecutingJob(jobs);
+    sharedPollingCoordinator.reconcile('global-jobs');
+  }, [jobs, hasLiveExecutingJob]);
+
   useEffect(() => {
     void loadGlobalData();
-    // Poll jobs & health every 15s gently without high-frequency spam
-    const interval = setInterval(() => {
-      void fetchJobs()
-        .then((r) => {
+    const unsubJobs = sharedPollingCoordinator.subscribe(
+      'global-jobs',
+      {
+        intervalMs: 3000,
+        maxBackoffMs: 60000,
+        pauseWhenHidden: true,
+        shouldPoll: () => hasLiveJobRef.current,
+        fetcher: () => fetchJobs(),
+        onData: (r) => {
           setJobs(r.items);
           checkJobTransitions(r.items);
-        })
-        .catch(() => {});
+        },
+      },
+      false,
+    );
+    return () => {
+      unsubJobs();
+    };
+  }, [loadGlobalData, checkJobTransitions]);
+
+  useEffect(() => {
+    if (!isPageVisible) return;
+    // Slow 5-minute health refresh only while tab is visible (startup already fetched health)
+    const healthTimer = setInterval(() => {
       void fetchHealth()
         .then((h) => setHealth(h))
         .catch(() => {});
-    }, 15000);
-    return () => clearInterval(interval);
-  }, [loadGlobalData, checkJobTransitions]);
+    }, 300000);
+    return () => clearInterval(healthTimer);
+  }, [isPageVisible]);
 
   const activeJobsCount = jobs.filter((j) => j.status === 'running').length;
 
@@ -345,18 +412,6 @@ export const App: React.FC = () => {
             }}
           />
 
-          {/* 4. AI Providers */}
-          <SidebarNavButton
-            active={activeTab === 'ai-providers'}
-            collapsed={sidebarCollapsed}
-            icon={<Brain className="w-4 h-4" />}
-            label="AI Providers"
-            onClick={() => {
-              setActiveTab('ai-providers');
-              setMobileMenuOpen(false);
-            }}
-          />
-
           {Boolean(health?.social_publishing_enabled) && (
             <>
               <SidebarNavButton
@@ -383,7 +438,6 @@ export const App: React.FC = () => {
               />
             </>
           )}
-
           {/* 5. System & Settings */}
           <div className="pt-2.5 pb-0.5">
             {!sidebarCollapsed && (
@@ -416,12 +470,12 @@ export const App: React.FC = () => {
           />
 
           <SidebarNavButton
-            active={activeTab === 'diagnostics'}
+            active={activeTab === 'setup'}
             collapsed={sidebarCollapsed}
-            icon={<Shield className="w-4 h-4" />}
-            label="Diagnostics"
+            icon={<Wrench className="w-4 h-4" />}
+            label="Setup & Diagnostics"
             onClick={() => {
-              setActiveTab('diagnostics');
+              setActiveTab('setup');
               setMobileMenuOpen(false);
             }}
           />
@@ -450,15 +504,15 @@ export const App: React.FC = () => {
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {/* Top Header */}
         <header className="h-14 shrink-0 border-b border-border bg-surface/50 backdrop-blur-sm px-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-surface-hover"
+              className="md:hidden p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-surface-hover shrink-0"
               aria-label="Open mobile navigation"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <h2 className="text-sm font-medium text-text-primary">
+            <h2 className="text-sm font-medium text-text-primary truncate">
               {activeTab === 'dashboard'
                 ? 'Dashboard'
                 : activeTab === 'videos'
@@ -491,7 +545,7 @@ export const App: React.FC = () => {
                 ? 'Social Platform Configuration Center'
                 : activeTab === 'settings'
                 ? 'Studio Settings'
-                : 'Diagnostics & Health'}
+                : 'Setup & Diagnostics'}
             </h2>
           </div>
 
@@ -541,6 +595,11 @@ export const App: React.FC = () => {
 
         {/* Scrollable View Body */}
         <main className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain">
+          <Suspense
+            fallback={
+              <div className="p-6 text-xs text-text-muted">Loading workspace view...</div>
+            }
+          >
           {activeTab === 'dashboard' && (
             <DashboardView
               projects={projects}
@@ -628,8 +687,6 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeTab === 'ai-providers' && <AIProviderManager />}
-
           {activeTab === 'social-accounts' && (
             <SocialAccountsPage
               onNavigateToSettings={() => {
@@ -655,9 +712,20 @@ export const App: React.FC = () => {
 
           {activeTab === 'docs' && <DocumentationView />}
 
-          {(activeTab === 'settings' || activeTab === 'diagnostics') && (
-            <SettingsManager initialTab={activeTab === 'diagnostics' ? 'diagnostics' : 'general'} />
+          {(activeTab === 'settings' || activeTab === 'diagnostics' || activeTab === 'ai-providers') && (
+            <SettingsManager
+              initialTab={
+                activeTab === 'diagnostics'
+                  ? 'diagnostics'
+                  : activeTab === 'ai-providers'
+                  ? 'providers'
+                  : 'general'
+              }
+            />
           )}
+
+          {activeTab === 'setup' && <SetupDiagnosticsView />}
+          </Suspense>
         </main>
       </div>
     </div>

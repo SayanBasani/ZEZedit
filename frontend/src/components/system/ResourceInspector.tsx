@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Cpu, HardDrive, Layers, Pin, ShieldCheck } from 'lucide-react';
 import { fetchSystemResources } from '../../services/apiClient';
+import { usePageVisibility } from '../../services/pollingCoordinator';
 import { SystemResourceMetrics } from '../../types/system';
 
 export const ResourceInspector: React.FC = () => {
   const [metrics, setMetrics] = useState<SystemResourceMetrics | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
+  const isPageVisible = usePageVisibility();
   const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -23,17 +25,21 @@ export const ResourceInspector: React.FC = () => {
     };
 
     void loadMetrics();
-    // 3.5s bounded sampling interval
-    const interval = setInterval(() => {
-      void loadMetrics();
-    }, 3500);
+
+    // Only poll when inspector popover is open AND browser tab is visible
+    const interval =
+      isOpen && isPageVisible
+        ? setInterval(() => {
+            void loadMetrics();
+          }, 5000)
+        : null;
 
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
       if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
     };
-  }, []);
+  }, [isOpen, isPageVisible]);
 
   // Keyboard Escape and Outside Click dismiss
   useEffect(() => {

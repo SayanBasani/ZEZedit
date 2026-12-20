@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import ipaddress
 import os
 import secrets
 import uuid
@@ -57,13 +58,23 @@ def stream_file_chunks(file_path: Path, chunk_size: int = 1024 * 1024) -> Iterat
 
 
 def is_public_https_base_url(base_url: str) -> bool:
-    """Return True only when base_url is a non-localhost HTTPS URL reachable by external platforms."""
+    """Return True only when base_url is a non-localhost, non-private HTTPS URL reachable by external platforms."""
     parsed = urlparse((base_url or "").strip())
     if parsed.scheme.lower() != "https":
         return False
-    host = (parsed.hostname or "").lower()
-    if not host or host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
         return False
+    if host in ("localhost", "0.0.0.0") or host.endswith((".localhost", ".local", ".internal", ".localdomain")):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return False
+    except ValueError:
+        # Hostname (not an IP literal); require at least one dot for a public domain
+        if "." not in host:
+            return False
     return True
 
 

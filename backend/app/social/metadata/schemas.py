@@ -261,3 +261,153 @@ class SocialMetadataDraftResponse(BaseModel):
     grounding_summary: Optional[str] = None
     created_at: str
     updated_at: str
+
+
+# --- Phase 10: Unified Canonical Metadata, Inheritance & Bulk Operations ---
+
+
+class SharedMetadataContext(BaseModel):
+    """Canonical shared metadata stored once per export and inherited across platforms."""
+
+    topic: str = ""
+    main_subject: str = ""
+    creator_identity: str = ""
+    source_video_title: str = ""
+    source_video_url: str = ""
+    clip_context: str = ""
+    key_entities: List[str] = Field(default_factory=list)
+    language: str = "en"
+    content_category: str = ""
+    audience_intent: str = ""
+    keywords: List[str] = Field(default_factory=list)
+    general_description_context: str = ""
+    publishing_context: str = ""
+
+
+class LineageMetadataInfo(BaseModel):
+    """Phase 9 asset lineage metadata without claiming blocked/fake AI execution."""
+
+    is_derived_output: bool = False
+    original_source_asset_id: Optional[str] = None
+    original_source_filename: Optional[str] = None
+    pipeline_id: Optional[str] = None
+    pipeline_order: Optional[str] = None
+    stylizer_applied: bool = False
+    voice_applied: bool = False
+    note: Optional[str] = None
+
+
+class SharedMetadataUpdateRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    shared: SharedMetadataContext
+
+
+class UnifiedMetadataBundleResponse(BaseModel):
+    project_id: str
+    export_id: str
+    shared: SharedMetadataContext
+    lineage: LineageMetadataInfo
+    platforms: Dict[str, SocialMetadataDraftResponse] = Field(default_factory=dict)
+    field_provenance: Dict[str, Dict[str, Literal["generated", "inherited", "manual"]]] = Field(
+        default_factory=dict
+    )
+    quality: Dict[str, Any] = Field(default_factory=dict)
+
+
+class BulkMetadataTarget(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    export_id: str = Field(..., min_length=1)
+
+
+class BulkMetadataGenerateRequest(BaseModel):
+    items: List[BulkMetadataTarget] = Field(..., min_length=1)
+    platforms: List[MetadataPlatform] = Field(default_factory=lambda: ["youtube", "facebook", "instagram"])
+    topic: Optional[str] = Field(None, max_length=300)
+    tone: Optional[str] = Field(None, max_length=100)
+    audience: Optional[str] = Field(None, max_length=150)
+    publishing_context: Optional[str] = Field(None, max_length=500)
+    metadata_language: Optional[str] = Field(None, max_length=16)
+    force_overwrite: bool = False
+
+
+class BulkMetadataGenerateItemResult(BaseModel):
+    project_id: str
+    export_id: str
+    success: bool
+    error_message: Optional[str] = None
+    drafts: Dict[str, SocialMetadataDraftResponse] = Field(default_factory=dict)
+    quality: Dict[str, Any] = Field(default_factory=dict)
+    field_statuses: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+
+
+class BulkMetadataGenerateResponse(BaseModel):
+    total: int
+    succeeded: int
+    failed: int
+    results: List[BulkMetadataGenerateItemResult] = Field(default_factory=list)
+
+
+class BulkValidateItemInput(BaseModel):
+    export_id: str
+    platform: MetadataPlatform
+    metadata: Dict[str, Any]
+
+
+class BulkValidateRequest(BaseModel):
+    items: List[BulkValidateItemInput] = Field(..., min_length=1)
+
+
+class BulkValidateResponse(BaseModel):
+    overall_status: Literal["ready", "warning", "needs_edit", "invalid"]
+    results: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+# --- Phase 16: Independent Per-Field Metadata Generation Contract ---
+
+MetadataFieldName = Literal["title", "description", "tags", "thumbnail"]
+MetadataFieldStatus = Literal[
+    "not_requested",
+    "pending",
+    "generating",
+    "generated",
+    "needs_review",
+    "failed",
+    "manual",
+]
+
+
+class FieldGenerationResult(BaseModel):
+    field: MetadataFieldName
+    status: MetadataFieldStatus
+    value: Any = None
+    provenance: Literal["generated", "inherited", "manual", "extracted_frame"] = "generated"
+    source_kind: Optional[str] = None
+    error_message: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
+
+
+class IndependentFieldsGenerateRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    export_id: str = Field(..., min_length=1)
+    platform: MetadataPlatform = "youtube"
+    requested_fields: List[MetadataFieldName] = Field(
+        default_factory=lambda: ["title", "description", "tags", "thumbnail"]
+    )
+    topic: Optional[str] = Field(None, max_length=300)
+    tone: Optional[str] = Field(None, max_length=100)
+    audience: Optional[str] = Field(None, max_length=150)
+    publishing_context: Optional[str] = Field(None, max_length=500)
+    metadata_language: Optional[str] = Field(None, max_length=16)
+    manual_values: Dict[str, Any] = Field(default_factory=dict)
+    locked_fields: List[str] = Field(default_factory=list)
+    overwrite_manual: bool = False
+
+
+class IndependentFieldsGenerateResponse(BaseModel):
+    project_id: str
+    export_id: str
+    platform: MetadataPlatform
+    overall_ready: bool
+    fields: Dict[str, FieldGenerationResult] = Field(default_factory=dict)
+    missing_context_notes: List[str] = Field(default_factory=list)
+    draft: Optional[SocialMetadataDraftResponse] = None

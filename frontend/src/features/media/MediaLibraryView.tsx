@@ -28,6 +28,7 @@ import { Input, SearchInput } from '../../components/ui/Input';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import { PostImportModal } from './PostImportModal';
 import { MediaRelinkModal } from './MediaRelinkModal';
+import { formatBinaryBytes } from '../../utils/formatters';
 import {
   checkProjectMediaIntegrity,
   deleteMediaAsset,
@@ -122,13 +123,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
   }, [media, typeFilter, availFilter, proxyFilter, searchQuery, sortBy]);
 
   // Format Helpers
-  const formatBytes = (bytes: number): string => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
-  };
+  const formatBytes = (bytes: number): string => formatBinaryBytes(bytes, 1, true);
 
   const formatDuration = (seconds?: number | null): string => {
     if (!seconds || seconds <= 0) return '--:--';

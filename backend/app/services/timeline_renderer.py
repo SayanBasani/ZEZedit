@@ -45,18 +45,6 @@ _ACTIVE_TIMELINE_RENDERS: Dict[str, subprocess.Popen] = {}
 _TL_LOCK = threading.Lock()
 
 
-def _format_ass_time(seconds: float) -> str:
-    if seconds < 0:
-        seconds = 0.0
-    h = int(seconds // 3600)
-    m = int((seconds % 3600) // 60)
-    s = int(seconds % 60)
-    cs = int(round((seconds % 1) * 100))
-    if cs >= 100:
-        cs = 99
-    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
-
-
 def _build_atempo_filter(speed: float) -> str:
     """Build a chained atempo filter string for speeds outside [0.5, 2.0]."""
     if abs(speed - 1.0) < 0.005:

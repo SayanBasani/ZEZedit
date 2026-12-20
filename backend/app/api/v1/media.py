@@ -71,7 +71,9 @@ def _stream_video_asset(asset_id: str, service: MediaService, request: Request):
     layout = StorageLayout.from_root(service.settings.storage_root)
     source_path = Path(asset.storage_path) if asset.storage_path else None
     if not source_path or not source_path.is_file():
-        source_path = layout.media / (asset.storage_path or "")
+        candidate_root = service.settings.storage_root / (asset.storage_path or "")
+        candidate_media = layout.media / (asset.storage_path or "")
+        source_path = candidate_root if candidate_root.is_file() else candidate_media
     if not source_path.is_file() and asset.proxy_reference_path:
         source_path = Path(asset.proxy_reference_path)
         if not source_path.is_file():

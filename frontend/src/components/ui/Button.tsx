@@ -31,7 +31,7 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variantStyles = {
     primary:
-      'bg-text-primary text-canvas hover:opacity-90 active:opacity-80 shadow-xs focus:ring-border-focus border border-transparent',
+      'bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs focus:ring-indigo-500 border border-transparent',
     secondary:
       'bg-surface hover:bg-surface-hover text-text-primary border border-border focus:ring-border-focus',
     outline:

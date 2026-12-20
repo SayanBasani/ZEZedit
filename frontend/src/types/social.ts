@@ -508,6 +508,7 @@ export type PublishJobStatus =
   | 'uploading'
   | 'processing'
   | 'publishing'
+  | 'scheduled'
   | 'published'
   | 'failed'
   | 'cancelled'
@@ -524,6 +525,7 @@ export type RemoteProcessingStatus =
 
 export type RemotePublicationStatus =
   | 'not_published'
+  | 'scheduled'
   | 'published'
   | 'rejected'
   | 'deleted'
@@ -546,6 +548,7 @@ export interface MultiPublishSubmitRequest {
   acknowledged_warnings?: boolean;
   is_test_upload?: boolean;
   allow_reupload?: boolean;
+  publish_at?: string;
 }
 
 export interface PublishJobResponse {
@@ -584,6 +587,13 @@ export interface PublishJobResponse {
   visibility_status?: VisibilityStatus;
   last_synced_at?: string | null;
   sync_error?: string | null;
+  publish_at?: string | null;
+  next_retry_at?: string | null;
+  retry_reason?: string | null;
+  quota_reset_required?: boolean;
+  requires_reconciliation?: boolean;
+  api_operation?: string | null;
+  observed_remote_privacy?: string | null;
   created_at: string;
   updated_at: string;
   completed_at?: string | null;
@@ -816,5 +826,94 @@ export interface PublishingJobDetailResponse {
   previous_attempts: PublishingHistoryItemResponse[];
   retry_eligibility: RetryEligibilityResponse;
   audit_lifecycle: AuditLifecycleEvent[];
+}
+
+export type BulkScheduleMode = 'immediate' | 'sequential' | 'custom';
+
+export interface BulkScheduleItemInput {
+  project_id: string;
+  export_id: string;
+  account_id: string;
+  platform: 'youtube' | 'facebook' | 'instagram';
+  privacy_status: 'private' | 'unlisted' | 'public';
+  metadata: Record<string, any>;
+  custom_scheduled_at?: string;
+  fold?: 0 | 1;
+}
+
+export interface BulkBatchCreateRequest {
+  name: string;
+  idempotency_key: string;
+  schedule_mode: BulkScheduleMode;
+  interval_minutes?: number;
+  timezone: string;
+  start_at?: string;
+  start_fold?: 0 | 1;
+  upload_strategy?: 'local_queue' | 'youtube_native_publish_at';
+  confirmed_by_user: boolean;
+  items: BulkScheduleItemInput[];
+}
+
+export interface BulkItemEligibility {
+  export_id: string;
+  account_id: string;
+  platform: string;
+  eligible: boolean;
+  reason_code?: string | null;
+  reason_message?: string | null;
+}
+
+export interface BulkBatchValidateResponse {
+  all_eligible: boolean;
+  items: BulkItemEligibility[];
+}
+
+export interface ScheduledPublicationResponse {
+  id: string;
+  batch_id: string;
+  owner_key: string;
+  project_id: string;
+  export_id: string;
+  account_id: string;
+  account_name?: string | null;
+  export_title?: string | null;
+  platform: string;
+  order_index: number;
+  schedule_mode: string;
+  scheduled_at_utc: string;
+  timezone: string;
+  privacy_status: string;
+  metadata_snapshot: Record<string, any>;
+  status: string;
+  attempt_count: number;
+  publish_request_id?: string | null;
+  publish_job_id?: string | null;
+  bytes_uploaded?: number;
+  total_bytes?: number;
+  progress_percent?: number | null;
+  upload_stage?: string | null;
+  remote_media_id?: string | null;
+  published_url?: string | null;
+  last_error_code?: string | null;
+  last_error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublicationBatchResponse {
+  id: string;
+  owner_key: string;
+  name: string;
+  idempotency_key: string;
+  schedule_mode: string;
+  interval_minutes?: number | null;
+  timezone: string;
+  start_at_utc?: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  jobs: ScheduledPublicationResponse[];
 }
 

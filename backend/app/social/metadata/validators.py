@@ -5,30 +5,76 @@ from typing import Any, Dict, List
 
 from app.social.metadata.schemas import MetadataValidationResult
 
-# Official platform character limits & guidelines (checked 2026-11-25)
+# Official platform character limits & guidelines (checked 2026-12-03)
+# Separates API-enforced limits from editorial/advisory fold limits.
 PLATFORM_LIMITS: Dict[str, Dict[str, int]] = {
     "youtube": {
-        "title_max": 100,
-        "description_max": 5000,
-        "hashtags_max": 15,
+        "title_max": 100,  # YouTube Data API v3 snippet.title max
+        "title_fold_advisory": 70,  # Mobile Shorts fold advisory
+        "description_max": 5000,  # YouTube Data API v3 snippet.description max UTF-8 bytes
+        "tags_serialized_max": 500,  # YouTube Data API v3 snippet.tags serialized max chars
+        "hashtags_max": 15,  # YouTube ignores all hashtags if > 15
         "hashtags_recommended_max": 5,
-        "tags_max": 15,
+        "tags_max": 30,  # Editorial sanity cap (500-char serialized limit is the real API cap)
         "pinned_comment_max": 1000,
     },
     "instagram": {
-        "caption_max": 2200,
-        "caption_fold_advisory": 125,
-        "hashtags_max": 30,
+        "caption_max": 2200,  # Instagram Graph API Reels caption max
+        "caption_fold_advisory": 125,  # Feed fold advisory
+        "hashtags_max": 30,  # Instagram hashtag cap
         "hashtags_recommended_max": 5,
         "accessibility_max": 1000,
     },
     "facebook": {
-        "description_max": 63206,
-        "description_fold_advisory": 480,
+        "description_max": 63206,  # Facebook Graph API video/Reels description max
+        "description_fold_advisory": 480,  # Feed "See more" fold advisory
         "hashtags_max": 15,
         "hashtags_recommended_max": 3,
     },
 }
+
+# Supported payload fields per platform (used to prevent YouTube-only fields leaking to Meta APIs)
+PLATFORM_API_FIELDS: Dict[str, frozenset[str]] = {
+    "youtube": frozenset(
+        {
+            "title",
+            "description",
+            "tags",
+            "hashtags",
+            "category_id",
+            "default_language",
+            "privacy_status",
+            "pinned_comment_suggestion",
+            "thumbnail_ref",
+            "contains_synthetic_media",
+        }
+    ),
+    "facebook": frozenset(
+        {
+            "description",
+            "hashtags",
+            "cover_frame_ref",
+            "privacy_status",
+        }
+    ),
+    "instagram": frozenset(
+        {
+            "caption",
+            "hashtags",
+            "accessibility_description",
+            "cover_frame_ref",
+            "share_to_feed",
+        }
+    ),
+}
+
+
+def strip_incompatible_platform_fields(platform: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a clean copy containing only fields supported by the target platform."""
+    allowed = PLATFORM_API_FIELDS.get(platform)
+    if not allowed:
+        return dict(metadata)
+    return {k: v for k, v in metadata.items() if k in allowed}
 
 _HASHTAG_RE = re.compile(r"^#[A-Za-z0-9_\u0980-\u09FF\u0900-\u097F]{1,60}$")
 

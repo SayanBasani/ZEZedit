@@ -125,10 +125,11 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
   useEffect(() => {
     if (!hasActiveJobs || !request?.id || !onRequestUpdated) return;
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void fetchPublishRequestStatus(request.id)
         .then((updated) => onRequestUpdated(updated))
         .catch(() => {});
-    }, 2000);
+    }, 2500);
     return () => clearInterval(timer);
   }, [hasActiveJobs, request?.id, onRequestUpdated]);
 
@@ -492,6 +493,25 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                       </div>
                     </div>
                   )}
+
+                {job.publish_at && (
+                  <div className="p-2 rounded bg-indigo-950/40 border border-indigo-800/40 text-indigo-200 text-[11px]">
+                    Scheduled for: <strong>{new Date(job.publish_at).toLocaleString()}</strong> ({job.publish_at})
+                  </div>
+                )}
+
+                {job.quota_reset_required && (
+                  <div className="p-2 rounded bg-red-950/50 border border-red-800/50 text-red-200 text-[11px]">
+                    YouTube daily API quota exhausted{job.api_operation ? ` during ${job.api_operation}` : ''}. Wait for daily quota reset before retrying, or use Manual Fallback.
+                  </div>
+                )}
+
+                {!job.quota_reset_required && job.next_retry_at && (
+                  <div className="p-2 rounded bg-amber-950/40 border border-amber-800/40 text-amber-200 text-[11px]">
+                    Next retry window: {new Date(job.next_retry_at).toLocaleString()}
+                    {job.retry_reason ? ` — ${job.retry_reason}` : ''}
+                  </div>
+                )}
 
                 {job.last_synced_at && (
                   <div

@@ -36,8 +36,9 @@ SUPPORTED_CREATIVE_DIRECTIONS = {
     "best_overall": "Balanced multimodal scoring across speech, visual dynamics, and context.",
     "viral_punchy": "Heavy hook weighting, rapid visual changes, high punchline density.",
     "dramatic": "Prioritizes emotional tension, vocal inflection, dramatic pauses, narrative peaks.",
-    "action_motion": "Prioritizes visual motion, rapid scene dynamics, and physical activity.",
-    "emotional_sad": "Prioritizes emotional speech, reflective pauses, and sustained shot continuity.",
+    "action_motion": "Prioritizes fighting, combat skills, rapid scene dynamics, and physical activity.",
+    "attitude_edit": "Prioritizes confident posture, sharp visual presence, intense expressions, and punchy beats.",
+    "emotional_sad": "Prioritizes emotional expression, sadness beats, reflective pauses, and sustained shot continuity.",
     "engaging_dialogue": "Prioritizes multi-turn conversational exchanges, questions, and replies.",
     "humorous": "Prioritizes punchlines, snappy conversational exchanges, and expressive turns.",
     "educational": "Prioritizes informative speech turns, structured explanation, and clear concepts.",
@@ -56,9 +57,18 @@ CREATIVE_DIRECTION_ALIASES = {
     "action_motion": "action_motion",
     "action": "action_motion",
     "motion": "action_motion",
+    "fight": "action_motion",
+    "fighting": "action_motion",
+    "combat": "action_motion",
+    "attitude_edit": "attitude_edit",
+    "attitude": "attitude_edit",
+    "sigma": "attitude_edit",
+    "boss": "attitude_edit",
+    "confidence": "attitude_edit",
     "emotional_sad": "emotional_sad",
     "emotional": "emotional_sad",
     "sad": "emotional_sad",
+    "melancholy": "emotional_sad",
     "engaging_dialogue": "engaging_dialogue",
     "dialogue": "engaging_dialogue",
     "conversational": "engaging_dialogue",
@@ -103,6 +113,14 @@ DIRECTION_WEIGHTS: Dict[str, Dict[str, float]] = {
         "emotional": 0.10,
         "action_motion": 0.35,
         "visual": 0.20,
+        "narrative": 0.10,
+    },
+    "attitude_edit": {
+        "hook": 0.20,
+        "dialogue": 0.05,
+        "emotional": 0.20,
+        "action_motion": 0.20,
+        "visual": 0.25,
         "narrative": 0.10,
     },
     "emotional_sad": {
@@ -160,6 +178,19 @@ _EDUCATIONAL_KEYWORDS = (
     "guide", "means", "remember", "definition", "technique", "process",
     "result", "formula", "important", "fact", "study", "analysis",
 )
+_VISUAL_ACTION_KEYWORDS = (
+    "fight", "fighting", "combat", "punch", "kick", "sword", "battle", "clash",
+    "chase", "run", "jump", "stunt", "explosion", "attack", "dodge", "weapon",
+    "action", "sprint", "knock", "hit", "skill", "fast motion", "sparring",
+)
+_VISUAL_ATTITUDE_KEYWORDS = (
+    "confident", "attitude", "smirk", "stare", "glare", "walk", "boss",
+    "dominant", "intense", "cool", "pose", "silhouette", "look back", "swag",
+)
+_VISUAL_SAD_KEYWORDS = (
+    "sad", "cry", "crying", "tears", "grief", "alone", "lonely", "rain",
+    "heartbreak", "sorrow", "melancholy", "look away", "emotional", "hug", "loss",
+)
 _PRONOUN_STARTS = frozenset(("he", "she", "they", "this", "that", "it"))
 _CONJ_STARTS = frozenset(("and", "so", "but", "because", "or", "then"))
 _PENALTY_PRONOUNS = frozenset(("he", "she", "they", "this", "that"))
@@ -197,6 +228,15 @@ DEFAULT_SIGNAL_WEIGHTS: Dict[str, Dict[str, float]] = {
         "emotional_intensity": 0.10,
         "audio_activity": 0.20,
         "visual_interest": 0.30,
+        "context_completeness": 0.10,
+        "narrative_coherence": 0.10,
+        "distinctiveness": 0.10,
+    },
+    "attitude_edit": {
+        "speech_interest": 0.05,
+        "emotional_intensity": 0.20,
+        "audio_activity": 0.10,
+        "visual_interest": 0.35,
         "context_completeness": 0.10,
         "narrative_coherence": 0.10,
         "distinctiveness": 0.10,
@@ -314,6 +354,9 @@ class GeneratedCandidate:
     generation_reason: str = ""
     transcript_excerpt: str = ""
     rank_position: Optional[int] = None
+    edit_mode: str = "single"
+    montage_segments: List[Dict[str, Any]] = field(default_factory=list)
+    artistic_style: str = "natural"
 
 
 class HighlightDiscoveryEngine:
@@ -341,6 +384,10 @@ class HighlightDiscoveryEngine:
                 return default
 
         keys = row.keys()
+        ai_expl = _parse_json(row["ai_explanation_json"], {}) if "ai_explanation_json" in keys else {}
+        montage_segs = ai_expl.get("montage_segments", []) if isinstance(ai_expl, dict) else []
+        edit_mode = ai_expl.get("edit_mode", "montage" if len(montage_segs) >= 2 else "single") if isinstance(ai_expl, dict) else "single"
+        artistic_style = ai_expl.get("artistic_style", "natural") if isinstance(ai_expl, dict) else "natural"
         return {
             "id": row["id"],
             "project_id": row["project_id"],
@@ -379,7 +426,10 @@ class HighlightDiscoveryEngine:
             "scene_references": _parse_json(row["scene_references_json"], []) if "scene_references_json" in keys else [],
             "visual_evidence": _parse_json(row["visual_evidence_json"], []) if "visual_evidence_json" in keys else [],
             "audio_evidence": _parse_json(row["audio_evidence_json"], []) if "audio_evidence_json" in keys else [],
-            "ai_explanation": _parse_json(row["ai_explanation_json"], {}) if "ai_explanation_json" in keys else {},
+            "ai_explanation": ai_expl,
+            "edit_mode": edit_mode,
+            "montage_segments": montage_segs,
+            "artistic_style": artistic_style,
             "scoring_version": row["scoring_version"] if "scoring_version" in keys else SCORING_VERSION,
             "queued_for_render": bool(row["queued_for_render"]) if "queued_for_render" in keys else False,
             "created_at": row["created_at"],
@@ -477,11 +527,20 @@ class HighlightDiscoveryEngine:
         custom_weights: Optional[Dict[str, float]] = None,
         min_score: float = 0.0,
         min_separation_seconds: float = 0.0,
+        edit_mode: str = "single",
+        artistic_style: str = "natural",
     ) -> List[Dict[str, Any]]:
         """Main highlight discovery workflow with persistent novelty, 7-dimension scoring, and natural boundaries."""
         creative_direction = CREATIVE_DIRECTION_ALIASES.get(
             str(creative_direction).lower().strip(), "best_overall"
         )
+        normalized_edit_mode = str(edit_mode or "single").lower().strip()
+        if normalized_edit_mode not in ("single", "montage", "auto"):
+            normalized_edit_mode = "single"
+        from app.models.export import ARTISTIC_STYLE_PRESETS
+        normalized_style = str(artistic_style or "natural").lower().strip()
+        if normalized_style not in ARTISTIC_STYLE_PRESETS:
+            normalized_style = "natural"
 
         # Apply duration bounds based on duration_preference only if caller did not provide custom min/max
         if min_duration is None or max_duration is None:
@@ -874,36 +933,69 @@ class HighlightDiscoveryEngine:
         processed_candidates.sort(key=lambda c: c.score_breakdown.total_score, reverse=True)
 
         # Select distinct non-overlapping candidate moments up to target_clip_count
-        # (Skip alternative cuts of an already selected moment, and ensure new candidate doesn't overlap with any previously selected in this batch)
+        # When edit_mode == "montage" (or "auto" blending montage), build multi-segment Shorts
+        # by stitching top non-contiguous beats across the video and cutting boring gaps.
         selected_candidates: List[GeneratedCandidate] = []
-        for cand in processed_candidates:
-            if cand.alternative_of_id is not None:
-                continue
+        if normalized_edit_mode in ("montage", "auto"):
+            montage_cands = self._synthesize_montage_candidates(
+                segments=segments,
+                turns=turns,
+                scenes=scenes,
+                observations=observations,
+                audio_data=audio_data,
+                words=all_words,
+                media_duration=media_duration,
+                min_duration=min_duration,
+                max_duration=max_duration,
+                target_clip_count=target_clip_count if normalized_edit_mode == "montage" else max(1, target_clip_count // 2),
+                creative_direction=creative_direction,
+                generation_run_id=generation_run_id,
+                custom_weights=custom_weights,
+                temporal_index=temporal_index,
+                selected_scene_ids=selected_scene_ids,
+                artistic_style=normalized_style,
+            )
+            if normalized_edit_mode == "montage":
+                selected_candidates = montage_cands[:target_clip_count]
+            else:
+                selected_candidates.extend(montage_cands)
 
-            if min_score > 0.0 and cand.score_breakdown.total_score < min_score:
-                continue
+        if len(selected_candidates) < target_clip_count:
+            for cand in processed_candidates:
+                if cand.alternative_of_id is not None:
+                    continue
 
-            # Compare against already selected candidates in current batch
-            overlaps_batch = False
-            for sel in selected_candidates:
-                tiou, _, shorter_ratio = self._compute_temporal_overlap(
-                    cand.start_time, cand.end_time, sel.start_time, sel.end_time
-                )
-                if tiou >= 0.50 or shorter_ratio >= 0.60:
-                    overlaps_batch = True
-                    break
-                if min_separation_seconds > 0.0:
-                    sep = min(abs(cand.start_time - sel.end_time), abs(sel.start_time - cand.end_time))
-                    if sep < min_separation_seconds and (cand.start_time < sel.end_time and sel.start_time < cand.end_time):
+                if min_score > 0.0 and cand.score_breakdown.total_score < min_score:
+                    continue
+
+                # Compare against already selected candidates in current batch
+                overlaps_batch = False
+                for sel in selected_candidates:
+                    if sel.edit_mode == "montage":
+                        continue
+                    tiou, _, shorter_ratio = self._compute_temporal_overlap(
+                        cand.start_time, cand.end_time, sel.start_time, sel.end_time
+                    )
+                    if tiou >= 0.50 or shorter_ratio >= 0.60:
                         overlaps_batch = True
                         break
+                    if min_separation_seconds > 0.0:
+                        sep = min(abs(cand.start_time - sel.end_time), abs(sel.start_time - cand.end_time))
+                        if sep < min_separation_seconds and (cand.start_time < sel.end_time and sel.start_time < cand.end_time):
+                            overlaps_batch = True
+                            break
 
-            if overlaps_batch:
-                continue
+                if overlaps_batch:
+                    continue
 
-            selected_candidates.append(cand)
-            if len(selected_candidates) >= target_clip_count:
-                break
+                selected_candidates.append(cand)
+                if len(selected_candidates) >= target_clip_count:
+                    break
+
+        for cand in selected_candidates:
+            cand.artistic_style = normalized_style
+            cand.ai_explanation = dict(cand.ai_explanation or {})
+            cand.ai_explanation["artistic_style"] = normalized_style
 
         # Deterministic Ranking Assignment (Tie-breaking: quality_score DESC, start_time ASC, id ASC)
         selected_candidates.sort(key=lambda c: (-c.score_breakdown.total_score, c.start_time, c.id))
@@ -1076,7 +1168,7 @@ class HighlightDiscoveryEngine:
                     elif dur > max_duration:
                         break
 
-        # Strategy D: Scene-aligned windows (for visual segments with or without speech)
+        # Strategy D: Scene-aligned windows (single scenes + multi-scene visual clusters for silent/action cuts)
         turn_index = self._build_interval_index(turns) if turns else None
         for sc in scenes:
             sc_dur = sc["end_time"] - sc["start_time"]
@@ -1091,6 +1183,30 @@ class HighlightDiscoveryEngine:
                         "start_time": sc["start_time"],
                         "end_time": sc["end_time"],
                         "source": "scene_boundary",
+                        "turn_ids": [t["id"] for t in sc_turns],
+                        "text": text,
+                        "primary_speaker": sc_turns[0]["speaker_label"] if sc_turns else "Visual",
+                    }
+                )
+
+        # Strategy D2: Cluster consecutive rapid visual scenes (e.g. fighting/action cuts < min_duration each)
+        n_sc = len(scenes)
+        for i in range(n_sc):
+            sc_start = scenes[i]["start_time"]
+            for j in range(i + 1, min(i + 8, n_sc)):
+                sc_end = scenes[j]["end_time"]
+                span = sc_end - sc_start
+                if span < min_duration:
+                    continue
+                if span > max_duration:
+                    break
+                sc_turns = self._query_interval_index(turn_index, sc_start, sc_end) if turn_index is not None else []
+                text = " ".join(t["text"] for t in sc_turns) if sc_turns else "Multi-cut visual action sequence"
+                candidates.append(
+                    {
+                        "start_time": sc_start,
+                        "end_time": sc_end,
+                        "source": "scene_cluster",
                         "turn_ids": [t["id"] for t in sc_turns],
                         "text": text,
                         "primary_speaker": sc_turns[0]["speaker_label"] if sc_turns else "Visual",
@@ -1367,11 +1483,19 @@ class HighlightDiscoveryEngine:
                 if snapped_start <= o["timestamp"] <= snapped_end
             ]
 
-        text = " ".join(t["text"] for t in clip_turns).strip()
-        if not text and clip_segments:
-            text = " ".join(s["text"] for s in clip_segments).strip()
-        if not text:
-            text = cand.get("text", "")
+        raw_cand_text = str(cand.get("text", "") or "").strip()
+        is_placeholder_visual_source = cand.get("source") in (
+            "scene_boundary",
+            "scene_cluster",
+            "time_window",
+            "montage_scene",
+            "montage_scene_peak",
+            "montage_visual_obs",
+        )
+        speech_text = " ".join(t["text"] for t in clip_turns).strip()
+        if not speech_text and clip_segments:
+            speech_text = " ".join(s["text"] for s in clip_segments).strip()
+        text = speech_text or ("" if is_placeholder_visual_source else raw_cand_text)
 
         lower_text = text.lower()
         words_in_text = lower_text.split()
@@ -1385,7 +1509,7 @@ class HighlightDiscoveryEngine:
         humor_keywords = _HUMOR_KEYWORDS
 
         # Evidence Availability Checks (No Fabricated Modalities)
-        speech_present = bool(words_in_text)
+        speech_present = bool(speech_text or (words_in_text and not is_placeholder_visual_source))
         audio_present = bool(
             audio_data is not None
             and bool(audio_data.get("has_audio", True))
@@ -1430,7 +1554,18 @@ class HighlightDiscoveryEngine:
         else:
             speech_interest = 0.0
 
-        # Dimension 2: emotional_intensity (0 to 100)
+        # Visual cue extraction across scene observations (enables fighting, attitude & sad edits without dialogue)
+        visual_obs_text = " ".join(str(o.get("description", "")) for o in clip_obs).lower()
+        has_visual_action = any(k in visual_obs_text for k in _VISUAL_ACTION_KEYWORDS)
+        has_visual_attitude = any(k in visual_obs_text for k in _VISUAL_ATTITUDE_KEYWORDS)
+        has_visual_sad = any(k in visual_obs_text for k in _VISUAL_SAD_KEYWORDS)
+        avg_scene_change = (
+            sum(float(sc.get("change_score", 0.0) or 0.0) for sc in clip_scenes) / len(clip_scenes)
+            if clip_scenes
+            else 0.0
+        )
+
+        # Dimension 2: emotional_intensity (0 to 100) — grounded in both speech and visual mood/action
         emotional_raw = 20.0
         if any(w in lower_text for w in dramatic_keywords) or any(w in lower_text for w in humor_keywords):
             emotional_raw += 35.0
@@ -1438,6 +1573,10 @@ class HighlightDiscoveryEngine:
             emotional_raw += 25.0
         if has_question:
             emotional_raw += 15.0
+        if has_visual_sad:
+            emotional_raw += 35.0
+        if has_visual_attitude or has_visual_action:
+            emotional_raw += 20.0
         emotional_intensity = max(0.0, min(100.0, emotional_raw))
 
         # Dimension 3: audio_activity (0 to 100)
@@ -1454,7 +1593,7 @@ class HighlightDiscoveryEngine:
         else:
             audio_activity = 0.0
 
-        # Dimension 4: visual_interest (0 to 100)
+        # Dimension 4: visual_interest (0 to 100) — boosts dynamic cuts, fighting/action, attitude & artistic mood
         visual_raw = 25.0
         if len(clip_scenes) >= 3:
             visual_raw += 35.0
@@ -1462,35 +1601,51 @@ class HighlightDiscoveryEngine:
             visual_raw += 20.0
         elif len(clip_scenes) == 1:
             visual_raw += 10.0
+        if avg_scene_change >= 0.45:
+            visual_raw += 12.0
         if clip_obs:
             avg_obs_conf = sum(float(o.get("confidence", 0.7) or 0.7) for o in clip_obs) / len(clip_obs)
-            visual_raw += avg_obs_conf * 30.0
+            visual_raw += avg_obs_conf * 25.0
             if len(clip_obs) >= 2:
                 visual_raw += 10.0
+        if has_visual_action or has_visual_attitude or has_visual_sad:
+            visual_raw += 15.0
         visual_interest = max(0.0, min(100.0, visual_raw))
 
         # Dimension 5: context_completeness (0 to 100)
-        context_raw = 40.0
-        starts_with_pronoun = any(w in _PRONOUN_STARTS for w in first_words)
-        if not starts_with_pronoun:
-            context_raw += 25.0
-        starts_with_conj = any(w in _CONJ_STARTS for w in first_words)
-        if not starts_with_conj:
-            context_raw += 20.0
-        ends_with_punct = text.endswith((".", "!", "?"))
-        if ends_with_punct:
-            context_raw += 15.0
+        if speech_present:
+            context_raw = 40.0
+            starts_with_pronoun = any(w in _PRONOUN_STARTS for w in first_words)
+            if not starts_with_pronoun:
+                context_raw += 25.0
+            starts_with_conj = any(w in _CONJ_STARTS for w in first_words)
+            if not starts_with_conj:
+                context_raw += 20.0
+            ends_with_punct = text.endswith((".", "!", "?"))
+            if ends_with_punct:
+                context_raw += 15.0
+        elif visual_present:
+            context_raw = 65.0 + min(25.0, len(clip_scenes) * 8.0 + len(clip_obs) * 6.0)
+        else:
+            context_raw = 45.0
         context_completeness = max(0.0, min(100.0, context_raw))
 
         # Dimension 6: narrative_coherence (0 to 100)
-        narrative_raw = 35.0
-        if ends_with_punct:
-            narrative_raw += 30.0
-        has_hook_kw = any(w in first_words_str for w in hook_keywords)
-        if has_hook_kw:
-            narrative_raw += 20.0
-        if 15.0 <= duration <= 60.0:
-            narrative_raw += 15.0
+        if speech_present:
+            narrative_raw = 35.0
+            if text.endswith((".", "!", "?")):
+                narrative_raw += 30.0
+            has_hook_kw = any(w in first_words_str for w in hook_keywords)
+            if has_hook_kw:
+                narrative_raw += 20.0
+            if 15.0 <= duration <= 60.0:
+                narrative_raw += 15.0
+        elif visual_present:
+            has_hook_kw = False
+            narrative_raw = 60.0 + (20.0 if len(clip_scenes) >= 2 else 10.0) + (15.0 if 12.0 <= duration <= 60.0 else 0.0)
+        else:
+            has_hook_kw = False
+            narrative_raw = 40.0
         narrative_coherence = max(0.0, min(100.0, narrative_raw))
 
         # Dimension 7: distinctiveness (0 to 100)
@@ -1501,6 +1656,8 @@ class HighlightDiscoveryEngine:
             distinct_raw += 30.0
         elif unique_word_count >= 5:
             distinct_raw += 15.0
+        elif visual_present and (has_visual_action or has_visual_attitude or has_visual_sad):
+            distinct_raw += 25.0
         distinctiveness = max(0.0, min(100.0, distinct_raw))
 
         # Direction-specific Boosts
@@ -1521,6 +1678,19 @@ class HighlightDiscoveryEngine:
                 narrative_coherence = min(100.0, narrative_coherence + 15.0)
             elif len(speakers) >= 2:
                 speech_interest = min(100.0, speech_interest + 20.0)
+
+        elif creative_direction == "action_motion":
+            if has_visual_action or len(clip_scenes) >= 3 or avg_scene_change >= 0.4:
+                visual_interest = min(100.0, visual_interest + 25.0)
+
+        elif creative_direction == "attitude_edit":
+            if has_visual_attitude or has_visual_action:
+                visual_interest = min(100.0, visual_interest + 25.0)
+                emotional_intensity = min(100.0, emotional_intensity + 20.0)
+
+        elif creative_direction == "emotional_sad":
+            if has_visual_sad or any(w in lower_text for w in ("sad", "miss", "cry", "sorry", "alone", "lost", "love", "pain")):
+                emotional_intensity = min(100.0, emotional_intensity + 25.0)
 
         signal_scores = {
             "speech_interest": round(speech_interest, 1),
@@ -1584,6 +1754,8 @@ class HighlightDiscoveryEngine:
             action_raw += 20.0
         if len(clip_obs) >= 2:
             action_raw += 25.0
+        if has_visual_action or avg_scene_change >= 0.45:
+            action_raw += 20.0
         action_score = max(0.0, min(100.0, action_raw))
 
         # Backward-compatible ScoreBreakdown fields (maps to 0-20 or 0-10 scale as expected by tests)
@@ -1621,12 +1793,12 @@ class HighlightDiscoveryEngine:
             rejection_reasons.append(f"Duration ({duration:.1f}s) exceeds maximum {max_duration}s")
         if snapped_start < 0.0 or snapped_end > media_duration + 0.1:
             rejection_reasons.append("Candidate boundary exceeds source media boundaries")
-        if not text.strip() and not clip_scenes:
+        if not text.strip() and not clip_scenes and not clip_obs:
             rejection_reasons.append("Empty candidate: no speech or scene content detected")
 
-        if any(w in first_words for w in ("and", "so", "but", "because")):
+        if any(w in first_words for w in ("and", "so", "but", "because")) and speech_present:
             warnings.append("Opening may require prior context (starts with conjunction)")
-        if not text.endswith((".", "!", "?")):
+        if speech_present and not text.endswith((".", "!", "?")):
             warnings.append("Ending may sound slightly abrupt (ends mid-sentence)")
 
         passed = len(rejection_reasons) == 0
@@ -1648,10 +1820,14 @@ class HighlightDiscoveryEngine:
         category = "Conversation"
         secondary_categories: List[str] = []
 
-        if creative_direction == "dramatic" or "!" in text or any(t.get("turn_type") == "exclamation" for t in clip_turns):
+        if has_visual_action or creative_direction == "action_motion" or len(clip_scenes) >= 3:
+            category = "Action & Fight" if has_visual_action else "Action & Motion"
+        elif creative_direction == "attitude_edit" or has_visual_attitude:
+            category = "Attitude & Presence"
+        elif creative_direction == "emotional_sad" or has_visual_sad:
+            category = "Emotional & Sad"
+        elif creative_direction == "dramatic" or "!" in text or any(t.get("turn_type") == "exclamation" for t in clip_turns):
             category = "Dramatic"
-        elif creative_direction == "action_motion" or len(clip_scenes) >= 3:
-            category = "Action & Motion"
         elif any(t.get("turn_type") == "question" for t in clip_turns):
             category = "Informative"
             secondary_categories.append("Reaction")
@@ -1660,7 +1836,7 @@ class HighlightDiscoveryEngine:
         else:
             category = "Highlight"
 
-        # 6. Suggested Title
+        # 6. Suggested Title (use spoken hook or rich visual observation summary)
         suggested_title = "Interesting Moment"
         if text:
             first_sentence = text.split(".")[0].split("?")[0].split("!")[0].strip()
@@ -1670,10 +1846,14 @@ class HighlightDiscoveryEngine:
                 suggested_title = first_sentence
             else:
                 suggested_title = f"{category} Highlight ({format_timestamp(snapped_start)})"
+        elif clip_obs:
+            best_obs = str(clip_obs[0].get("description", "")).strip()
+            suggested_title = (best_obs[:57] + "...") if len(best_obs) > 60 else (best_obs or f"{category} Scene ({format_timestamp(snapped_start)})")
         else:
             suggested_title = f"{category} Scene ({format_timestamp(snapped_start)})"
 
-        transcript_excerpt = text[:200] if text else "Visual or ambient scene moment"
+        visual_summary = "; ".join(str(o.get("description", "")).strip() for o in clip_obs[:3] if o.get("description"))
+        transcript_excerpt = text[:200] if text else (visual_summary[:200] or "Visual or ambient scene moment")
         generation_reason = (
             f"Ranked {total_score:.1f}/100 in {creative_direction} direction "
             f"(speech: {signal_scores['speech_interest']}, visual: {signal_scores['visual_interest']}, "
@@ -1725,6 +1905,298 @@ class HighlightDiscoveryEngine:
         overlap_ratio_a = intersection / dur_a
         overlap_ratio_shorter = intersection / min(dur_a, dur_b)
         return tiou, overlap_ratio_a, overlap_ratio_shorter
+
+    def _synthesize_montage_candidates(
+        self,
+        *,
+        segments: List[Dict[str, Any]],
+        turns: List[Dict[str, Any]],
+        scenes: List[Dict[str, Any]],
+        observations: List[Dict[str, Any]],
+        audio_data: Optional[Dict[str, Any]],
+        words: List[Dict[str, Any]],
+        media_duration: float,
+        min_duration: float,
+        max_duration: float,
+        target_clip_count: int,
+        creative_direction: str,
+        generation_run_id: str,
+        custom_weights: Optional[Dict[str, float]] = None,
+        temporal_index: Optional[Dict[str, Any]] = None,
+        selected_scene_ids: Optional[List[str]] = None,
+        artistic_style: str = "natural",
+    ) -> List[GeneratedCandidate]:
+        """Build cohesive non-contiguous Master Edit Shorts by removing gaps and ordering Hook -> Buildup -> Climax."""
+        if media_duration < 6.0:
+            return []
+
+        from app.models.export import ARTISTIC_STYLE_PRESETS
+        style_cfg = ARTISTIC_STYLE_PRESETS.get(artistic_style, ARTISTIC_STYLE_PRESETS["natural"])
+        beat_min = 2.5
+        style_beat_cap = float(style_cfg.get("beat_max_sec", 14.0))
+        beat_max = min(style_beat_cap, max(5.0, max_duration * 0.45))
+        raw_beats: List[Dict[str, Any]] = []
+
+        for turn in turns:
+            dur = float(turn["end_time"]) - float(turn["start_time"])
+            if beat_min <= dur <= beat_max:
+                raw_beats.append({
+                    "start_time": float(turn["start_time"]),
+                    "end_time": float(turn["end_time"]),
+                    "source": "montage_turn",
+                    "turn_ids": [turn["id"]],
+                    "text": turn.get("text", ""),
+                    "primary_speaker": turn.get("speaker_label", "Speaker"),
+                })
+
+        for i in range(len(segments)):
+            s0 = segments[i]
+            s_start = float(s0.get("start_time", 0.0))
+            acc_text = [str(s0.get("text", "")).strip()]
+            for j in range(i, min(i + 4, len(segments))):
+                s_end = float(segments[j].get("end_time", 0.0))
+                if j > i:
+                    acc_text.append(str(segments[j].get("text", "")).strip())
+                dur = s_end - s_start
+                if beat_min <= dur <= beat_max:
+                    raw_beats.append({
+                        "start_time": s_start,
+                        "end_time": s_end,
+                        "source": "montage_segment",
+                        "turn_ids": [],
+                        "text": " ".join(t for t in acc_text if t),
+                        "primary_speaker": "Dialogue",
+                    })
+                elif dur > beat_max:
+                    break
+
+        for sc in scenes:
+            sc_start = float(sc["start_time"])
+            sc_end = float(sc["end_time"])
+            sc_dur = sc_end - sc_start
+            if beat_min <= sc_dur <= beat_max:
+                raw_beats.append({
+                    "start_time": sc_start,
+                    "end_time": sc_end,
+                    "source": "montage_scene",
+                    "turn_ids": [],
+                    "text": "Visual scene beat",
+                    "primary_speaker": "Visual",
+                })
+            elif sc_dur > beat_max:
+                mid = sc_start + sc_dur * 0.5
+                half = min(beat_max * 0.6, 8.0) / 2.0
+                raw_beats.append({
+                    "start_time": round(max(sc_start, mid - half), 2),
+                    "end_time": round(min(sc_end, mid + half), 2),
+                    "source": "montage_scene_peak",
+                    "turn_ids": [],
+                    "text": "Visual scene highlight",
+                    "primary_speaker": "Visual",
+                })
+
+        for obs in observations:
+            ts = float(obs.get("timestamp", 0.0))
+            b_start = max(0.0, ts - 2.5)
+            b_end = min(media_duration, ts + 4.5)
+            if (b_end - b_start) >= beat_min:
+                raw_beats.append({
+                    "start_time": round(b_start, 2),
+                    "end_time": round(b_end, 2),
+                    "source": "montage_visual_obs",
+                    "turn_ids": [],
+                    "text": str(obs.get("description", "Visual moment")),
+                    "primary_speaker": "Visual",
+                })
+
+        if not raw_beats:
+            return []
+
+        scored_beats: List[GeneratedCandidate] = []
+        for beat in raw_beats[:400]:
+            sb = self._score_candidate(
+                cand=beat,
+                segments=segments,
+                turns=turns,
+                scenes=scenes,
+                observations=observations,
+                audio_data=audio_data,
+                words=words,
+                media_duration=media_duration,
+                min_duration=beat_min,
+                max_duration=beat_max,
+                creative_direction=creative_direction,
+                generation_run_id=generation_run_id,
+                custom_weights=custom_weights,
+                temporal_index=temporal_index,
+            )
+            if sb.duration >= beat_min and (sb.end_time - sb.start_time) <= beat_max:
+                scored_beats.append(sb)
+
+        if not scored_beats:
+            return []
+
+        # Deduplicate overlapping beats keeping the strongest cut per moment
+        scored_beats.sort(key=lambda b: b.score_breakdown.total_score, reverse=True)
+        distinct_beats: List[GeneratedCandidate] = []
+        for b in scored_beats:
+            if any(
+                self._compute_temporal_overlap(b.start_time, b.end_time, d.start_time, d.end_time)[2] >= 0.35
+                or abs(b.start_time - d.start_time) < 2.0
+                for d in distinct_beats
+            ):
+                continue
+            distinct_beats.append(b)
+
+        if len(distinct_beats) < 2:
+            return []
+
+        # Build up to target_clip_count non-contiguous montage Shorts
+        montages: List[GeneratedCandidate] = []
+        used_beat_ids: set[str] = set()
+        target_dur = min(max_duration, max(min_duration, (min_duration + max_duration) * 0.55))
+
+        for m_idx in range(target_clip_count):
+            pool = [b for b in distinct_beats if b.id not in used_beat_ids]
+            if len(pool) < 2:
+                pool = list(distinct_beats)
+            if len(pool) < 2:
+                break
+
+            chosen: List[GeneratedCandidate] = []
+            acc_dur = 0.0
+            for b in pool:
+                if acc_dur + b.duration > max_duration and len(chosen) >= 2:
+                    continue
+                if any(
+                    self._compute_temporal_overlap(b.start_time, b.end_time, c.start_time, c.end_time)[2] >= 0.25
+                    for c in chosen
+                ):
+                    continue
+                chosen.append(b)
+                acc_dur += b.duration
+                if len(chosen) >= 5 or (len(chosen) >= 3 and acc_dur >= target_dur):
+                    break
+
+            if len(chosen) < 2:
+                break
+
+            # Order chosen beats into Narrative Arc: Hook -> Chronological Buildup -> Climax
+            hook_beat = max(
+                chosen,
+                key=lambda b: (b.score_breakdown.hook_strength * 0.6 + b.score_breakdown.visual_interest * 0.25 + b.score_breakdown.total_score * 0.15),
+            )
+            remaining_after_hook = [b for b in chosen if b.id != hook_beat.id]
+            climax_beat = max(
+                remaining_after_hook,
+                key=lambda b: (b.score_breakdown.emotional_intensity * 0.45 + b.score_breakdown.action_motion * 0.35 + b.score_breakdown.total_score * 0.20),
+            )
+            buildup_beats = sorted(
+                [b for b in remaining_after_hook if b.id != climax_beat.id],
+                key=lambda b: b.start_time,
+            )
+            ordered_beats = [hook_beat, *buildup_beats, climax_beat]
+
+            for b in ordered_beats:
+                used_beat_ids.add(b.id)
+
+            montage_segments: List[Dict[str, Any]] = []
+            for idx_b, b in enumerate(ordered_beats):
+                role = "hook" if idx_b == 0 else ("climax" if idx_b == len(ordered_beats) - 1 else "buildup")
+                montage_segments.append({
+                    "order": idx_b + 1,
+                    "role": role,
+                    "start_time": round(b.start_time, 3),
+                    "end_time": round(b.end_time, 3),
+                    "duration": round(b.duration, 3),
+                    "score": round(b.score_breakdown.total_score, 2),
+                    "summary": (b.transcript_excerpt or b.suggested_title or "")[:120],
+                })
+
+            total_montage_dur = round(sum(seg["duration"] for seg in montage_segments), 3)
+            span_start = min(seg["start_time"] for seg in montage_segments)
+            span_end = max(seg["end_time"] for seg in montage_segments)
+            avg_score = round(sum(b.score_breakdown.total_score for b in ordered_beats) / len(ordered_beats), 2)
+            montage_score = min(99.0, round(avg_score + min(6.0, len(ordered_beats) * 1.5), 2))
+
+            base_b = ordered_beats[0].score_breakdown
+            merged_breakdown = ScoreBreakdown(
+                semantic_interest=round(sum(b.score_breakdown.semantic_interest for b in ordered_beats) / len(ordered_beats), 2),
+                narrative_completeness=round(min(10.0, 7.5 + len(ordered_beats) * 0.5), 2),
+                conversation_structure=round(sum(b.score_breakdown.conversation_structure for b in ordered_beats) / len(ordered_beats), 2),
+                visual_interest=round(max(b.score_breakdown.visual_interest for b in ordered_beats), 2),
+                audio_evidence=round(sum(b.score_breakdown.audio_evidence for b in ordered_beats) / len(ordered_beats), 2),
+                opening_clarity=round(hook_beat.score_breakdown.opening_clarity, 2),
+                ending_completeness=round(climax_beat.score_breakdown.ending_completeness, 2),
+                duration_suitability=round(base_b.duration_suitability, 2),
+                context_dependency_penalty=0.0,
+                total_score=montage_score,
+                hook_strength=round(hook_beat.score_breakdown.hook_strength, 2),
+                dialogue_interest=round(sum(b.score_breakdown.dialogue_interest for b in ordered_beats) / len(ordered_beats), 2),
+                emotional_signal=round(max(b.score_breakdown.emotional_signal for b in ordered_beats), 2),
+                action_motion=round(max(b.score_breakdown.action_motion for b in ordered_beats), 2),
+                attractiveness_estimate=montage_score,
+                speech_interest=round(sum(b.score_breakdown.speech_interest for b in ordered_beats) / len(ordered_beats), 2),
+                emotional_intensity=round(max(b.score_breakdown.emotional_intensity for b in ordered_beats), 2),
+                audio_activity=round(sum(b.score_breakdown.audio_activity for b in ordered_beats) / len(ordered_beats), 2),
+                context_completeness=round(min(100.0, 78.0 + len(ordered_beats) * 4.0), 2),
+                narrative_coherence=round(min(100.0, 80.0 + len(ordered_beats) * 4.0), 2),
+                distinctiveness=round(sum(b.score_breakdown.distinctiveness for b in ordered_beats) / len(ordered_beats), 2),
+            )
+
+            cut_summary = " -> ".join(
+                f"{seg['role'].title()} ({format_timestamp(seg['start_time'])}-{format_timestamp(seg['end_time'])})"
+                for seg in montage_segments
+            )
+            merged_desc = " ".join(
+                b.description.strip() for b in ordered_beats if b.description and b.description.strip()
+            )[:300] or f"Master Edit combining {len(montage_segments)} high-impact scenes without dead gaps."
+            hook_title = hook_beat.suggested_title or f"Master Edit #{m_idx + 1}"
+            if len(hook_title) > 48:
+                hook_title = hook_title[:45].rstrip() + "..."
+            montage_title = f"{hook_title} ({len(montage_segments)}-Cut Edit)"
+
+            signal_avg: Dict[str, float] = {}
+            for k in SIGNAL_DIMENSIONS:
+                signal_avg[k] = round(
+                    sum(float(b.signal_scores.get(k, 50.0)) for b in ordered_beats) / len(ordered_beats),
+                    2,
+                )
+
+            montages.append(
+                GeneratedCandidate(
+                    id=f"cand_{uuid.uuid4().hex[:12]}",
+                    start_time=span_start,
+                    end_time=span_end,
+                    duration=total_montage_dur,
+                    suggested_title=montage_title,
+                    description=merged_desc,
+                    category="Master Edit",
+                    secondary_categories=[creative_direction, "Multi-Segment"],
+                    score_breakdown=merged_breakdown,
+                    gate_result=QualityGateResult(passed=True, status="recommended", rejection_reasons=[], warnings=[]),
+                    transcript_refs=[ref for b in ordered_beats for ref in b.transcript_refs],
+                    scene_refs=[ref for b in ordered_beats for ref in b.scene_refs],
+                    visual_refs=[vr for b in ordered_beats for vr in b.visual_refs][:8],
+                    audio_refs=[ar for b in ordered_beats for ar in b.audio_refs][:4],
+                    ai_explanation={"edit_mode": "montage", "montage_segments": montage_segments},
+                    creative_direction=creative_direction,
+                    natural_boundary_confidence=round(
+                        sum(b.natural_boundary_confidence for b in ordered_beats) / len(ordered_beats), 3
+                    ),
+                    generation_run_id=generation_run_id,
+                    signal_scores=signal_avg,
+                    evidence_coverage=round(sum(b.evidence_coverage for b in ordered_beats) / len(ordered_beats), 3),
+                    missing_evidence=[],
+                    generation_reason=f"Master Edit stitched {len(montage_segments)} non-contiguous beats ({cut_summary}), removing dead gaps.",
+                    transcript_excerpt=" / ".join(b.transcript_excerpt[:70] for b in ordered_beats if b.transcript_excerpt)[:220],
+                    edit_mode="montage",
+                    montage_segments=montage_segments,
+                    artistic_style=artistic_style,
+                )
+            )
+
+        return montages
 
     def _deduplicate_and_group(
         self,
@@ -1812,6 +2284,9 @@ class HighlightDiscoveryEngine:
                 "opening_clarity": "Opening is clear and preserves complete sentence setup." if cand.score_breakdown.opening_clarity >= 6.0 else "May require brief surrounding context.",
                 "ending_completeness": "Concludes on natural sentence closure." if cand.score_breakdown.ending_completeness >= 8.0 else "Concludes near natural boundary.",
                 "uncertainties": cand.gate_result.warnings,
+                "edit_mode": cand.edit_mode,
+                "montage_segments": cand.montage_segments,
+                "artistic_style": cand.artistic_style,
             }
             cand.ai_explanation = explanation
 
@@ -1864,18 +2339,19 @@ class HighlightDiscoveryEngine:
             concurrent_exclusions = 0
             for cand in candidates:
                 conflict = False
-                for h in latest_history_clips:
-                    if h.get("generation_run_id") == generation_run_id:
-                        continue
-                    if abs(cand.start_time - h["start_time"]) < 2.5 and abs(cand.end_time - h["end_time"]) < 2.5:
-                        conflict = True
-                        break
-                    tiou, cand_ratio, hist_ratio = self._compute_temporal_overlap(
-                        cand.start_time, cand.end_time, h["start_time"], h["end_time"]
-                    )
-                    if tiou >= 0.50 or cand_ratio >= 0.60 or hist_ratio >= 0.60:
-                        conflict = True
-                        break
+                if cand.edit_mode != "montage":
+                    for h in latest_history_clips:
+                        if h.get("generation_run_id") == generation_run_id:
+                            continue
+                        if abs(cand.start_time - h["start_time"]) < 2.5 and abs(cand.end_time - h["end_time"]) < 2.5:
+                            conflict = True
+                            break
+                        tiou, cand_ratio, hist_ratio = self._compute_temporal_overlap(
+                            cand.start_time, cand.end_time, h["start_time"], h["end_time"]
+                        )
+                        if tiou >= 0.50 or cand_ratio >= 0.60 or hist_ratio >= 0.60:
+                            conflict = True
+                            break
                 if conflict:
                     concurrent_exclusions += 1
                 else:
@@ -2026,6 +2502,10 @@ class HighlightDiscoveryEngine:
                         "visual_refs": cand.visual_refs,
                         "scene_refs": cand.scene_refs,
                         "audio_refs": cand.audio_refs,
+                        "edit_mode": cand.edit_mode,
+                        "montage_segments": cand.montage_segments,
+                        "artistic_style": cand.artistic_style,
+                        "ai_explanation": cand.ai_explanation,
                     }
                 )
 

@@ -70,12 +70,13 @@ class OllamaVisionAnalyzer:
             return self._heuristic_fallback(image_path, timestamp, frame_id)
 
         prompt = (
-            "Analyze this single video frame conservatively and factually. "
-            "Report only what is clearly visible without guessing continuous motion or identity. "
-            "Respond in 3 brief bullet points:\n"
-            "- Scene setting (environment, indoor/outdoor, lighting)\n"
-            "- Visible subjects (number of people, general posture)\n"
-            "- Prominent objects or visible text"
+            "Analyze this video frame concisely and factually for video editing. "
+            "Report only what is clearly visible without inventing off-screen events. "
+            "Respond in 4 brief bullet points:\n"
+            "- Scene & setting (environment, indoor/outdoor, lighting, visual style/mood)\n"
+            "- Subjects & expression (people/characters, posture, confident/attitude/sad/tense expression)\n"
+            "- Action & intensity (calm dialogue, fighting/combat, chase, stunt, gesture, visible objects)\n"
+            "- Visible on-screen text or framing highlights"
         )
 
         b64_img = _encode_image_b64(image_path)
@@ -117,9 +118,15 @@ class OllamaVisionAnalyzer:
         for line in lines:
             lower = line.lower()
             category = "activity"
-            if any(k in lower for k in ("scene", "setting", "environment", "indoor", "outdoor", "room", "lighting")):
+            if any(k in lower for k in ("fight", "combat", "punch", "kick", "action", "chase", "stunt", "battle", "attack", "skill")):
+                category = "action_intensity"
+            elif any(k in lower for k in ("attitude", "confident", "sad", "cry", "tears", "mood", "emotion", "tense", "dramatic", "grief", "smirk", "glare")):
+                category = "mood_expression"
+            elif any(k in lower for k in ("cinematic", "aesthetic", "neon", "noir", "palette", "style", "silhouette", "lighting mood")):
+                category = "artistic_style"
+            elif any(k in lower for k in ("scene", "setting", "environment", "indoor", "outdoor", "room", "lighting")):
                 category = "scene_setting"
-            elif any(k in lower for k in ("subject", "person", "people", "man", "woman", "face", "posture")):
+            elif any(k in lower for k in ("subject", "person", "people", "man", "woman", "face", "posture", "character")):
                 category = "subjects"
             elif any(k in lower for k in ("text", "sign", "title", "caption", "word", "letter", "overlay")):
                 category = "on_screen_text"

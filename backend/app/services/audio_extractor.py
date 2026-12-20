@@ -120,7 +120,14 @@ def detect_audio_silence(
     ]
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except Exception as exc:
         logger.warning("Silence detection run failed: %s", exc)
         return [], 1.0
@@ -128,7 +135,7 @@ def detect_audio_silence(
     intervals: List[Dict[str, float]] = []
     current_start: Optional[float] = None
 
-    for line in proc.stderr.splitlines():
+    for line in (proc.stderr or "").splitlines():
         if "silence_start:" in line:
             m = _SILENCE_START_REGEX.search(line)
             if m:

@@ -786,6 +786,8 @@ class JobOrchestrator:
                         custom_weights=cfg.get("custom_weights"),
                         min_score=cfg.get("min_score", 0.0),
                         min_separation_seconds=cfg.get("min_separation_seconds", 0.0),
+                        edit_mode=cfg.get("edit_mode", "single"),
+                        artistic_style=cfg.get("artistic_style", "natural"),
                     )
                     if cfg.get("auto_render") and results:
                         try:

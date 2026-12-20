@@ -2,7 +2,9 @@
 
 import os
 import platform
+import time
 from datetime import datetime, timezone
+from typing import Any, Dict, Tuple
 
 from fastapi import APIRouter, Request
 
@@ -10,6 +12,7 @@ import shutil
 
 from app.core.binaries import probe_media_binary
 from app.core.config import Settings, get_settings
+from app.core.request_telemetry import get_telemetry_store
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
 from app.integrations.ollama import OllamaProvider
@@ -61,15 +64,23 @@ def _check_storage_writable(layout: StorageLayout) -> tuple[bool, bool]:
         return False, buckets_ready
 
 
+_HEALTH_CACHE_TTL_SECONDS = 30.0
+_HEALTH_PROBE_CACHE: Dict[Tuple[str, str, str], Tuple[float, Dict[str, Any]]] = {}
+
+
 @router.get("/health", response_model=HealthResponse)
-async def get_health(request: Request) -> HealthResponse:
+async def get_health(request: Request, force_refresh: bool = False) -> HealthResponse:
     """Report backend readiness, SQLite migration state, storage boundary, media binaries, and Ollama status."""
     settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
     layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
         settings.storage_root
     )
+    cache_key = (str(layout.db_file), str(settings.ollama_base_url), str(settings.ffmpeg_path or ""))
+    now_mono = time.monotonic()
+    cached_entry = None if force_refresh else _HEALTH_PROBE_CACHE.get(cache_key)
+    cached_probes = cached_entry[1] if (cached_entry and (now_mono - cached_entry[0]) < _HEALTH_CACHE_TTL_SECONDS) else None
 
-    # Probe SQLite WAL + schema_migrations + integrity
+    # Probe SQLite WAL + schema_migrations (integrity_check cached for 30s)
     db_connected = False
     integrity_valid = False
     journal_mode = "unknown"
@@ -83,29 +94,49 @@ async def get_health(request: Request) -> HealthResponse:
             ).fetchall()
             applied_migrations = [str(r["version"]) for r in rows]
             db_connected = True
-            integ_row = conn.execute("PRAGMA integrity_check(1);").fetchone()
-            integrity_valid = bool(integ_row and integ_row[0] == "ok")
+            if cached_probes is not None:
+                integrity_valid = bool(cached_probes["integrity_valid"])
+            else:
+                integ_row = conn.execute("PRAGMA integrity_check(1);").fetchone()
+                integrity_valid = bool(integ_row and integ_row[0] == "ok")
     except Exception:
         db_connected = False
         integrity_valid = False
 
-    writable, buckets_ready = _check_storage_writable(layout)
-
-    ffmpeg_status = probe_media_binary("ffmpeg", settings.ffmpeg_path)
-    ffprobe_status = probe_media_binary("ffprobe", settings.ffprobe_path)
-
-    ollama_client = OllamaProvider(
-        base_url=settings.ollama_base_url,
-        timeout_seconds=settings.ollama_timeout_seconds,
-    )
-    ollama_probe = await ollama_client.probe_health()
-
-    whisper_available = False
-    try:
-        import faster_whisper
-        whisper_available = True
-    except ImportError:
+    if cached_probes is not None:
+        writable = cached_probes["writable"]
+        buckets_ready = cached_probes["buckets_ready"]
+        ffmpeg_status = cached_probes["ffmpeg_status"]
+        ffprobe_status = cached_probes["ffprobe_status"]
+        ollama_probe = cached_probes["ollama_probe"]
+        whisper_available = cached_probes["whisper_available"]
+    else:
+        writable, buckets_ready = _check_storage_writable(layout)
+        ffmpeg_status = probe_media_binary("ffmpeg", settings.ffmpeg_path)
+        ffprobe_status = probe_media_binary("ffprobe", settings.ffprobe_path)
+        ollama_client = OllamaProvider(
+            base_url=settings.ollama_base_url,
+            timeout_seconds=settings.ollama_timeout_seconds,
+        )
+        ollama_probe = await ollama_client.probe_health()
         whisper_available = False
+        try:
+            import faster_whisper
+            whisper_available = True
+        except ImportError:
+            whisper_available = False
+        _HEALTH_PROBE_CACHE[cache_key] = (
+            now_mono,
+            {
+                "integrity_valid": integrity_valid,
+                "writable": writable,
+                "buckets_ready": buckets_ready,
+                "ffmpeg_status": ffmpeg_status,
+                "ffprobe_status": ffprobe_status,
+                "ollama_probe": ollama_probe,
+                "whisper_available": whisper_available,
+            },
+        )
 
     frontend_dist = getattr(settings, "frontend_dist_dir", None)
     if frontend_dist is None:
@@ -639,5 +670,18 @@ async def get_hardware_acceleration(request: Request) -> HardwareAccelerationDia
     layout = StorageLayout.from_root(settings.storage_root)
     hw_service = get_hardware_acceleration_service(layout.db_file)
     return hw_service.get_diagnostics(force_refresh=False)
+
+
+@router.get("/system/traffic-metrics", tags=["system-diagnostics"])
+async def get_traffic_metrics(recent_limit: int = 25) -> Dict[str, Any]:
+    """Return lightweight in-memory HTTP request telemetry metrics (Phase 22)."""
+    return get_telemetry_store().snapshot(recent_limit=max(1, min(recent_limit, 200)))
+
+
+@router.post("/system/traffic-metrics/reset", tags=["system-diagnostics"])
+async def reset_traffic_metrics() -> Dict[str, Any]:
+    """Reset in-memory HTTP request telemetry counters for controlled scenario measurement."""
+    get_telemetry_store().reset()
+    return {"status": "reset"}
 
 

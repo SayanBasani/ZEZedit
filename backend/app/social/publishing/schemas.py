@@ -16,6 +16,7 @@ PublishJobStatus = Literal[
     "uploading",
     "processing",
     "publishing",
+    "scheduled",
     "published",
     "failed",
     "cancelled",
@@ -42,6 +43,10 @@ class MultiPublishSubmitRequest(BaseModel):
     allow_reupload: bool = Field(
         default=False,
         description="Explicit user confirmation to proceed even if duplicate upload was detected.",
+    )
+    publish_at: Optional[str] = Field(
+        default=None,
+        description="Optional ISO-8601 timezone-aware timestamp for native YouTube scheduled publishing (requires private initial upload).",
     )
 
 
@@ -81,6 +86,13 @@ class PublishJobResponse(BaseModel):
     visibility_status: VisibilityStatus = "unknown"
     last_synced_at: Optional[str] = None
     sync_error: Optional[str] = None
+    publish_at: Optional[str] = None
+    next_retry_at: Optional[str] = None
+    retry_reason: Optional[str] = None
+    quota_reset_required: bool = False
+    requires_reconciliation: bool = False
+    api_operation: Optional[str] = None
+    observed_remote_privacy: Optional[str] = None
     created_at: str
     updated_at: str
     completed_at: Optional[str] = None

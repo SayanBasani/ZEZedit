@@ -160,6 +160,64 @@ STANDARD_EXPORT_PRESETS: Dict[str, ExportPreset] = {
 }
 
 
+ARTISTIC_STYLE_PRESETS: Dict[str, Dict[str, Any]] = {
+    "natural": {
+        "id": "natural",
+        "label": "Natural Clean",
+        "description": "True-to-source color and natural cut pacing.",
+        "creative_direction": "best_overall",
+        "beat_max_sec": 14.0,
+        "video_filter": "",
+        "audio_fade_sec": 0.025,
+    },
+    "action_fight": {
+        "id": "action_fight",
+        "label": "Action & Fight Punch",
+        "description": "Fast punchy cuts with crisp contrast and edge clarity.",
+        "creative_direction": "action_motion",
+        "beat_max_sec": 4.8,
+        "video_filter": "eq=contrast=1.12:saturation=1.15,unsharp=3:3:0.5",
+        "audio_fade_sec": 0.020,
+    },
+    "attitude_sigma": {
+        "id": "attitude_sigma",
+        "label": "Attitude / Sigma Look",
+        "description": "High-contrast moody desaturated aesthetic with sharp attitude pacing.",
+        "creative_direction": "attitude_edit",
+        "beat_max_sec": 6.0,
+        "video_filter": "eq=contrast=1.18:brightness=-0.03:saturation=0.72,unsharp=3:3:0.4",
+        "audio_fade_sec": 0.030,
+    },
+    "emotional_sad": {
+        "id": "emotional_sad",
+        "label": "Emotional / Sad Story",
+        "description": "Muted somber tone with longer expressive pauses and gentle fades.",
+        "creative_direction": "emotional_sad",
+        "beat_max_sec": 10.0,
+        "video_filter": "eq=contrast=1.05:brightness=-0.04:saturation=0.68",
+        "audio_fade_sec": 0.075,
+    },
+    "cinematic_teal": {
+        "id": "cinematic_teal",
+        "label": "Cinematic Film",
+        "description": "Warm highlights and cool shadows for dramatic storytelling.",
+        "creative_direction": "dramatic",
+        "beat_max_sec": 8.0,
+        "video_filter": "colorbalance=bs=0.06:gs=-0.02:rs=-0.06:rh=0.05:bh=-0.04,eq=contrast=1.08:saturation=1.08",
+        "audio_fade_sec": 0.045,
+    },
+    "viral_punch": {
+        "id": "viral_punch",
+        "label": "Vibrant Reels Pop",
+        "description": "Punchy color vibrancy and crisp hook pacing for Shorts/Reels.",
+        "creative_direction": "viral_punchy",
+        "beat_max_sec": 5.5,
+        "video_filter": "eq=contrast=1.09:saturation=1.22:brightness=0.02",
+        "audio_fade_sec": 0.025,
+    },
+}
+
+
 class RenderExportRequest(BaseModel):
     """Request payload to initiate a candidate export render job."""
 
@@ -173,6 +231,7 @@ class RenderExportRequest(BaseModel):
     crf: Optional[int] = Field(default=None, ge=14, le=35, description="Optional custom CRF quality override")
     is_preview: bool = Field(default=False, description="Generate fast 480p preview rather than full 1080p")
     acceleration_mode: Optional[str] = Field(default=None, description="Hardware acceleration mode: 'auto', 'cpu', 'qsv', 'nvenc', 'amf'")
+    artistic_style: Optional[str] = Field(default=None, description="Artistic editing style preset ID")
 
 
 class ValidationDetails(BaseModel):

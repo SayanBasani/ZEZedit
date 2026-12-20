@@ -36,6 +36,7 @@ import {
 import { SocialConnectionWizard, WizardPlatform } from './SocialConnectionWizard';
 import { PlatformSetupGuideModal } from './PlatformSetupGuideModal';
 import { PublishingDashboard } from './PublishingDashboard';
+import { BulkSchedulerPanel } from './BulkSchedulerPanel';
 
 export interface SocialAccountsPageProps {
   onNavigateToSettings?: () => void;
@@ -54,7 +55,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Filter / View state
-  const [mainTab, setMainTab] = useState<'accounts' | 'history'>('accounts');
+  const [mainTab, setMainTab] = useState<'accounts' | 'history' | 'bulk'>('accounts');
   const [expandedPlatform, setExpandedPlatform] = useState<string | null>(null);
   const [wizardPlatform, setWizardPlatform] = useState<WizardPlatform | null>(null);
   const [wizardSessionId, setWizardSessionId] = useState<string | null>(null);
@@ -192,8 +193,8 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 mr-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap rounded-lg bg-slate-900 p-0.5 border border-slate-800 mr-2">
             <button
               type="button"
               onClick={() => setMainTab('accounts')}
@@ -215,6 +216,17 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
               }`}
             >
               Publishing History
+            </button>
+            <button
+              type="button"
+              onClick={() => setMainTab('bulk')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
+                mainTab === 'bulk'
+                  ? 'bg-indigo-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Bulk Scheduler
             </button>
           </div>
           <Button
@@ -277,6 +289,8 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
           }}
         />
       )}
+
+      {mainTab === 'bulk' && <BulkSchedulerPanel accounts={accounts} />}
 
       {mainTab === 'accounts' && (
         <>
@@ -527,6 +541,10 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
           }}
           onConnected={() => {
             showNotice(`Connected ${wizardPlatform} account(s) securely.`);
+            void loadData();
+          }}
+          onCredentialsSaved={() => {
+            showNotice(`Saved ${wizardPlatform === 'youtube' ? 'YouTube' : 'Meta'} app credentials.`);
             void loadData();
           }}
           onOpenSetupGuide={() => {

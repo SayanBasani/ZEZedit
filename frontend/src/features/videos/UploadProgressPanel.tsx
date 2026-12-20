@@ -139,7 +139,7 @@ export const UploadProgressPanel: React.FC<UploadProgressPanelProps> = ({
               {formatBytes(loadedBytes)} / {formatBytes(overallTotal)}
               {overallPercentage !== null && (
                 <span className="ml-1 text-text-primary font-medium">
-                  ({overallPercentage.toFixed(1)}%)
+                  ({overallPercentage.toFixed(1)}% • {formatBytes(Math.max(0, overallTotal - loadedBytes))} left)
                 </span>
               )}
             </span>
@@ -174,7 +174,7 @@ export const UploadProgressPanel: React.FC<UploadProgressPanelProps> = ({
       </div>
 
       {/* Aggregate Progress Bar for Batch / Single */}
-      <div className="w-full bg-surface-hover rounded-full h-1.5 overflow-hidden">
+      <div className="w-full bg-surface-hover rounded-full h-2.5 overflow-hidden border border-border/50">
         <div
           className={`h-full transition-all duration-150 rounded-full ${
             failedCount > 0 && isAllFinished && completedCount === 0

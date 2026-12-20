@@ -19,6 +19,8 @@ from app.api.v1.media import global_media_router, router as media_router
 from app.api.v1.projects import router as projects_router
 from app.api.v1.reframing import global_reframing_router, router as reframing_router
 from app.api.v1.settings import router as settings_router
+from app.api.v1.setup import router as setup_router
+from app.api.v1.voice_studio import router as voice_studio_router
 from app.api.v1.timeline import global_timeline_router, global_waveform_router, router as timeline_router
 from app.core.config import Settings, get_settings
 from app.social.config import is_social_publishing_enabled
@@ -51,6 +53,8 @@ def build_api_v1_router(settings: Optional[Settings] = None) -> APIRouter:
     router.include_router(ai_providers_router)
     router.include_router(docs_router)
     router.include_router(settings_router)
+    router.include_router(setup_router)
+    router.include_router(voice_studio_router)
     router.include_router(backups_router)
     router.include_router(maintenance_router)
 

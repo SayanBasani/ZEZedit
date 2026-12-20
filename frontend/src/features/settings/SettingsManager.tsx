@@ -28,10 +28,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
+import { formatBinaryBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Dialog } from '../../components/ui/Dialog';
 import { useTheme } from '../../context/ThemeContext';
+import { AIProviderManager } from '../providers/AIProviderManager';
 import {
   clearAllUserData,
   createBackup,
@@ -41,7 +43,6 @@ import {
   fetchBackups,
   fetchCleanupHistory,
   fetchDbIntegrity,
-  fetchHealth,
   fetchRecoveryStatus,
   fetchStorageBreakdown,
   fetchStorageQuotas,
@@ -55,7 +56,6 @@ import {
   updateAppSettings,
   updateStorageQuotas,
 } from '../../services/apiClient';
-import { HealthResponse } from '../../types/health';
 import { AppSettingsData } from '../../types/projects';
 import {
   BackupItem,
@@ -73,11 +73,7 @@ import {
 type SettingsTab = 'general' | 'performance' | 'storage' | 'backups' | 'providers' | 'diagnostics';
 
 function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
+  return formatBinaryBytes(bytes, 2);
 }
 
 export interface SettingsManagerProps {
@@ -92,7 +88,6 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
     setActiveTab(initialTab);
   }, [initialTab]);
   const [settings, setSettings] = useState<AppSettingsData | null>(null);
-  const [health, setHealth] = useState<HealthResponse | null>(null);
   const [storageData, setStorageData] = useState<StorageBreakdown | null>(null);
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [recoveryStatus, setRecoveryStatus] = useState<RecoveryStatus | null>(null);
@@ -151,10 +146,16 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
   const [backupLabel, setBackupLabel] = useState('manual');
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [restoringFilename, setRestoringFilename] = useState<string | null>(null);
+  const [backupFilter, setBackupFilter] = useState<'all' | 'manual' | 'auto'>('all');
 
   // P2.8 Unified System Diagnostics state
   const [unifiedDiag, setUnifiedDiag] = useState<UnifiedDiagnosticsResponse | null>(null);
   const [loadingDiag, setLoadingDiag] = useState<boolean>(false);
+
+  // Essential vs Advanced UI toggles
+  const [showAdvancedPaths, setShowAdvancedPaths] = useState<boolean>(false);
+  const [showAdvancedPerf, setShowAdvancedPerf] = useState<boolean>(true);
+  const [showAdvancedStorage, setShowAdvancedStorage] = useState<boolean>(true);
 
   const handleRefreshUnifiedDiag = async () => {
     setLoadingDiag(true);
@@ -172,9 +173,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
     setLoading(true);
     setErrorToast(null);
     try {
-      const [s, h, st, bk, rec, dbi, q, hist, udiag] = await Promise.all([
+      const [s, st, bk, rec, dbi, q, hist, udiag] = await Promise.all([
         fetchAppSettings(),
-        fetchHealth().catch(() => null),
         fetchStorageBreakdown(forceRefresh).catch(() => null),
         fetchBackups().catch(() => []),
         fetchRecoveryStatus().catch(() => null),
@@ -184,7 +184,6 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
         fetchUnifiedDiagnostics().catch(() => null),
       ]);
       setSettings(s);
-      setHealth(h);
       setStorageData(st);
       setBackups(bk);
       setRecoveryStatus(rec);
@@ -515,10 +514,10 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       <div className="flex items-center gap-1.5 border-b border-border pb-2 overflow-x-auto">
         {[
           { id: 'general', label: 'General', icon: Sun },
+          { id: 'providers', label: 'AI Providers', icon: Server },
           { id: 'performance', label: 'Processing & Performance', icon: Cpu },
           { id: 'storage', label: 'Storage Management', icon: HardDrive },
           { id: 'backups', label: 'Backups & Recovery', icon: Archive },
-          { id: 'providers', label: 'AI Providers', icon: Server },
           { id: 'diagnostics', label: 'Diagnostics', icon: Wrench },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -624,19 +623,36 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           </Card>
 
           <Card className="space-y-3">
-            <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <FolderLock className="w-4 h-4 text-emerald-400" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
-                Protected Storage Boundary
-              </h2>
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <div className="flex items-center gap-2">
+                <FolderLock className="w-4 h-4 text-emerald-400" />
+                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                  Protected Storage Boundary
+                </h2>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowAdvancedPaths((prev) => !prev)}
+                className="text-xs h-7 px-2"
+              >
+                {showAdvancedPaths ? 'Hide System Paths' : 'Show System Paths'}
+              </Button>
             </div>
-            <div className="text-xs space-y-1.5 font-mono text-text-muted">
-              <p className="truncate">Storage Root: {settings?.storage_root || 'Loading...'}</p>
-              <p className="truncate">Temp Path: {settings?.temporary_storage_location || 'Loading...'}</p>
-              <p className="text-text-secondary text-[11px] pt-1">
-                ℹ Storage root is restricted to prevent directory traversal and accidental drive root writes.
+            {showAdvancedPaths ? (
+              <div className="text-xs space-y-1.5 font-mono text-text-muted">
+                <p className="truncate">Storage Root: {settings?.storage_root || 'Loading...'}</p>
+                <p className="truncate">Temp Path: {settings?.temporary_storage_location || 'Loading...'}</p>
+                <p className="text-text-secondary text-[11px] pt-1 font-sans">
+                  Storage root is restricted to prevent directory traversal and accidental drive root writes.
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-text-muted">
+                Managed workspace paths are active and protected. Expand to inspect exact folder locations.
               </p>
-            </div>
+            )}
           </Card>
 
           <div className="flex justify-end">
@@ -650,6 +666,28 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       {/* TAB CONTENT 2: PROCESSING & PERFORMANCE */}
       {activeTab === 'performance' && (
         <form onSubmit={handleSaveSettings} className="space-y-6">
+          <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                Active Processing Profile
+              </h2>
+              <p className="text-xs text-text-muted font-mono">
+                {maxThreads} FFmpeg threads · {maxJobs} concurrent job · {memoryLimitMb} MB RAM · {accelerationMode.toUpperCase()}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowAdvancedPerf((prev) => !prev)}
+              className="text-xs h-7 px-2 self-start sm:self-auto"
+            >
+              {showAdvancedPerf ? 'Hide Advanced Tuning' : 'Show Advanced Tuning'}
+            </Button>
+          </Card>
+
+          {showAdvancedPerf && (
+            <>
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
               <Cpu className="w-4 h-4 text-brand" />
@@ -864,24 +902,14 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               Save Performance Settings
             </Button>
           </div>
+            </>
+          )}
         </form>
       )}
 
       {/* TAB CONTENT 3: STORAGE MANAGEMENT */}
       {activeTab === 'storage' && (
         <div className="space-y-6">
-          {storageData?.is_low_storage && (
-            <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs flex items-center gap-3">
-              <ShieldAlert className="w-5 h-5 shrink-0" />
-              <div>
-                <p className="font-semibold">Low Storage Warning: Less than 5 GB Free</p>
-                <p className="text-text-muted mt-0.5">
-                  Your system has {formatBytes(storageData.free_disk_space_bytes)} available. Run safe cache cleanup below or move exports to free disk space.
-                </p>
-              </div>
-            </div>
-          )}
-
           {/* Low Storage or Quota Warning Banners */}
           {storageData?.is_low_storage && (
             <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs flex items-center gap-3">
@@ -889,7 +917,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               <div>
                 <p className="font-semibold">Low Physical Disk Storage Warning: Less than 5 GB Free</p>
                 <p className="text-text-muted mt-0.5">
-                  Your system has {formatBytes(storageData.free_disk_space_bytes)} available. Run safe maintenance cleanup below to free disk space.
+                  Your system has {formatBytes(storageData.free_disk_space_bytes)} available. Run safe cleanup below or move exports to free disk space.
                 </p>
               </div>
             </div>
@@ -1008,6 +1036,24 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             )}
           </Card>
 
+          {/* Advanced Storage Details Toggle */}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-xs font-medium text-text-secondary">
+              Advanced Storage Breakdown, Quotas &amp; Audit History
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowAdvancedStorage((prev) => !prev)}
+              className="text-xs h-7 px-2"
+            >
+              {showAdvancedStorage ? 'Hide Advanced Details' : 'Show Advanced Details'}
+            </Button>
+          </div>
+
+          {showAdvancedStorage && (
+            <>
           {/* Categorized Breakdown */}
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
@@ -1474,6 +1520,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               <p className="text-xs text-text-muted italic py-2">No storage cleanup operations recorded yet.</p>
             )}
           </Card>
+            </>
+          )}
 
           {/* CLEAR ALL DATA / TOTAL STORAGE RECLAMATION */}
           <Card className="space-y-4 border-red-500/30 bg-red-500/5">
@@ -1703,24 +1751,74 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           </Card>
 
           {/* Existing Backups Table */}
+          {(() => {
+            const classifyBackup = (b: BackupItem) => {
+              const name = b.backup_filename.toLowerCase();
+              if (name.startsWith('pre_migration_')) {
+                return { kind: 'auto' as const, label: 'Auto Migration', variant: 'default' as const };
+              }
+              if (b.is_safety_snapshot || name.includes('pre_restore')) {
+                return { kind: 'auto' as const, label: 'Auto Safety', variant: 'warning' as const };
+              }
+              if (name.includes('pre_test') || name.includes('live_test') || name.includes('live_m20') || name.startsWith('zezedit_')) {
+                return { kind: 'auto' as const, label: 'Stage Snapshot', variant: 'default' as const };
+              }
+              return { kind: 'manual' as const, label: 'Manual', variant: 'purple' as const };
+            };
+            const manualCount = backups.filter((b) => classifyBackup(b).kind === 'manual').length;
+            const autoCount = backups.length - manualCount;
+            const visibleBackups =
+              backupFilter === 'all'
+                ? backups
+                : backups.filter((b) => classifyBackup(b).kind === backupFilter);
+
+            return (
           <Card className="space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-emerald-400" />
                 <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
                   Existing Backups ({backups.length})
                 </h2>
               </div>
+              <div className="flex items-center gap-1.5 text-[11px]">
+                {(
+                  [
+                    { id: 'all', label: `All (${backups.length})` },
+                    { id: 'manual', label: `Manual (${manualCount})` },
+                    { id: 'auto', label: `Auto / Migration (${autoCount})` },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setBackupFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-lg border transition ${
+                      backupFilter === f.id
+                        ? 'border-brand bg-brand-subtle text-text-primary font-medium'
+                        : 'border-border bg-canvas-subtle text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {backups.length === 0 ? (
-              <p className="text-xs text-text-muted py-4 text-center">No backups recorded yet.</p>
+            <p className="text-[11px] text-text-muted">
+              Only <span className="font-mono text-text-primary">zezedit.db</span> is used while running. Automatic{' '}
+              <span className="font-mono">pre_migration_*</span> snapshots are safety copies saved during database upgrades.
+            </p>
+
+            {visibleBackups.length === 0 ? (
+              <p className="text-xs text-text-muted py-4 text-center">No backups match the selected filter.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-border text-text-muted text-[10px] uppercase">
                       <th className="py-2 px-3">Filename</th>
+                      <th className="py-2 px-3">Type</th>
                       <th className="py-2 px-3">Size</th>
                       <th className="py-2 px-3">Created</th>
                       <th className="py-2 px-3">Integrity</th>
@@ -1728,13 +1826,15 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {backups.map((b) => (
+                    {visibleBackups.map((b) => {
+                      const info = classifyBackup(b);
+                      return (
                       <tr key={b.backup_filename} className="hover:bg-canvas-subtle/50 transition">
                         <td className="py-2 px-3 font-mono text-text-primary text-[11px] truncate max-w-xs">
                           {b.backup_filename}
-                          {b.is_safety_snapshot && (
-                            <span className="ml-2 text-[10px] text-amber-400 font-sans font-normal">(Safety)</span>
-                          )}
+                        </td>
+                        <td className="py-2 px-3">
+                          <Badge variant={info.variant}>{info.label}</Badge>
                         </td>
                         <td className="py-2 px-3 font-mono text-text-muted">{formatBytes(b.file_size_bytes)}</td>
                         <td className="py-2 px-3 text-text-muted">{new Date(b.created_at).toLocaleString()}</td>
@@ -1755,62 +1855,22 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                           </Button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </Card>
+            );
+          })()}
         </div>
       )}
 
       {/* TAB CONTENT 5: AI PROVIDERS */}
       {activeTab === 'providers' && (
         <div className="space-y-6">
-          <Card className="space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-2.5">
-              <div className="flex items-center gap-2">
-                <Server className="w-4 h-4 text-indigo-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
-                  Local AI Provider Status
-                </h2>
-              </div>
-              {health && (
-                <Badge variant={health.ollama.reachable ? 'success' : 'default'}>
-                  {health.ollama.reachable ? 'Ollama Reachable' : 'Offline'}
-                </Badge>
-              )}
-            </div>
-
-            <div className="text-xs text-text-secondary space-y-3">
-              <div>
-                <span className="text-text-muted block text-[10px] uppercase">Ollama Endpoint</span>
-                <span className="font-mono text-text-primary">
-                  {settings?.ai_provider_config?.ollama_base_url || 'http://127.0.0.1:11434'}
-                </span>
-              </div>
-
-              <div>
-                <span className="text-text-muted block text-[10px] uppercase">Installed Ollama Models</span>
-                <span className="font-mono text-text-primary">
-                  {health?.ollama?.installed_models?.join(', ') || 'None detected'}
-                </span>
-              </div>
-
-              <div>
-                <span className="text-text-muted block text-[10px] uppercase">Active Vision Model</span>
-                <span className="font-mono text-brand">
-                  {settings?.model_preferences?.default_vision_model || 'qwen3-vl:4b-instruct'}
-                </span>
-              </div>
-
-              <div className="p-3 bg-canvas-subtle rounded-xl border border-border text-[11px] text-text-muted space-y-1">
-                <p>Speech Recognition Engine: Faster-Whisper CPU (16kHz mono PCM).</p>
-                <p>Multimodal Vision: Bounded frames via FFmpeg seeking to protect RAM.</p>
-                <p>Secrets Protection: All API keys and environment variables are strictly masked in logs and client DTOs.</p>
-              </div>
-            </div>
-          </Card>
+          <AIProviderManager />
         </div>
       )}
 

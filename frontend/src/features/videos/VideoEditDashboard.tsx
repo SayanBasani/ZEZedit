@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatBinaryBytes } from '../../utils/formatters';
 import {
   Activity,
   AlertCircle,
@@ -41,7 +42,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import { GenerateShortModal, GenerateShortsModalConfig } from './GenerateShortModal';
-import { SocialPublishModal } from '../social';
+import { BulkArchivePublishModal, SocialPublishModal } from '../social';
 import { TimelineEditor } from '../timeline/TimelineEditor';
 import {
   addCandidateToTimeline,
@@ -237,6 +238,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [isBulkDeleteVideoModalOpen, setIsBulkDeleteVideoModalOpen] = useState(false);
   const [activePublishVideo, setActivePublishVideo] = useState<ExportItem | null>(null);
+  const [isBulkPublishModalOpen, setIsBulkPublishModalOpen] = useState(false);
   const [exportDeletionPreview, setExportDeletionPreview] = useState<ExportDeletionPreviewResponse | null>(null);
   const [isPreviewingExports, setIsPreviewingExports] = useState(false);
 
@@ -337,48 +339,58 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   }, [assetId, asset?.project_id, projectId]);
 
   const hadActiveJobRef = useRef(false);
+  const [hasActiveVideoWork, setHasActiveVideoWork] = useState(false);
 
-  // Poll for Active Jobs & Analysis Telemetry (Progress Bar Telemetry) & Live Video Exports
-  useEffect(() => {
-    let timer: any;
-    const pollJobs = async () => {
-      try {
-        const effPid = asset?.project_id || projectId || 'default';
-        const [jobsRes, runsRes, exportsRes] = await Promise.all([
-          fetchJobs({ mediaAssetId: assetId }).catch(() => ({ items: [] })),
-          fetchAnalysisRuns(effPid, assetId).catch(() => []),
-          (fetchProjectExports ? fetchProjectExports(effPid, undefined, assetId) : Promise.resolve({ items: [], count: 0 })).catch(() => ({ items: [], count: 0 })),
-        ]);
-        const items = jobsRes.items || [];
-        setVideoJobs(items);
-        if (runsRes && runsRes.length > 0) {
-          setAnalysisRuns(runsRes);
-        }
-        if (exportsRes && Array.isArray(exportsRes.items)) {
-          setRenderedVideos(exportsRes.items);
-        }
-
-        const runningJob = items.find((j: JobItem) => j.status === 'running' && j.media_asset_id === assetId);
-        const queuedJob = items.find((j: JobItem) => j.status === 'queued' && j.media_asset_id === assetId);
-        const hasActiveJob = Boolean(runningJob || queuedJob);
-        setActiveJob(runningJob || queuedJob || null);
-
-        // Terminal state detection: trigger immediate reload upon job completion/failure
-        if (hadActiveJobRef.current && !hasActiveJob) {
-          void loadIntelligenceData();
-        } else if (runningJob || (runsRes[0] && runsRes[0].status === 'running')) {
-          void loadIntelligenceData();
-        }
-        hadActiveJobRef.current = hasActiveJob;
-      } catch (err) {
-        // silent
+  const pollJobs = useCallback(async () => {
+    try {
+      const effPid = asset?.project_id || projectId || 'default';
+      const [jobsRes, runsRes, exportsRes] = await Promise.all([
+        fetchJobs({ mediaAssetId: assetId }).catch(() => ({ items: [] })),
+        fetchAnalysisRuns(effPid, assetId).catch(() => []),
+        (fetchProjectExports ? fetchProjectExports(effPid, undefined, assetId) : Promise.resolve({ items: [], count: 0 })).catch(() => ({ items: [], count: 0 })),
+      ]);
+      const items = jobsRes.items || [];
+      setVideoJobs(items);
+      if (runsRes && runsRes.length > 0) {
+        setAnalysisRuns(runsRes);
       }
-    };
+      if (exportsRes && Array.isArray(exportsRes.items)) {
+        setRenderedVideos(exportsRes.items);
+      }
 
-    void pollJobs();
-    timer = setInterval(pollJobs, 1500);
-    return () => clearInterval(timer);
+      const runningJob = items.find((j: JobItem) => j.status === 'running' && j.media_asset_id === assetId);
+      const queuedJob = items.find((j: JobItem) => j.status === 'queued' && j.media_asset_id === assetId);
+      const activeRun = (runsRes || []).find((r: any) => r.status === 'running' || r.status === 'pending');
+      const hasActiveJob = Boolean(runningJob || queuedJob || activeRun);
+      setActiveJob(runningJob || queuedJob || null);
+      setHasActiveVideoWork(hasActiveJob);
+
+      // Terminal state detection: trigger immediate reload upon job completion/failure
+      if (hadActiveJobRef.current && !hasActiveJob) {
+        void loadIntelligenceData();
+      } else if (runningJob || (runsRes[0] && runsRes[0].status === 'running')) {
+        void loadIntelligenceData();
+      }
+      hadActiveJobRef.current = hasActiveJob;
+    } catch (err) {
+      // silent
+    }
   }, [assetId, asset?.project_id, projectId, loadIntelligenceData]);
+
+  // Initial fetch on mount / asset switch
+  useEffect(() => {
+    void pollJobs();
+  }, [pollJobs]);
+
+  // Poll only while active work exists and browser tab is visible
+  useEffect(() => {
+    if (!hasActiveVideoWork) return;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void pollJobs();
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [hasActiveVideoWork, pollJobs]);
 
   useEffect(() => {
     void loadAssetDetails();
@@ -566,6 +578,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         novelty_mode: config.noveltyMode as any,
         min_duration: config.minDurationSec,
         max_duration: config.maxDurationSec,
+        edit_mode: config.editMode || 'single',
+        artistic_style: config.artisticStyle || 'natural',
         run_synchronously: true,
         auto_render: false,
       };
@@ -970,13 +984,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const formatBytes = (bytes?: number | null) => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-  };
+  const formatBytes = (bytes?: number | null) => formatBinaryBytes(bytes, 1);
 
   const videoTitle = (asset?.metadata?.title as string) || asset?.original_filename || 'Video';
 
@@ -1826,7 +1834,11 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                           )}
 
                           <div className="flex items-center justify-between text-[11px] text-text-muted font-mono pt-1">
-                            <span>Cut: {formatSeconds(cand.start_time)} → {formatSeconds(cand.end_time)}</span>
+                            <span>
+                              {(cand.montage_segments?.length || cand.ai_explanation?.montage_segments?.length || 0) >= 2
+                                ? `Master Edit (${cand.montage_segments?.length || cand.ai_explanation?.montage_segments?.length} cuts · ${cand.duration.toFixed(1)}s)`
+                                : `Cut: ${formatSeconds(cand.start_time)} → ${formatSeconds(cand.end_time)}`}
+                            </span>
                             <span className="capitalize">{cand.category || 'Highlight'}</span>
                           </div>
                         </div>
@@ -2114,7 +2126,16 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 </div>
 
                 {selectedVideoIds.size > 0 && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setIsBulkPublishModalOpen(true)}
+                      className="text-xs text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10"
+                      leftIcon={<Share2 className="w-3.5 h-3.5" />}
+                    >
+                      Share / Publish ({selectedVideoIds.size})
+                    </Button>
                     <button
                       type="button"
                       onClick={() => setSelectedVideoIds(new Set())}
@@ -3538,12 +3559,27 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
       {/* Social Publishing Modal (gated by ZEZEDIT_SOCIAL_PUBLISHING_ENABLED) */}
       {socialPublishingEnabled && (
-        <SocialPublishModal
-          isOpen={!!activePublishVideo}
-          onClose={() => setActivePublishVideo(null)}
-          projectId={asset?.project_id || projectId || 'default'}
-          video={activePublishVideo}
-        />
+        <>
+          <SocialPublishModal
+            isOpen={!!activePublishVideo}
+            onClose={() => setActivePublishVideo(null)}
+            projectId={asset?.project_id || projectId || 'default'}
+            video={activePublishVideo}
+          />
+          <BulkArchivePublishModal
+            isOpen={isBulkPublishModalOpen}
+            onClose={() => setIsBulkPublishModalOpen(false)}
+            videos={renderedVideos
+              .filter((v) => selectedVideoIds.has(v.id) && v.status === 'completed')
+              .map((v) => ({
+                id: v.id,
+                project_id: v.project_id || asset?.project_id || projectId || 'default',
+                title: v.title,
+                duration_seconds: v.duration_seconds,
+                aspect_ratio: v.target_aspect_ratio,
+              }))}
+          />
+        </>
       )}
     </div>
   );

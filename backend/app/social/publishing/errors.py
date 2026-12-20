@@ -42,6 +42,9 @@ class PublishingPlatformError(Exception):
         platform_error_code: Optional[str] = None,
         remote_session_id: Optional[str] = None,
         remote_media_id: Optional[str] = None,
+        retry_after_seconds: Optional[float] = None,
+        api_operation: Optional[str] = None,
+        quota_reset_required: bool = False,
     ) -> None:
         super().__init__(message)
         self.category = category
@@ -51,3 +54,6 @@ class PublishingPlatformError(Exception):
         self.platform_error_code = platform_error_code
         self.remote_session_id = remote_session_id
         self.remote_media_id = remote_media_id
+        self.retry_after_seconds = retry_after_seconds
+        self.api_operation = api_operation
+        self.quota_reset_required = quota_reset_required

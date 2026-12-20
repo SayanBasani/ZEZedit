@@ -6,11 +6,14 @@ References (verified 2026-11-25):
 - https://developers.google.com/youtube/data/guides/implementation/videos
 """
 
+from datetime import datetime, timezone
 import re
 import time
 from typing import Optional, Tuple
 
 import httpx
+
+from app.core.errors import ValidationError
 
 from app.social.metadata.validators import (
     compute_youtube_tags_serialized_length,
@@ -33,6 +36,52 @@ YOUTUBE_VIDEOS_LIST_URL = "https://www.googleapis.com/youtube/v3/videos"
 YOUTUBE_REQUIRED_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 ALLOWED_PRIVACY_VALUES = {"public", "unlisted", "private"}
 _RANGE_RE = re.compile(r"bytes=0-(\d+)")
+
+
+def validate_and_normalize_publish_at(
+    raw_publish_at: Optional[str],
+    *,
+    now_utc: Optional[datetime] = None,
+) -> Optional[str]:
+    """Validate an ISO-8601 timezone-aware future timestamp and normalize to UTC (`YYYY-MM-DDTHH:MM:SSZ`)."""
+    if raw_publish_at is None or not str(raw_publish_at).strip():
+        return None
+    text = str(raw_publish_at).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ValidationError(
+            f"Invalid scheduled timestamp '{raw_publish_at}'. Provide an ISO-8601 date/time with timezone offset."
+        ) from exc
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValidationError(
+            "Scheduled timestamp must include an explicit timezone offset or 'Z' (naive timestamps are rejected)."
+        )
+    dt_utc = dt.astimezone(timezone.utc)
+    ref_now = now_utc.astimezone(timezone.utc) if now_utc else datetime.now(timezone.utc)
+    if dt_utc <= ref_now:
+        raise ValidationError(
+            "Scheduled publication time must be strictly in the future."
+        )
+    return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def validate_schedule_transition(
+    *,
+    existing_status: Optional[str],
+    existing_remote_id: Optional[str],
+    publish_at: Optional[str],
+) -> None:
+    """Reject unsupported scheduling transitions on already-uploaded or published YouTube videos."""
+    if not publish_at:
+        return
+    if existing_remote_id or existing_status == "published":
+        raise ValidationError(
+            "Cannot schedule an already-uploaded or published YouTube video via videos.insert. "
+            "Schedule future videos during initial private upload."
+        )
 
 
 class YouTubePublishingConnector(PublishingConnector):
@@ -118,6 +167,25 @@ class YouTubePublishingConnector(PublishingConnector):
                 retry_strategy="permanent_failure",
             )
 
+        raw_publish_at = ctx.publish_at or ctx.metadata.get("publish_at")
+        if raw_publish_at:
+            try:
+                validate_and_normalize_publish_at(str(raw_publish_at))
+            except ValidationError as exc:
+                raise PublishingPlatformError(
+                    category="invalid_metadata",
+                    code="YT_INVALID_PUBLISH_AT",
+                    message=str(exc),
+                    retry_strategy="permanent_failure",
+                ) from exc
+            if ctx.privacy_status != "private":
+                raise PublishingPlatformError(
+                    category="invalid_metadata",
+                    code="YT_SCHEDULE_REQUIRES_PRIVATE",
+                    message="YouTube scheduled publishing (publishAt) requires privacyStatus to be 'private' during upload.",
+                    retry_strategy="permanent_failure",
+                )
+
     def init_upload(self, ctx: PublishContext) -> str:
         if ctx.remote_session_id:
             return ctx.remote_session_id
@@ -156,6 +224,11 @@ class YouTubePublishingConnector(PublishingConnector):
             "embeddable": embeddable,
             "license": yt_license,
         }
+        raw_publish_at = ctx.publish_at or ctx.metadata.get("publish_at")
+        if raw_publish_at:
+            normalized_pa = validate_and_normalize_publish_at(str(raw_publish_at))
+            if normalized_pa:
+                status_obj["publishAt"] = normalized_pa
         if ctx.metadata.get("contains_synthetic_media") is not None:
             status_obj["containsSyntheticMedia"] = bool(ctx.metadata.get("contains_synthetic_media"))
 
@@ -191,7 +264,13 @@ class YouTubePublishingConnector(PublishingConnector):
             self._close_if_owned(client)
 
         if resp.status_code not in (200, 201):
-            raise classify_http_failure(platform="youtube", status_code=resp.status_code, body_text=resp.text)
+            raise classify_http_failure(
+                platform="youtube",
+                status_code=resp.status_code,
+                body_text=resp.text,
+                headers=resp.headers,
+                api_operation="videos.insert (resumable init)",
+            )
 
         location = resp.headers.get("Location") or resp.headers.get("location")
         if not location:
@@ -479,8 +558,10 @@ class YouTubePublishingConnector(PublishingConnector):
                 if proc_status == "succeeded" or upload_status == "processed":
                     actual_privacy = str(status_obj.get("privacyStatus") or "").lower() or None
                     privacy_mismatch = bool(actual_privacy and actual_privacy != ctx.privacy_status)
+                    remote_publish_at = status_obj.get("publishAt") or ctx.publish_at or ctx.metadata.get("publish_at")
+                    final_status = "scheduled" if (remote_publish_at and actual_privacy != "public") else "published"
                     return PublishExecutionResult(
-                        status="published",
+                        status=final_status,
                         remote_session_id=session_id,
                         remote_media_id=media_id,
                         remote_publication_id=media_id,
@@ -488,6 +569,7 @@ class YouTubePublishingConnector(PublishingConnector):
                         processing_state="succeeded",
                         actual_privacy_status=actual_privacy,
                         privacy_mismatch=privacy_mismatch,
+                        publish_at=str(remote_publish_at) if remote_publish_at else None,
                     )
                 if proc_status in ("failed", "terminated") or upload_status in ("failed", "rejected"):
                     reason = proc.get("processingFailureReason") or status_obj.get("rejectionReason") or proc_status
@@ -581,10 +663,13 @@ class YouTubePublishingConnector(PublishingConnector):
             else:
                 remote_proc = "processing"
 
+            remote_publish_at = st.get("publishAt")
             if upload_status_raw == "rejected":
                 remote_pub = "rejected"
             elif upload_status_raw == "deleted":
                 remote_pub = "deleted"
+            elif remote_publish_at and privacy_raw == "private" and (remote_proc == "processed" or upload_status_raw == "processed"):
+                remote_pub = "scheduled"
             elif remote_proc == "processed" or upload_status_raw == "processed":
                 remote_pub = "published"
             elif upload_status_raw in ("uploaded",):
@@ -610,6 +695,7 @@ class YouTubePublishingConnector(PublishingConnector):
                     "processingStatus": proc_status_raw,
                     "uploadStatus": upload_status_raw,
                     "privacyStatus": privacy_raw,
+                    "publishAt": remote_publish_at,
                 },
             )
         except Exception as exc:

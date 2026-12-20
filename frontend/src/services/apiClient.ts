@@ -1,4 +1,5 @@
 import { ApiErrorEnvelope, HealthResponse, SystemInfoResponse } from '../types/health';
+import { formatBinaryBytes } from '../utils/formatters';
 import {
   AnalysisRunItem,
   AudioAnalysisItem,
@@ -155,11 +156,18 @@ async function request<T>(endpoint: string, options?: RequestInit, timeoutMs = 1
       let message = `${response.status} ${response.statusText}`;
       let requestId: string | null = null;
       try {
-        const body = (await response.json()) as Partial<ApiErrorEnvelope>;
+        const body = (await response.json()) as Partial<ApiErrorEnvelope> & {
+          detail?: string | { code?: string; message?: string };
+        };
         if (body.error) {
           code = body.error.code || code;
           message = body.error.message || message;
           requestId = body.error.request_id || null;
+        } else if (typeof body.detail === 'string' && body.detail.trim()) {
+          message = body.detail;
+        } else if (body.detail && typeof body.detail === 'object') {
+          code = body.detail.code || code;
+          message = body.detail.message || message;
         }
       } catch {
         // Fallback
@@ -332,14 +340,7 @@ export function isUploadRetryable(status: number | null, code?: string | null): 
 }
 
 export function formatBytes(bytes: number | null | undefined, decimals = 1): string {
-  if (bytes === null || bytes === undefined || isNaN(bytes) || bytes <= 0) return '0 B';
-  const k = 1024;
-  const dm = decimals < 0 ? 0 : decimals;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  if (i < 0) return '0 B';
-  const idx = Math.min(i, sizes.length - 1);
-  return `${parseFloat((bytes / Math.pow(k, idx)).toFixed(dm))} ${sizes[idx]}`;
+  return formatBinaryBytes(bytes, decimals, true);
 }
 
 export async function uploadMediaFile(
@@ -3711,6 +3712,322 @@ export function importCredentialsFromEnv(
 export function fetchConfigurationGuides(): Promise<import('../types/social').SetupGuideSection[]> {
   return request<import('../types/social').SetupGuideSection[]>('/social/configuration/guides');
 }
+
+// Phase 1: ZEZ Setup & Dependency Diagnostics
+export function fetchSetupDiagnostics(): Promise<import('../types/setup').SetupDiagnosticsResponse> {
+  return request<import('../types/setup').SetupDiagnosticsResponse>('/setup/diagnostics');
+}
+
+export function fetchSetupDependencies(profile?: string): Promise<import('../types/setup').DependencyCheckItem[]> {
+  const qs = profile ? `?profile=${encodeURIComponent(profile)}` : '';
+  return request<import('../types/setup').DependencyCheckItem[]>(`/setup/dependencies${qs}`);
+}
+
+export function fetchManagedEnvironments(): Promise<import('../types/setup').ManagedEnvironmentStatus[]> {
+  return request<import('../types/setup').ManagedEnvironmentStatus[]>('/setup/environments');
+}
+
+export function fetchSetupProfiles(): Promise<import('../types/setup').SetupProfileSummary[]> {
+  return request<import('../types/setup').SetupProfileSummary[]>('/setup/profiles');
+}
+
+// Phase 5: ZEZ Publish Bulk Scheduling
+export function validateBulkSchedule(
+  items: import('../types/social').BulkScheduleItemInput[]
+): Promise<import('../types/social').BulkBatchValidateResponse> {
+  return request<import('../types/social').BulkBatchValidateResponse>(
+    '/social/publishing/bulk/validate',
+    { method: 'POST', body: JSON.stringify({ items }) }
+  );
+}
+
+export interface YouTubeDailyQuotaStatus {
+  daily_upload_cap: number;
+  units_per_upload: number;
+  daily_quota_units: number;
+  used_today: number;
+  remaining_today: number;
+  used_units: number;
+  remaining_units: number;
+  window_start_utc: string;
+  next_reset_utc: string;
+}
+
+export function fetchYouTubeDailyQuota(): Promise<YouTubeDailyQuotaStatus> {
+  return request<YouTubeDailyQuotaStatus>('/social/publishing/youtube-quota');
+}
+
+export function createBulkBatch(
+  payload: import('../types/social').BulkBatchCreateRequest
+): Promise<import('../types/social').PublicationBatchResponse> {
+  return request<import('../types/social').PublicationBatchResponse>(
+    '/social/publishing/bulk/batches',
+    { method: 'POST', body: JSON.stringify(payload) }
+  );
+}
+
+export function listBulkBatches(
+  limit = 25
+): Promise<import('../types/social').PublicationBatchResponse[]> {
+  return request<import('../types/social').PublicationBatchResponse[]>(
+    `/social/publishing/bulk/batches?limit=${limit}`
+  );
+}
+
+export function fetchBulkBatch(
+  batchId: string
+): Promise<import('../types/social').PublicationBatchResponse> {
+  return request<import('../types/social').PublicationBatchResponse>(
+    `/social/publishing/bulk/batches/${batchId}`
+  );
+}
+
+export function pauseBulkBatch(
+  batchId: string
+): Promise<import('../types/social').PublicationBatchResponse> {
+  return request<import('../types/social').PublicationBatchResponse>(
+    `/social/publishing/bulk/batches/${batchId}/pause`,
+    { method: 'POST' }
+  );
+}
+
+export function resumeBulkBatch(
+  batchId: string
+): Promise<import('../types/social').PublicationBatchResponse> {
+  return request<import('../types/social').PublicationBatchResponse>(
+    `/social/publishing/bulk/batches/${batchId}/resume`,
+    { method: 'POST' }
+  );
+}
+
+export function reorderBulkBatch(
+  batchId: string,
+  orderedJobIds: string[]
+): Promise<import('../types/social').PublicationBatchResponse> {
+  return request<import('../types/social').PublicationBatchResponse>(
+    `/social/publishing/bulk/batches/${batchId}/reorder`,
+    { method: 'POST', body: JSON.stringify({ ordered_job_ids: orderedJobIds }) }
+  );
+}
+
+export function pauseBulkJob(
+  jobId: string
+): Promise<import('../types/social').ScheduledPublicationResponse> {
+  return request<import('../types/social').ScheduledPublicationResponse>(
+    `/social/publishing/bulk/jobs/${jobId}/pause`,
+    { method: 'POST' }
+  );
+}
+
+export function resumeBulkJob(
+  jobId: string
+): Promise<import('../types/social').ScheduledPublicationResponse> {
+  return request<import('../types/social').ScheduledPublicationResponse>(
+    `/social/publishing/bulk/jobs/${jobId}/resume`,
+    { method: 'POST' }
+  );
+}
+
+export function cancelBulkJob(
+  jobId: string
+): Promise<import('../types/social').ScheduledPublicationResponse> {
+  return request<import('../types/social').ScheduledPublicationResponse>(
+    `/social/publishing/bulk/jobs/${jobId}/cancel`,
+    { method: 'POST' }
+  );
+}
+
+export function rescheduleBulkJob(
+  jobId: string,
+  scheduledAt: string,
+  timezone: string
+): Promise<import('../types/social').ScheduledPublicationResponse> {
+  return request<import('../types/social').ScheduledPublicationResponse>(
+    `/social/publishing/bulk/jobs/${jobId}/reschedule`,
+    { method: 'POST', body: JSON.stringify({ scheduled_at: scheduledAt, timezone }) }
+  );
+}
+
+export function recoverOverdueBulkJob(
+  jobId: string,
+  action: 'publish_now' | 'reschedule' | 'cancel',
+  scheduledAt?: string,
+  timezone = 'UTC'
+): Promise<import('../types/social').ScheduledPublicationResponse> {
+  return request<import('../types/social').ScheduledPublicationResponse>(
+    `/social/publishing/bulk/jobs/${jobId}/recover-overdue`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ action, scheduled_at: scheduledAt, timezone }),
+    }
+  );
+}
+
+export function retryBulkJob(
+  jobId: string
+): Promise<import('../types/social').ScheduledPublicationResponse> {
+  return request<import('../types/social').ScheduledPublicationResponse>(
+    `/social/publishing/bulk/jobs/${jobId}/retry`,
+    { method: 'POST' }
+  );
+}
+
+// Phase 8: ZEZ Voice Studio
+export function fetchVoiceProviders(): Promise<import('../types/voiceStudio').VoiceProviderInfo[]> {
+  return request<import('../types/voiceStudio').VoiceProviderInfo[]>('/voice-studio/providers');
+}
+
+export function fetchVoiceProfiles(
+  projectId?: string
+): Promise<import('../types/voiceStudio').VoiceProfileResponse[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  return request<import('../types/voiceStudio').VoiceProfileResponse[]>(`/voice-studio/profiles${qs}`);
+}
+
+export function inspectVoiceAudio(
+  projectId: string,
+  sourceAssetId: string
+): Promise<import('../types/voiceStudio').AudioInspectionResponse> {
+  return request<import('../types/voiceStudio').AudioInspectionResponse>('/voice-studio/inspect', {
+    method: 'POST',
+    body: JSON.stringify({ project_id: projectId, source_asset_id: sourceAssetId }),
+  });
+}
+
+export function runVoicePreflight(
+  payload: import('../types/voiceStudio').VoicePreflightRequest
+): Promise<import('../types/voiceStudio').VoicePreflightResponse> {
+  return request<import('../types/voiceStudio').VoicePreflightResponse>('/voice-studio/preflight', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createVoiceJob(
+  payload: import('../types/voiceStudio').VoiceJobCreateRequest
+): Promise<import('../types/voiceStudio').VoiceJobResponse> {
+  return request<import('../types/voiceStudio').VoiceJobResponse>('/voice-studio/jobs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchVoiceJobs(
+  projectId?: string
+): Promise<import('../types/voiceStudio').VoiceJobResponse[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  return request<import('../types/voiceStudio').VoiceJobResponse[]>(`/voice-studio/jobs${qs}`);
+}
+
+export function cancelVoiceJob(
+  jobId: string
+): Promise<import('../types/voiceStudio').VoiceJobResponse> {
+  return request<import('../types/voiceStudio').VoiceJobResponse>(`/voice-studio/jobs/${jobId}/cancel`, {
+    method: 'POST',
+  });
+}
+
+// --- Phase 10: Unified Canonical Metadata & Bulk Quality APIs ---
+
+export function fetchUnifiedMetadata(
+  exportId: string,
+  projectId?: string
+): Promise<any> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  return request<any>(`/social/metadata/${exportId}/unified${qs}`);
+}
+
+export function updateSharedMetadata(
+  exportId: string,
+  projectId: string,
+  shared: Record<string, any>
+): Promise<any> {
+  return request<any>(`/social/metadata/${exportId}/shared`, {
+    method: 'PUT',
+    body: JSON.stringify({ project_id: projectId, shared }),
+  });
+}
+
+export function bulkGenerateSocialMetadata(payload: {
+  items: Array<{ project_id: string; export_id: string }>;
+  platforms: Array<'youtube' | 'facebook' | 'instagram'>;
+  topic?: string;
+  publishing_context?: string;
+  metadata_language?: string;
+  force_overwrite?: boolean;
+}): Promise<any> {
+  return request<any>(
+    '/social/metadata/bulk-generate',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    60000
+  );
+}
+
+export function bulkValidateSocialMetadata(payload: {
+  items: Array<{
+    export_id: string;
+    platform: 'youtube' | 'facebook' | 'instagram';
+    metadata: Record<string, any>;
+  }>;
+}): Promise<any> {
+  return request<any>('/social/metadata/bulk-validate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// --- Phase 15: Adaptive Hardware Capabilities & Resource Profile ---
+
+export function fetchHardwareCapabilities(
+  verifyFilters = true
+): Promise<import('../types/setup').HardwareCapabilitiesResponse> {
+  return request<import('../types/setup').HardwareCapabilitiesResponse>(
+    `/setup/capabilities?verify_filters=${verifyFilters ? 'true' : 'false'}`
+  );
+}
+
+export function updateResourceProfile(payload: {
+  profile: 'auto' | 'lite' | 'balanced' | 'performance' | 'custom';
+  max_concurrent_jobs?: number;
+  max_resolution_height?: number;
+  prefer_hardware_encoder?: boolean;
+  allow_gpu_inference?: boolean;
+}): Promise<import('../types/setup').AdaptiveResourceLimits> {
+  return request<import('../types/setup').AdaptiveResourceLimits>('/setup/resource-profile', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+// --- Phase 16: Independent Per-Field Metadata Generation ---
+
+export function generateIndependentMetadataFields(payload: {
+  project_id: string;
+  export_id: string;
+  platform?: 'youtube' | 'facebook' | 'instagram';
+  requested_fields: Array<'title' | 'description' | 'tags' | 'thumbnail'>;
+  topic?: string;
+  tone?: string;
+  audience?: string;
+  publishing_context?: string;
+  metadata_language?: string;
+  manual_values?: Record<string, any>;
+  locked_fields?: string[];
+  overwrite_manual?: boolean;
+}): Promise<any> {
+  return request<any>(
+    '/social/metadata/generate-fields',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    30000
+  );
+}
+
 
 
 

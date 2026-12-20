@@ -13,6 +13,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Skeleton } from '../../components/ui/States';
 import { JobItem, MediaAssetItem, ProjectItem } from '../../types/projects';
+import { formatBinaryBytes } from '../../utils/formatters';
 
 export interface DashboardViewProps {
   projects: ProjectItem[];
@@ -53,13 +54,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const formatBytes = (bytes?: number | null) => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-  };
+  const formatBytes = (bytes?: number | null) => formatBinaryBytes(bytes, 1);
 
   return (
     <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 select-none">

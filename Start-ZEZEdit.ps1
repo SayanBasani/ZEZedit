@@ -145,8 +145,11 @@ if ($conn) {
     $cim = if ($owningPid) { Get-CimInstance Win32_Process -Filter "ProcessId = $owningPid" -ErrorAction SilentlyContinue } else { $null }
     $cmd = if ($cim) { $cim.CommandLine } else { "" }
 
-    # Check if existing listener belongs to this ZEZEdit installation
-    $isZezEdit = ($cmd -like "*app.main:app*")
+    $exe = if ($cim -and $cim.ExecutablePath) { [string]$cim.ExecutablePath } elseif ($p -and $p.Path) { [string]$p.Path } else { "" }
+    $normRoot = $root.TrimEnd("\").ToLowerInvariant()
+
+    # Check if existing listener belongs to THIS ZEZEdit installation
+    $isZezEdit = ($cmd -like "*app.main:app*") -and (($exe.ToLowerInvariant().StartsWith($normRoot + "\")) -or ($cmd.ToLowerInvariant().Contains($normRoot)))
 
     # Also probe health endpoint to confirm responsiveness
     $probe = Get-ZezEditHealth -Url $healthUrl -TimeoutSec 5
@@ -273,6 +276,9 @@ if ($failedStatus) {
     if (Test-Path $stderrLog) {
         Get-Content $stderrLog -Tail 15
     }
+    & taskkill /PID $spawnedPid /T /F >$null 2>&1
+    Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $procMetaFile -Force -ErrorAction SilentlyContinue
     exit 1
 }
 
@@ -297,5 +303,8 @@ if ($ready) {
         Write-Host "Recent error output:" -ForegroundColor Yellow
         Get-Content $stderrLog -Tail 15
     }
+    & taskkill /PID $spawnedPid /T /F >$null 2>&1
+    Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $procMetaFile -Force -ErrorAction SilentlyContinue
     exit 1
 }

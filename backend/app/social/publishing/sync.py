@@ -198,6 +198,7 @@ class PublishStatusSynchronizer:
                     f"Privacy mismatch: requested '{job.privacy_status}', "
                     f"but YouTube reported '{sync_res.visibility_status}'."
                 )
+                sync_res.requires_reconciliation = True
 
             # Persist 4D status dimensions
             self.repo.update_job_sync_status(
@@ -213,12 +214,13 @@ class PublishStatusSynchronizer:
             )
 
             # Lifecycle transitions based on remote ground truth
-            if sync_res.remote_publication_status == "published":
-                if job.status in ("processing", "publishing", "outcome_unknown", "uploading"):
+            if sync_res.remote_publication_status in ("published", "scheduled"):
+                target_job_status = "scheduled" if sync_res.remote_publication_status == "scheduled" else "published"
+                if job.status in ("processing", "publishing", "outcome_unknown", "uploading", "scheduled") and job.status != target_job_status:
                     self.repo.update_job_progress(
                         job_id=job.id,
-                        status="published",
-                        current_stage="completed",
+                        status=target_job_status,  # type: ignore[arg-type]
+                        current_stage=target_job_status,
                         published_url=sync_res.published_url,
                         release_claim=True,
                         mark_completed=True,
