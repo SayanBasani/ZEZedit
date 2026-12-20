@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +33,20 @@ class Settings(BaseSettings):
 
     storage_root: Path = Field(default_factory=lambda: PROJECT_ROOT / "storage")
     frontend_dist_dir: Path = Field(default_factory=lambda: PROJECT_ROOT / "frontend" / "dist")
+
+    @field_validator("storage_root", mode="before")
+    @classmethod
+    def _resolve_storage_root(cls, value: object) -> Path:
+        """Resolve empty or relative storage roots against PROJECT_ROOT for folder isolation."""
+        if value is None:
+            return PROJECT_ROOT / "storage"
+        text = str(value).strip()
+        if not text:
+            return PROJECT_ROOT / "storage"
+        candidate = Path(text)
+        if not candidate.is_absolute():
+            return (PROJECT_ROOT / candidate).resolve()
+        return candidate
 
     ffmpeg_path: str = ""
     ffprobe_path: str = ""

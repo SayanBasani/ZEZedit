@@ -136,10 +136,36 @@ function Get-ZezEditHealth {
     }
 }
 
-$healthUrl = "http://${HostAddress}:${Port}/health"
-$conn = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { ($_.RemotePort -eq 0 -or $_.State -eq 'Listen') -and $_.OwningProcess -gt 0 }
+$tempDir = Join-Path $root "storage\temp"
+$logsDir = Join-Path $root "storage\logs"
+if (-not (Test-Path $tempDir)) { New-Item -ItemType Directory -Path $tempDir -Force | Out-Null }
+if (-not (Test-Path $logsDir)) { New-Item -ItemType Directory -Path $logsDir -Force | Out-Null }
 
-if ($conn) {
+$pidFile = Join-Path $tempDir "zezedit.pid"
+$procMetaFile = Join-Path $tempDir "zezedit_process.json"
+$portExplicit = $PSBoundParameters.ContainsKey("Port")
+
+if (-not $portExplicit -and (Test-Path $procMetaFile)) {
+    try {
+        $existingMeta = Get-Content $procMetaFile -Raw | ConvertFrom-Json
+        if ($existingMeta.project_root -and ($existingMeta.project_root.TrimEnd("\").ToLowerInvariant() -eq $root.TrimEnd("\").ToLowerInvariant()) -and $existingMeta.port) {
+            $existingProc = Get-Process -Id ([int]$existingMeta.pid) -ErrorAction SilentlyContinue
+            if ($existingProc) {
+                $Port = [int]$existingMeta.port
+            }
+        }
+    } catch {}
+}
+
+function Get-ListeningConn {
+    param([int]$CheckPort)
+    return Get-NetTCPConnection -LocalPort $CheckPort -ErrorAction SilentlyContinue | Where-Object { ($_.RemotePort -eq 0 -or $_.State -eq 'Listen') -and $_.OwningProcess -gt 0 }
+}
+
+$healthUrl = "http://${HostAddress}:${Port}/health"
+$conn = @(Get-ListeningConn -CheckPort $Port)
+
+if ($conn.Count -gt 0) {
     $owningPid = $conn[0].OwningProcess
     $p = if ($owningPid) { Get-Process -Id $owningPid -ErrorAction SilentlyContinue } else { $null }
     $cim = if ($owningPid) { Get-CimInstance Win32_Process -Filter "ProcessId = $owningPid" -ErrorAction SilentlyContinue } else { $null }
@@ -166,6 +192,22 @@ if ($conn) {
             Start-Process "http://${HostAddress}:${Port}"
         }
         exit 0
+    } elseif (-not $portExplicit) {
+        $freePort = $null
+        for ($candidate = ($Port + 1); $candidate -le ($Port + 99); $candidate++) {
+            if (-not (Get-ListeningConn -CheckPort $candidate)) {
+                $freePort = $candidate
+                break
+            }
+        }
+        if ($freePort) {
+            Write-Host "[6/6] Port $Port is occupied by another process; auto-selected free port $freePort for this instance." -ForegroundColor Yellow
+            $Port = $freePort
+            $healthUrl = "http://${HostAddress}:${Port}/health"
+        } else {
+            Write-Host "[ERROR] No free port found in range $Port..$($Port + 99)." -ForegroundColor Red
+            exit 1
+        }
     } else {
         $procDesc = if ($p) { "'$($p.ProcessName)' (PID: $owningPid)" } elseif ($owningPid) { "PID: $owningPid" } else { "another application" }
         Write-Host ""
@@ -180,13 +222,6 @@ if ($conn) {
 }
 
 # 7. Check and Clean Stale Ownership Files
-$tempDir = Join-Path $root "storage\temp"
-$logsDir = Join-Path $root "storage\logs"
-if (-not (Test-Path $tempDir)) { New-Item -ItemType Directory -Path $tempDir -Force | Out-Null }
-if (-not (Test-Path $logsDir)) { New-Item -ItemType Directory -Path $logsDir -Force | Out-Null }
-
-$pidFile = Join-Path $tempDir "zezedit.pid"
-$procMetaFile = Join-Path $tempDir "zezedit_process.json"
 
 if (Test-Path $procMetaFile) {
     try {
@@ -209,7 +244,7 @@ $stdoutLog = Join-Path $logsDir "launcher_stdout.log"
 $stderrLog = Join-Path $logsDir "launcher_stderr.log"
 $backendDir = Join-Path $root "backend"
 
-$cmdLine = "cmd.exe /c `"set PYTHONUTF8=1&& set PYTHONIOENCODING=utf-8&& `"$pythonExe`" -m uvicorn app.main:app --host $HostAddress --port $Port > `"$stdoutLog`" 2> `"$stderrLog`"`""
+$cmdLine = "cmd.exe /c `"set PYTHONUTF8=1&& set PYTHONIOENCODING=utf-8&& set PYTHONPATH=$backendDir&& set ZEZEDIT_API_PORT=$Port&& `"$pythonExe`" -m uvicorn app.main:app --host $HostAddress --port $Port > `"$stdoutLog`" 2> `"$stderrLog`"`""
 $createResult = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
     CommandLine = $cmdLine
     CurrentDirectory = $backendDir
