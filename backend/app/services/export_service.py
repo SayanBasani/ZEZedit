@@ -76,6 +76,43 @@ class ExportService:
     # Public API: Submission & Querying
     # -------------------------------------------------------------------------
 
+    @staticmethod
+    def _normalize_montage_segments(raw_items: Any) -> List[Dict[str, Any]]:
+        if not isinstance(raw_items, list) or len(raw_items) < 2:
+            return []
+        parsed: List[Dict[str, Any]] = []
+        for s in raw_items:
+            if float(s.get("end_time", 0.0)) > float(s.get("start_time", 0.0)):
+                parsed.append({
+                    "start_time": float(s["start_time"]),
+                    "end_time": float(s["end_time"]),
+                    "role": str(s.get("role", "beat")),
+                    "transition_type": str(s.get("transition_type", "hard_cut")),
+                    "transition_duration": float(s.get("transition_duration", 0.025) or 0.025),
+                })
+        return parsed if len(parsed) >= 2 else []
+
+    @staticmethod
+    def _compute_montage_overlaps(montage_segments: List[Dict[str, Any]]) -> Tuple[bool, List[float]]:
+        if len(montage_segments) < 2:
+            return False, []
+        use_xfade = any(
+            seg.get("transition_type") == "dissolve" and float(seg.get("transition_duration", 0.0)) >= 0.05
+            for seg in montage_segments[:-1]
+        )
+        overlaps: List[float] = []
+        for idx_m in range(len(montage_segments) - 1):
+            d_cur = montage_segments[idx_m]["end_time"] - montage_segments[idx_m]["start_time"]
+            d_nxt = montage_segments[idx_m + 1]["end_time"] - montage_segments[idx_m + 1]["start_time"]
+            safe_max = max(0.02, min(d_cur, d_nxt) * 0.18)
+            if use_xfade:
+                req_d = float(montage_segments[idx_m].get("transition_duration", 0.04) or 0.04)
+                ov = round(min(safe_max, max(0.02, req_d if montage_segments[idx_m].get("transition_type") == "dissolve" else 0.025)), 3)
+            else:
+                ov = 0.0
+            overlaps.append(ov)
+        return use_xfade, overlaps
+
     def get_presets(self) -> List[ExportPreset]:
         """Return available standard export presets."""
         return list(STANDARD_EXPORT_PRESETS.values())
@@ -142,16 +179,7 @@ class ExportService:
                 if isinstance(ai_expl, dict) and ai_expl.get("artistic_style"):
                     cand_artistic_style = str(ai_expl["artistic_style"])
                 raw_msegs = ai_expl.get("montage_segments", []) if isinstance(ai_expl, dict) else []
-                if isinstance(raw_msegs, list) and len(raw_msegs) >= 2:
-                    montage_segments = [
-                        {
-                            "start_time": float(s["start_time"]),
-                            "end_time": float(s["end_time"]),
-                            "role": str(s.get("role", "beat")),
-                        }
-                        for s in raw_msegs
-                        if float(s.get("end_time", 0.0)) > float(s.get("start_time", 0.0))
-                    ]
+                montage_segments = self._normalize_montage_segments(raw_msegs)
             except Exception:
                 montage_segments = []
 
@@ -165,7 +193,8 @@ class ExportService:
                 end_t = float(cand["end_time"])
 
             if len(montage_segments) >= 2:
-                duration = round(sum(s["end_time"] - s["start_time"] for s in montage_segments), 3)
+                _, m_overlaps = self._compute_montage_overlaps(montage_segments)
+                duration = round(sum(s["end_time"] - s["start_time"] for s in montage_segments) - sum(m_overlaps), 3)
             else:
                 duration = round(end_t - start_t, 3)
             if duration < 1.0:
@@ -1642,32 +1671,11 @@ class ExportService:
                 (candidate_id,),
             ).fetchone()
 
-            montage_segments: List[Dict[str, Any]] = []
-            raw_cfg_msegs = cfg.get("montage_segments")
-            if isinstance(raw_cfg_msegs, list) and len(raw_cfg_msegs) >= 2:
-                montage_segments = [
-                    {
-                        "start_time": float(s["start_time"]),
-                        "end_time": float(s["end_time"]),
-                        "role": str(s.get("role", "beat")),
-                    }
-                    for s in raw_cfg_msegs
-                    if float(s.get("end_time", 0.0)) > float(s.get("start_time", 0.0))
-                ]
-            elif not (clip_edit_row and clip_edit_row["edited_start_time"] is not None):
+            montage_segments: List[Dict[str, Any]] = self._normalize_montage_segments(cfg.get("montage_segments"))
+            if not montage_segments and not (clip_edit_row and clip_edit_row["edited_start_time"] is not None):
                 try:
                     ai_expl = json.loads(cand["ai_explanation_json"] or "{}") if "ai_explanation_json" in cand.keys() and cand["ai_explanation_json"] else {}
-                    raw_db_msegs = ai_expl.get("montage_segments", []) if isinstance(ai_expl, dict) else []
-                    if isinstance(raw_db_msegs, list) and len(raw_db_msegs) >= 2:
-                        montage_segments = [
-                            {
-                                "start_time": float(s["start_time"]),
-                                "end_time": float(s["end_time"]),
-                                "role": str(s.get("role", "beat")),
-                            }
-                            for s in raw_db_msegs
-                            if float(s.get("end_time", 0.0)) > float(s.get("start_time", 0.0))
-                        ]
+                    montage_segments = self._normalize_montage_segments(ai_expl.get("montage_segments", []) if isinstance(ai_expl, dict) else [])
                 except Exception:
                     montage_segments = []
 
@@ -1683,8 +1691,11 @@ class ExportService:
                 clip_end = float(cand["end_time"])
 
             is_montage = len(montage_segments) >= 2
+            use_xfade_dissolve = False
+            montage_overlaps: List[float] = []
             if is_montage:
-                duration = max(0.5, round(sum(s["end_time"] - s["start_time"] for s in montage_segments), 3))
+                use_xfade_dissolve, montage_overlaps = self._compute_montage_overlaps(montage_segments)
+                duration = max(0.5, round(sum(s["end_time"] - s["start_time"] for s in montage_segments) - sum(montage_overlaps), 3))
             else:
                 duration = max(0.5, round(clip_end - clip_start, 3))
 
@@ -1810,7 +1821,7 @@ class ExportService:
                     # Remap transcript segments and word timings onto stitched montage timeline
                     remapped_segments: List[Dict[str, Any]] = []
                     timeline_offset = 0.0
-                    for seg in montage_segments:
+                    for idx_m, seg in enumerate(montage_segments):
                         ms = seg["start_time"]
                         me = seg["end_time"]
                         seg_dur = me - ms
@@ -1848,7 +1859,8 @@ class ExportService:
                                 except Exception:
                                     pass
                             remapped_segments.append(new_tr)
-                        timeline_offset += seg_dur
+                        ov = montage_overlaps[idx_m] if idx_m < len(montage_overlaps) else 0.0
+                        timeline_offset += max(0.0, seg_dur - ov)
                     caption_segments = remapped_segments
 
                 crop_filter, cw, ch = build_crop_filter_expression(
@@ -1906,27 +1918,41 @@ class ExportService:
                 self.jobs.transition_job_state(job_id, "running", progress_pct=50.0, stage="rendering_video")
 
                 if is_montage:
-                    # Multi-segment FFmpeg filter_complex stitching with gap removal + 25ms audio fades
+                    # Multi-segment FFmpeg stitching with per-cut dynamic subject framing + xfade/acrossfade transitions
                     fc_parts: List[str] = []
                     v_labels: List[str] = []
                     a_labels: List[str] = []
-                    # Compute static centered/median crop for montage segments cleanly
-                    static_crop = f"crop={cw}:{ch}:{keyframes[0].crop_x if keyframes else max(0, (source_w - cw) // 2)}:{keyframes[0].crop_y if keyframes else 0},scale={target_w}:{target_h},setsar=1"
+                    seg_durs: List[float] = []
+                    default_cx = keyframes[0].crop_x if keyframes else max(0, (source_w - cw) // 2)
+                    default_cy = keyframes[0].crop_y if keyframes else 0
+
                     for idx_m, seg in enumerate(montage_segments):
                         ms = seg["start_time"]
                         me = seg["end_time"]
                         seg_dur = max(0.2, me - ms)
+                        seg_durs.append(seg_dur)
+                        mid_t = (ms + me) * 0.5
+                        if keyframes:
+                            nearest_kf = min(keyframes, key=lambda kf: abs(kf.timestamp - mid_t))
+                            seg_cx, seg_cy = nearest_kf.crop_x, nearest_kf.crop_y
+                        else:
+                            seg_cx, seg_cy = default_cx, default_cy
+                        seg_crop = f"crop={cw}:{ch}:{seg_cx}:{seg_cy},scale={target_w}:{target_h},setsar=1"
                         fc_parts.append(
-                            f"[0:v]trim=start={ms:.3f}:end={me:.3f},setpts=PTS-STARTPTS,{static_crop}[v{idx_m}]"
+                            f"[0:v]trim=start={ms:.3f}:end={me:.3f},setpts=PTS-STARTPTS,{seg_crop}[v{idx_m}]"
                         )
                         v_labels.append(f"[v{idx_m}]")
                         if has_audio:
-                            fade_d = min(style_fade_sec, seg_dur * 0.15)
-                            fade_out_st = max(0.0, seg_dur - fade_d)
-                            fc_parts.append(
-                                f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS,"
-                                f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx_m}]"
-                            )
+                            if use_xfade_dissolve:
+                                fc_parts.append(f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS[a{idx_m}]")
+                            else:
+                                req_fade = float(seg.get("transition_duration", style_fade_sec) or style_fade_sec)
+                                fade_d = min(max(style_fade_sec, req_fade), seg_dur * 0.15)
+                                fade_out_st = max(0.0, seg_dur - fade_d)
+                                fc_parts.append(
+                                    f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS,"
+                                    f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx_m}]"
+                                )
                             a_labels.append(f"[a{idx_m}]")
 
                     n_segs = len(montage_segments)
@@ -1937,7 +1963,20 @@ class ExportService:
                         v_post.append("ass=filename=captions.ass")
                     if attempt_enc.filter_format:
                         v_post.append(attempt_enc.filter_format)
-                    if v_post:
+
+                    if use_xfade_dissolve:
+                        cur_v = v_labels[0]
+                        acc_t = seg_durs[0]
+                        for idx_m in range(1, n_segs):
+                            ov = montage_overlaps[idx_m - 1]
+                            offset = max(0.05, round(acc_t - ov, 3))
+                            nxt_v = "[vcat]" if (idx_m == n_segs - 1 and v_post) else ("[vout]" if idx_m == n_segs - 1 else f"[vx{idx_m}]")
+                            fc_parts.append(f"{cur_v}{v_labels[idx_m]}xfade=transition=fade:duration={ov:.3f}:offset={offset:.3f}{nxt_v}")
+                            cur_v = nxt_v
+                            acc_t = offset + seg_durs[idx_m]
+                        if v_post:
+                            fc_parts.append(f"[vcat]{','.join(v_post)}[vout]")
+                    elif v_post:
                         fc_parts.append(f"{''.join(v_labels)}concat=n={n_segs}:v=1:a=0[vcat]")
                         fc_parts.append(f"[vcat]{','.join(v_post)}[vout]")
                     else:
@@ -1949,11 +1988,21 @@ class ExportService:
                         "-i", str(media_path.resolve()),
                     ]
                     if has_audio:
-                        if af_str:
-                            fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[acat]")
-                            fc_parts.append(f"[acat]{af_str}[aout]")
+                        if use_xfade_dissolve:
+                            cur_a = a_labels[0]
+                            for idx_m in range(1, n_segs):
+                                ov = montage_overlaps[idx_m - 1]
+                                nxt_a = "[acat]" if (idx_m == n_segs - 1 and af_str) else ("[aout]" if idx_m == n_segs - 1 else f"[ax{idx_m}]")
+                                fc_parts.append(f"{cur_a}{a_labels[idx_m]}acrossfade=d={ov:.3f}:c1=tri:c2=tri{nxt_a}")
+                                cur_a = nxt_a
+                            if af_str:
+                                fc_parts.append(f"[acat]{af_str}[aout]")
                         else:
-                            fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[aout]")
+                            if af_str:
+                                fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[acat]")
+                                fc_parts.append(f"[acat]{af_str}[aout]")
+                            else:
+                                fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[aout]")
                         cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[vout]", "-map", "[aout]"])
                     else:
                         if extra_audio_args:

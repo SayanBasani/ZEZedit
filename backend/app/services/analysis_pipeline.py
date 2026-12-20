@@ -16,8 +16,21 @@ from app.core.config import Settings, get_settings
 from app.core.storage import StorageLayout
 from app.core.errors import NotFoundError, ProcessingError, MediaFileMissingError, StorageQuotaExceededError
 from app.db.connection import sqlite_session
-from app.services.audio_extractor import extract_audio_16k_mono, inspect_audio_stream, AudioMetadata
-from app.services.frame_sampler import sample_analysis_frames, SampledFrame
+from app.services.audio_extractor import (
+    analyze_audio_prosody,
+    extract_audio_16k_mono,
+    inspect_audio_stream,
+    AudioMetadata,
+)
+from app.services.frame_sampler import (
+    SampledFrame,
+    SampledSceneStrip,
+    sample_analysis_frames,
+    sample_shot_aware_strips,
+)
+from app.services.character_reid import CharacterReIDEngine, PersistentCharacter
+from app.services.narrative_graph import NarrativeBeatNode, NarrativeEdge, NarrativeGraphEngine, build_narrative_node
+from app.services.narrative_taxonomy import classify_text_signals, infer_interaction_mode
 from app.services.scene_detector import detect_scenes_ffmpeg, DetectedScene
 from app.services.speech_segmentation import segment_dialogue_turns
 from app.services.subject_tracker import SubjectTracker
@@ -1005,7 +1018,29 @@ class VideoAnalysisPipeline:
                 self.update_run_progress(run_id, "cancelled", 70.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
-            # Stage 7: Visual Frame Sampling
+            # Compute scene-aligned audio prosody & emotion priors when WAV audio is available
+            prosody_by_scene: Dict[int, Dict[str, Any]] = {}
+            if audio_meta.has_audio and audio_path.exists():
+                seg_dicts = [
+                    {"start_time": float(s.start_time), "end_time": float(s.end_time), "text": str(s.text)}
+                    for s in transcription.segments
+                ]
+                scene_windows = [(float(s.start_time), float(s.end_time)) for s in scenes] if scenes else None
+                try:
+                    audio_meta.prosody_windows = await asyncio.to_thread(
+                        analyze_audio_prosody,
+                        audio_path,
+                        windows=scene_windows,
+                        transcript_segments=seg_dicts,
+                    )
+                    if scenes and len(audio_meta.prosody_windows) == len(scenes):
+                        for sc_obj, pw in zip(scenes, audio_meta.prosody_windows):
+                            prosody_by_scene[sc_obj.scene_index] = pw
+                except Exception as exc:
+                    logger.warning("Scene audio prosody computation failed: %s", exc)
+            stage_details["audio_prosody"] = audio_meta.prosody_windows[:120]
+
+            # Stage 7: Visual Frame & Shot-Aware Contact Strip Sampling
             stage_details["stage"] = "sampling_frames"
             stage_details["stage_status"] = "in_progress"
             stage_details["overall_pct"] = 80.0
@@ -1015,86 +1050,137 @@ class VideoAnalysisPipeline:
             stage_details["units_label"] = "scenes"
             stage_details["elapsed_seconds"] = round(time.monotonic() - start_mono, 2)
             stage_details["last_heartbeat"] = _now_utc()
-            stage_details["operation_description"] = f"Extracting representative keyframes across {len(scenes)} scenes"
+            stage_details["operation_description"] = f"Extracting shot-aware contact strips across {len(scenes)} scenes"
             self.update_run_progress(
                 run_id, "running", 80.0, "sampling_frames", stage_details=stage_details, job_id=effective_job_id
             )
 
             t_sample_start = time.monotonic()
             sampled_frames: List[SampledFrame] = []
+            scene_strips: List[SampledSceneStrip] = []
             if media_type == "video" and duration > 0.5:
-                max_frames = 20 if profile == "fast" else (50 if profile == "balanced" else 100)
+                max_strips = 24 if profile == "fast" else (60 if profile == "balanced" else 120)
                 sample_timeout = max(300.0, float(duration) * 0.5)
-                promising_focus = [t.start_time for t in turns[:12]] if turns else None
+                promising_focus: List[float] = [float(t.start_time) for t in turns[:16]] if turns else []
+                for pw in audio_meta.prosody_windows:
+                    if pw.get("energy_level") in ("intense", "explosive") or pw.get("prosody_emotions", {}).get("surprise", 0.0) >= 0.5:
+                        promising_focus.append(round((float(pw["start_time"]) + float(pw["end_time"])) * 0.5, 2))
                 async with _heartbeat_ticker(
                     effective_job_id, "sampling_frames", self.job_orchestrator, max_stage_seconds=sample_timeout
                 ):
-                    sampled_frames = await asyncio.to_thread(
-                        sample_analysis_frames,
+                    sampled_frames, scene_strips = await asyncio.to_thread(
+                        sample_shot_aware_strips,
                         media_path,
                         frames_dir,
                         scenes,
                         duration_seconds=duration,
-                        max_frames=max_frames,
-                        focus_timestamps=promising_focus,
+                        max_strips=max_strips,
+                        focus_timestamps=promising_focus or None,
                     )
             sample_time = round(time.monotonic() - t_sample_start, 2)
-            logger.info("Sampled %d frames for %s in %.2fs", len(sampled_frames), media_path.name, sample_time)
+            logger.info(
+                "Sampled %d strips (%d frames) for %s in %.2fs",
+                len(scene_strips),
+                len(sampled_frames),
+                media_path.name,
+                sample_time,
+            )
 
             if self.is_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 80.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
-            # Stage 8: Visual Understanding and Subject Tracking (Full-duration uniform coverage)
-            sample_count = 5 if profile == "fast" else (15 if profile == "balanced" else 30)
-            if len(sampled_frames) <= sample_count:
-                target_frames = list(sampled_frames)
+            # Stage 8: Visual Understanding and Subject Tracking (Shot-aware multi-frame coverage)
+            strip_budget = 12 if profile == "fast" else (36 if profile == "balanced" else 72)
+            if len(scene_strips) <= strip_budget:
+                target_strips = list(scene_strips)
             else:
-                stride = (len(sampled_frames) - 1) / float(sample_count - 1)
-                chosen_indices = sorted(set(int(round(i * stride)) for i in range(sample_count)))
-                target_frames = [sampled_frames[idx] for idx in chosen_indices]
+                stride = (len(scene_strips) - 1) / float(max(1, strip_budget - 1))
+                chosen_indices = sorted(set(int(round(i * stride)) for i in range(strip_budget)))
+                target_strips = [scene_strips[idx] for idx in chosen_indices]
+
+            target_frames: List[SampledFrame] = [
+                st.sampled_frames[len(st.sampled_frames) // 2]
+                for st in target_strips
+                if st.sampled_frames
+            ]
 
             stage_details["stage"] = "analyzing_visuals"
             stage_details["stage_status"] = "in_progress"
             stage_details["overall_pct"] = 85.0
             stage_details["stage_pct"] = 0.0
             stage_details["completed_units"] = 0
-            stage_details["total_units"] = len(target_frames)
-            stage_details["units_label"] = "frames"
+            stage_details["total_units"] = len(target_strips)
+            stage_details["units_label"] = "scenes"
             stage_details["elapsed_seconds"] = round(time.monotonic() - start_mono, 2)
             stage_details["last_heartbeat"] = _now_utc()
-            stage_details["operation_description"] = f"Analyzing visual keyframes across full duration (0 / {len(target_frames)})"
+            stage_details["operation_description"] = f"Analyzing multi-frame scene strips (0 / {len(target_strips)})"
             self.update_run_progress(
                 run_id, "running", 85.0, "analyzing_visuals", stage_details=stage_details, job_id=effective_job_id
             )
 
             observations = []
+            scene_narrative_records: List[Dict[str, Any]] = []
             if hasattr(self.vision_analyzer, "reset"):
                 self.vision_analyzer.reset()
 
-            for idx, frame in enumerate(target_frames):
+            for idx, strip in enumerate(target_strips):
                 if self.is_cancelled(run_id, effective_job_id):
                     self.update_run_progress(run_id, "cancelled", 85.0, "cancelled", job_id=effective_job_id)
                     return {"status": "cancelled"}
 
-                frame_pct = round(((idx + 1) / max(len(target_frames), 1)) * 100.0, 1)
-                vis_overall = round(85.0 + 10.0 * ((idx + 1) / max(len(target_frames), 1)), 1)
+                frame_pct = round(((idx + 1) / max(len(target_strips), 1)) * 100.0, 1)
+                vis_overall = round(85.0 + 10.0 * ((idx + 1) / max(len(target_strips), 1)), 1)
                 stage_details["stage_pct"] = frame_pct
                 stage_details["overall_pct"] = vis_overall
                 stage_details["completed_units"] = idx + 1
                 stage_details["last_heartbeat"] = _now_utc()
                 stage_details["elapsed_seconds"] = round(time.monotonic() - start_mono, 2)
-                stage_details["operation_description"] = f"Analyzing keyframe {idx + 1} of {len(target_frames)} ({frame_pct:.0f}%)"
+                stage_details["operation_description"] = f"Analyzing scene strip {idx + 1} of {len(target_strips)} ({frame_pct:.0f}%)"
                 self.update_run_progress(
                     run_id, "running", vis_overall, "analyzing_visuals", stage_details=stage_details, job_id=effective_job_id
                 )
 
-                frame_path = Path(frame.frame_path)
-                frame_obs = await self.vision_analyzer.analyze_frame(
-                    frame_path,
-                    timestamp=frame.timestamp,
-                )
-                observations.extend(frame_obs)
+                overlapping_txt = " ".join(
+                    str(seg.text).strip()
+                    for seg in transcription.segments
+                    if float(seg.end_time) >= strip.start_time and float(seg.start_time) <= strip.end_time
+                ).strip()
+                if hasattr(self.vision_analyzer, "analyze_scene_strip") and strip.strip_path:
+                    strip_obs = await self.vision_analyzer.analyze_scene_strip(
+                        Path(strip.strip_path),
+                        scene_start=strip.start_time,
+                        scene_end=strip.end_time,
+                        timestamps=strip.timestamps,
+                        motion_score=strip.motion_score,
+                        transcript_snippet=overlapping_txt,
+                    )
+                elif strip.sampled_frames:
+                    mid_fr = strip.sampled_frames[len(strip.sampled_frames) // 2]
+                    strip_obs = await self.vision_analyzer.analyze_frame(
+                        Path(mid_fr.frame_path),
+                        timestamp=mid_fr.timestamp,
+                    )
+                else:
+                    strip_obs = []
+                observations.extend(strip_obs)
+
+                merged_sig = strip_obs[0].taxonomy_signals if (strip_obs and getattr(strip_obs[0], "taxonomy_signals", None)) else classify_text_signals(overlapping_txt, evidence_source="transcript").to_dict()
+                pw_info = prosody_by_scene.get(strip.scene_index, {}) if strip.scene_index is not None else {}
+                scene_narrative_records.append({
+                    "scene_index": strip.scene_index if strip.scene_index is not None else idx,
+                    "start_time": strip.start_time,
+                    "end_time": strip.end_time,
+                    "strip_path": strip.strip_path,
+                    "motion_score": strip.motion_score,
+                    "camera_shot": str(merged_sig.get("camera_shot", "medium")),
+                    "character_count": int(merged_sig.get("character_count", 0) or 0),
+                    "interaction_mode": str(merged_sig.get("interaction_mode", "scenery")),
+                    "character_ids": list(merged_sig.get("character_ids", [])),
+                    "signals": merged_sig,
+                    "prosody": pw_info,
+                    "summary_text": " ".join(o.description for o in strip_obs[:2])[:400],
+                })
 
             # Generate lightweight local CV observations for remaining frames to guarantee 100% visual timeline coverage
             target_frame_paths = {f.frame_path for f in target_frames}
@@ -1113,8 +1199,76 @@ class VideoAnalysisPipeline:
                             description=desc,
                             provider_model="local_cv_detector",
                             confidence=0.80,
+                            taxonomy_signals=classify_text_signals(desc, character_count=sub_count, evidence_source="local_cv_detector").to_dict(),
                         )
                     )
+
+            # Cross-Scene Character Re-ID & Whisper Speaker-Face Linking (Task 4.3)
+            persistent_chars: List[PersistentCharacter] = []
+            if scene_strips:
+                try:
+                    reid_engine = CharacterReIDEngine()
+                    persistent_chars, scene_char_map = await asyncio.to_thread(
+                        reid_engine.analyze_scene_strips,
+                        scene_strips,
+                        turns,
+                    )
+                    for rec in scene_narrative_records:
+                        sc_char = scene_char_map.get(rec["scene_index"])
+                        if sc_char:
+                            cids = list(sc_char.get("character_ids", []))
+                            merged_count = max(int(rec.get("character_count", 0) or 0), int(sc_char.get("character_count", 0) or 0))
+                            rec["character_ids"] = cids
+                            rec["character_count"] = merged_count
+                            rec["interaction_mode"] = infer_interaction_mode(merged_count)
+                            if isinstance(rec.get("signals"), dict):
+                                rec["signals"]["character_ids"] = cids
+                                rec["signals"]["character_count"] = merged_count
+                                rec["signals"]["interaction_mode"] = rec["interaction_mode"]
+                                rec["signals"]["speaker_bindings"] = sc_char.get("speaker_bindings", {})
+                except Exception as exc:
+                    logger.warning("Cross-scene character Re-ID skipped: %s", exc)
+            stage_details["characters"] = [c.to_dict() for c in persistent_chars[:60]]
+
+            # Narrative Scene-Beat Graph Construction (Task 4.4)
+            narrative_edges: List[NarrativeEdge] = []
+            if len(scene_narrative_records) >= 2:
+                try:
+                    graph_nodes: List[NarrativeBeatNode] = []
+                    for rec in scene_narrative_records:
+                        sc_idx_val = int(rec["scene_index"])
+                        sc_turns = [
+                            str(t.speaker_label)
+                            for t in turns
+                            if float(t.end_time) >= rec["start_time"] and float(t.start_time) <= rec["end_time"]
+                        ]
+                        sc_text = " ".join(
+                            str(t.text).strip()
+                            for t in turns
+                            if float(t.end_time) >= rec["start_time"] and float(t.start_time) <= rec["end_time"]
+                        )
+                        combined_txt = f"{rec.get('summary_text', '')} {sc_text}".strip()
+                        sig_map = rec.get("signals") if isinstance(rec.get("signals"), dict) else {}
+                        graph_nodes.append(
+                            build_narrative_node(
+                                node_id=f"scene_{sc_idx_val}",
+                                scene_index=sc_idx_val,
+                                start_time=float(rec["start_time"]),
+                                end_time=float(rec["end_time"]),
+                                text=combined_txt,
+                                character_ids=rec.get("character_ids", []),
+                                speaker_labels=sc_turns,
+                                camera_shot=str(rec.get("camera_shot", "medium")),
+                                narrative_role_hint=str(sig_map.get("narrative_role_hint", "escalation")),
+                                motion_score=float(rec.get("motion_score", 0.0)),
+                                signals_dict=sig_map,
+                                prosody_dict=rec.get("prosody") if isinstance(rec.get("prosody"), dict) else None,
+                            )
+                        )
+                    narrative_edges = NarrativeGraphEngine().build_scene_graph(graph_nodes)
+                except Exception as exc:
+                    logger.warning("Narrative scene graph build skipped: %s", exc)
+            stage_details["narrative_graph_edges"] = len(narrative_edges)
 
             # Compute honest multi-tier coverage metrics
             total_duration = round(duration, 2)
@@ -1374,6 +1528,101 @@ class VideoAnalysisPipeline:
                             now,
                         ),
                     )
+
+                # 6. Scene narrative metadata (shot-aware strips, motion & prosody)
+                has_nar_tbl = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='scene_narrative_metadata'"
+                ).fetchone()
+                if has_nar_tbl and scene_narrative_records:
+                    for rec in scene_narrative_records:
+                        conn.execute(
+                            """
+                            INSERT INTO scene_narrative_metadata (
+                                id, analysis_run_id, media_asset_id, scene_id, scene_index,
+                                start_time, end_time, strip_path, motion_score, camera_shot,
+                                character_count, interaction_mode, character_ids_json,
+                                signals_json, prosody_json, summary_text, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                f"snm_{uuid.uuid4().hex[:12]}",
+                                run_id,
+                                asset_id,
+                                scene_id_map.get(rec["scene_index"]),
+                                rec["scene_index"],
+                                rec["start_time"],
+                                rec["end_time"],
+                                rec["strip_path"],
+                                rec["motion_score"],
+                                rec["camera_shot"],
+                                rec["character_count"],
+                                rec["interaction_mode"],
+                                json.dumps(rec["character_ids"]),
+                                json.dumps(rec["signals"]),
+                                json.dumps(rec["prosody"]),
+                                rec["summary_text"],
+                                now,
+                            ),
+                        )
+
+                # 7. Persistent Cross-Scene Narrative Characters
+                has_char_tbl = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='narrative_characters'"
+                ).fetchone()
+                if has_char_tbl and persistent_chars:
+                    for ch in persistent_chars:
+                        conn.execute(
+                            """
+                            INSERT INTO narrative_characters (
+                                id, analysis_run_id, media_asset_id, character_key,
+                                appearance_count, dominant_speaker, descriptor_json,
+                                thumbnail_path, first_seen_time, last_seen_time, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                f"nch_{uuid.uuid4().hex[:12]}",
+                                run_id,
+                                asset_id,
+                                ch.character_key,
+                                ch.appearance_count,
+                                ch.dominant_speaker,
+                                json.dumps({"scene_indices": ch.scene_indices, "speaker_votes": ch.speaker_votes}),
+                                ch.thumbnail_path,
+                                ch.first_seen_time,
+                                ch.last_seen_time,
+                                now,
+                            ),
+                        )
+
+                # 8. Narrative Scene-Beat Continuity Edges
+                has_edge_tbl = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='narrative_scene_edges'"
+                ).fetchone()
+                if has_edge_tbl and narrative_edges:
+                    for edge in narrative_edges:
+                        conn.execute(
+                            """
+                            INSERT INTO narrative_scene_edges (
+                                id, analysis_run_id, media_asset_id, source_scene_index, target_scene_index,
+                                character_continuity, causal_topic_score, emotion_arc_score,
+                                total_coherence, is_coherent, relation_reason, created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                f"nse_{uuid.uuid4().hex[:12]}",
+                                run_id,
+                                asset_id,
+                                edge.source_scene_index,
+                                edge.target_scene_index,
+                                edge.character_continuity,
+                                edge.causal_topic_score,
+                                edge.emotion_arc_score,
+                                edge.total_coherence,
+                                1 if edge.is_coherent else 0,
+                                edge.relation_reason,
+                                now,
+                            ),
+                        )
 
                 # Store signature on analysis_runs row
                 conn.execute(

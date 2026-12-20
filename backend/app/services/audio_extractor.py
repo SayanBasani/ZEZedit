@@ -2,11 +2,18 @@
 
 import json
 import logging
+import math
 import re
 import subprocess
+import wave
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import numpy as np  # type: ignore
+except Exception:  # pragma: no cover
+    np = None
 
 from app.core.config import get_settings
 from app.core.errors import ProcessingError
@@ -27,6 +34,7 @@ class AudioMetadata:
     duration_seconds: float = 0.0
     speech_density: float = 1.0
     silence_intervals: List[Dict[str, float]] = field(default_factory=list)
+    prosody_windows: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -255,11 +263,16 @@ def extract_audio_16k_mono(
     if not output_path.exists() or output_path.stat().st_size == 0:
         raise ProcessingError("FFmpeg produced an empty or missing audio file.")
 
-    # 3. Detect silence and compute speech density
+    # 3. Detect silence, speech density, and window-level audio prosody
     dur = effective_duration if effective_duration > 0 else 1.0
     silence_intervals, speech_density = detect_audio_silence(output_path, duration_seconds=dur)
     meta.silence_intervals = silence_intervals
     meta.speech_density = speech_density
+    try:
+        meta.prosody_windows = analyze_audio_prosody(output_path)
+    except Exception as exc:
+        logger.warning("Audio prosody extraction skipped: %s", exc)
+        meta.prosody_windows = []
 
     return (output_path, meta) if return_metadata else output_path
 
@@ -319,3 +332,136 @@ def extract_audio_chunk(
         subprocess.run(cmd_synth, capture_output=True, text=True, check=True, timeout=15.0)
 
     return output_path
+
+
+
+def _classify_prosody_emotions(
+    rms_db: float,
+    peak_db: float,
+    zcr_norm: float,
+    energy_delta_db: float,
+    speech_pace_wpm: float,
+) -> Tuple[str, Dict[str, float]]:
+    """Map acoustic energy, brightness, impact bursts, and speech pace into emotion priors."""
+    if rms_db <= -50.0:
+        return "silent", {"sadness": 0.25, "neutral_calm": 0.65}
+
+    if rms_db >= -14.0 or (peak_db >= -3.0 and zcr_norm >= 0.22):
+        energy_level = "explosive"
+    elif rms_db >= -21.0:
+        energy_level = "intense"
+    elif rms_db >= -32.0:
+        energy_level = "moderate"
+    else:
+        energy_level = "quiet"
+
+    emotions: Dict[str, float] = {}
+    if energy_level in ("intense", "explosive"):
+        emotions["anger"] = round(min(1.0, 0.45 + max(0.0, zcr_norm - 0.15) * 1.4 + (0.2 if speech_pace_wpm >= 145 else 0.0)), 4)
+        emotions["confidence_attitude"] = round(min(1.0, 0.40 + (0.25 if rms_db >= -18.0 else 0.10)), 4)
+        emotions["joy"] = round(min(1.0, 0.30 + (0.25 if 0.10 <= zcr_norm <= 0.28 and speech_pace_wpm >= 120 else 0.0)), 4)
+    elif energy_level == "quiet":
+        emotions["sadness"] = round(min(1.0, 0.42 + (0.25 if speech_pace_wpm <= 105 else 0.0)), 4)
+        emotions["neutral_calm"] = 0.45
+    else:
+        emotions["neutral_calm"] = 0.55
+
+    if energy_delta_db >= 7.5 or (peak_db - rms_db >= 14.0 and rms_db >= -32.0):
+        emotions["surprise"] = round(min(1.0, 0.45 + max(0.0, energy_delta_db - 6.0) * 0.05), 4)
+        emotions["fear_tension"] = round(min(1.0, emotions.get("fear_tension", 0.30) + 0.25), 4)
+
+    return energy_level, emotions
+
+
+def analyze_audio_prosody(
+    wav_path: Path,
+    windows: Optional[List[Tuple[float, float]]] = None,
+    transcript_segments: Optional[List[Dict[str, Any]]] = None,
+    window_seconds: float = 3.0,
+) -> List[Dict[str, Any]]:
+    """Compute bounded window-level acoustic prosody (RMS dB, peak, dynamic contrast, ZCR, emotion priors) from 16kHz PCM WAV."""
+    if np is None or not wav_path.exists() or wav_path.stat().st_size <= 44:
+        return []
+
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            sample_rate = wf.getframerate()
+            channels = wf.getnchannels()
+            sample_width = wf.getsampwidth()
+            n_frames = wf.getnframes()
+            if sample_rate <= 0 or n_frames <= 0 or sample_width != 2:
+                return []
+            raw_bytes = wf.readframes(n_frames)
+    except Exception as exc:
+        logger.warning("Failed to open WAV for prosody analysis: %s", exc)
+        return []
+
+    samples = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32)
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    total_dur = len(samples) / float(sample_rate)
+    if total_dur <= 0.05:
+        return []
+
+    if windows:
+        target_windows = [(max(0.0, float(s)), min(total_dur, float(e))) for s, e in windows if float(e) > float(s)]
+    else:
+        step = max(0.5, float(window_seconds))
+        target_windows = []
+        t = 0.0
+        while t < total_dur - 0.05:
+            target_windows.append((round(t, 3), round(min(total_dur, t + step), 3)))
+            t += step
+
+    seg_list = transcript_segments or []
+    results: List[Dict[str, Any]] = []
+    prev_rms_db: Optional[float] = None
+
+    for s_t, e_t in target_windows:
+        i0 = max(0, int(round(s_t * sample_rate)))
+        i1 = min(len(samples), int(round(e_t * sample_rate)))
+        if i1 <= i0:
+            continue
+        chunk = samples[i0:i1]
+        rms = float(np.sqrt(np.mean(np.square(chunk))))
+        peak = float(np.max(np.abs(chunk)))
+        rms_db = round(max(-60.0, min(0.0, 20.0 * math.log10(max(rms, 1.0) / 32768.0))), 2)
+        peak_db = round(max(-60.0, min(0.0, 20.0 * math.log10(max(peak, 1.0) / 32768.0))), 2)
+        sign_changes = float(np.sum(np.diff(np.signbit(chunk)))) if len(chunk) > 1 else 0.0
+        zcr_norm = round(min(1.0, (sign_changes / max(1, len(chunk) - 1)) * 2.0), 4)
+        delta_db = round(rms_db - prev_rms_db, 2) if prev_rms_db is not None else 0.0
+        prev_rms_db = rms_db
+
+        # Speech pace estimate if transcript segments overlap this window
+        words_in_win = 0
+        for seg in seg_list:
+            ss = float(seg.get("start_time", 0.0))
+            se = float(seg.get("end_time", 0.0))
+            if se > s_t and ss < e_t:
+                text = str(seg.get("text", "")).strip()
+                if text:
+                    words_in_win += len(text.split())
+        win_dur_min = max(0.01, (e_t - s_t) / 60.0)
+        pace_wpm = round(words_in_win / win_dur_min, 1)
+
+        energy_level, prosody_emotions = _classify_prosody_emotions(
+            rms_db=rms_db,
+            peak_db=peak_db,
+            zcr_norm=zcr_norm,
+            energy_delta_db=delta_db,
+            speech_pace_wpm=pace_wpm,
+        )
+        results.append({
+            "start_time": round(s_t, 3),
+            "end_time": round(e_t, 3),
+            "rms_db": rms_db,
+            "peak_db": peak_db,
+            "dynamic_contrast_db": round(peak_db - rms_db, 2),
+            "energy_delta_db": delta_db,
+            "zcr_norm": zcr_norm,
+            "speech_pace_wpm": pace_wpm,
+            "energy_level": energy_level,
+            "prosody_emotions": prosody_emotions,
+        })
+
+    return results

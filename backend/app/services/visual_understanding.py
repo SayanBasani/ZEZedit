@@ -1,14 +1,23 @@
-"""Visual understanding for sampled frames using local Ollama (qwen3-vl:4b-instruct) with heuristic fallback."""
+"""Visual understanding for sampled frames and multi-frame scene strips using local Ollama (qwen3-vl:4b-instruct) with motion-aware fallback."""
 
 import base64
+import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 
 from app.core.config import get_settings
+from app.services.narrative_taxonomy import (
+    ACTION_TAXONOMY,
+    EMOTION_TAXONOMY,
+    GENRE_TAXONOMY,
+    SignalClassification,
+    classify_text_signals,
+    infer_interaction_mode,
+)
 
 logger = logging.getLogger("zezedit.visual_understanding")
 
@@ -21,6 +30,7 @@ class VisualObservation:
     description: str
     provider_model: str
     confidence: float = 1.0
+    taxonomy_signals: Dict[str, Any] = field(default_factory=dict)
 
 
 def _encode_image_b64(image_path: Path) -> str:
@@ -28,7 +38,7 @@ def _encode_image_b64(image_path: Path) -> str:
 
 
 class OllamaVisionAnalyzer:
-    """Queries local Ollama qwen3-vl:4b-instruct for frame visual understanding."""
+    """Queries local Ollama qwen3-vl:4b-instruct for single-frame and multi-frame strip understanding."""
 
     def __init__(
         self,
@@ -79,16 +89,12 @@ class OllamaVisionAnalyzer:
             "- Visible on-screen text or framing highlights"
         )
 
-        b64_img = _encode_image_b64(image_path)
         payload = {
             "model": self.model,
             "prompt": prompt,
-            "images": [b64_img],
+            "images": [_encode_image_b64(image_path)],
             "stream": False,
-            "options": {
-                "temperature": 0.2,
-                "num_predict": 150,
-            },
+            "options": {"temperature": 0.2, "num_predict": 150},
         }
 
         try:
@@ -103,8 +109,252 @@ class OllamaVisionAnalyzer:
             logger.warning("Ollama vision analysis request failed: %s; using fast heuristic fallback for remaining frames", exc)
             self._disabled = True
 
-        # Graceful fallback when Ollama is offline or errors
         return self._heuristic_fallback(image_path, timestamp, frame_id)
+
+    async def analyze_scene_strip(
+        self,
+        strip_path: Path,
+        scene_start: float,
+        scene_end: float,
+        timestamps: Optional[List[float]] = None,
+        frame_id: Optional[str] = None,
+        motion_score: float = 0.0,
+        transcript_snippet: str = "",
+    ) -> List[VisualObservation]:
+        """Analyze a left-to-right multi-frame scene contact strip using Ollama vision with structured JSON output."""
+        mid_ts = round((scene_start + scene_end) * 0.5, 2)
+        if not strip_path.exists():
+            return []
+
+        if self._disabled:
+            return self._strip_heuristic_fallback(
+                strip_path=strip_path,
+                timestamp=mid_ts,
+                frame_id=frame_id,
+                motion_score=motion_score,
+                transcript_snippet=transcript_snippet,
+            )
+
+        emotion_keys = ", ".join(sorted(EMOTION_TAXONOMY.keys()))
+        action_keys = ", ".join(sorted(ACTION_TAXONOMY.keys()))
+        genre_keys = ", ".join(sorted(GENRE_TAXONOMY.keys()))
+        ts_label = ", ".join(f"{t:.1f}s" for t in (timestamps or [scene_start, mid_ts, scene_end]))
+        spoken_ctx = (
+            f'\nSpoken transcript during this shot: "{transcript_snippet[:220]}"'
+            if transcript_snippet.strip()
+            else ""
+        )
+        prompt = (
+            "This image shows a chronological left-to-right contact strip (F1, F2, F3...) of ONE continuous video scene "
+            f"covering [{ts_label}]. Analyze what happens across the frames like a senior video editor.{spoken_ctx}\n"
+            "Return STRICT JSON with keys:\n"
+            '  "setting": concise environment string,\n'
+            '  "camera_shot": one of ["wide", "medium", "closeup", "over_shoulder"],\n'
+            '  "character_count": integer count of visible people,\n'
+            '  "characters_summary": who is visible and how they interact,\n'
+            f'  "emotions": array choosing from [{emotion_keys}],\n'
+            f'  "actions": array choosing from [{action_keys}],\n'
+            f'  "genres": array choosing from [{genre_keys}],\n'
+            '  "movement_progression": concise summary of motion/expression change from F1 to last frame,\n'
+            '  "narrative_role_hint": one of ["setup", "escalation", "climax", "reaction", "payoff", "transition"],\n'
+            '  "on_screen_text": visible text or empty string\n'
+        )
+
+        payload = {
+            "model": self.model,
+            "prompt": prompt,
+            "images": [_encode_image_b64(strip_path)],
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.15, "num_predict": 240},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=max(self.timeout_seconds, 18.0)) as client:
+                resp = await client.post(f"{self.base_url}/api/generate", json=payload)
+                if resp.status_code == 200:
+                    response_text = resp.json().get("response", "").strip()
+                    if response_text:
+                        return self._parse_strip_json_response(
+                            response_text,
+                            timestamp=mid_ts,
+                            frame_id=frame_id,
+                            motion_score=motion_score,
+                            transcript_snippet=transcript_snippet,
+                        )
+        except Exception as exc:
+            logger.warning("Ollama strip vision failed: %s; switching to motion-aware fallback", exc)
+            self._disabled = True
+
+        return self._strip_heuristic_fallback(
+            strip_path=strip_path,
+            timestamp=mid_ts,
+            frame_id=frame_id,
+            motion_score=motion_score,
+            transcript_snippet=transcript_snippet,
+        )
+
+    def _parse_strip_json_response(
+        self,
+        text: str,
+        *,
+        timestamp: float,
+        frame_id: Optional[str],
+        motion_score: float = 0.0,
+        transcript_snippet: str = "",
+    ) -> List[VisualObservation]:
+        """Parse structured JSON contact-strip vision output into typed VisualObservations."""
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            lines = [ln for ln in cleaned.splitlines() if not ln.strip().startswith("```")]
+            cleaned = "\n".join(lines).strip()
+        try:
+            parsed = json.loads(cleaned)
+        except Exception:
+            return self._parse_response(text, timestamp, frame_id)
+
+        if not isinstance(parsed, dict):
+            return self._parse_response(text, timestamp, frame_id)
+
+        char_count = max(0, int(parsed.get("character_count") or 0))
+        combined_text = " ".join(
+            str(parsed.get(k) or "")
+            for k in ("setting", "characters_summary", "movement_progression", "on_screen_text")
+        )
+        if transcript_snippet:
+            combined_text = f"{combined_text} {transcript_snippet}".strip()
+        lex_sig = classify_text_signals(
+            combined_text,
+            character_count=char_count,
+            evidence_source="ollama_strip_json",
+        )
+
+        for em in parsed.get("emotions") or []:
+            k = str(em).strip().lower()
+            if k in EMOTION_TAXONOMY:
+                lex_sig.emotions[k] = max(lex_sig.emotions.get(k, 0.0), 0.85)
+        for act in parsed.get("actions") or []:
+            k = str(act).strip().lower()
+            if k in ACTION_TAXONOMY:
+                lex_sig.actions[k] = max(lex_sig.actions.get(k, 0.0), 0.85)
+        for gen in parsed.get("genres") or []:
+            k = str(gen).strip().lower()
+            if k in GENRE_TAXONOMY:
+                lex_sig.genres[k] = max(lex_sig.genres.get(k, 0.0), 0.85)
+
+        if motion_score >= 0.35 and not lex_sig.actions:
+            lex_sig.actions["physical_action_combat" if motion_score >= 0.65 else "chase_motion"] = round(min(1.0, motion_score), 4)
+
+        if lex_sig.emotions:
+            lex_sig.primary_emotion = max(lex_sig.emotions, key=lex_sig.emotions.get)
+        if lex_sig.actions:
+            lex_sig.primary_action = max(lex_sig.actions, key=lex_sig.actions.get)
+        if lex_sig.genres:
+            lex_sig.primary_genre = max(lex_sig.genres, key=lex_sig.genres.get)
+
+        sig_dict = lex_sig.to_dict()
+        sig_dict["camera_shot"] = str(parsed.get("camera_shot") or "medium").lower()
+        sig_dict["narrative_role_hint"] = str(parsed.get("narrative_role_hint") or "escalation").lower()
+        sig_dict["motion_score"] = round(float(motion_score), 4)
+
+        observations: List[VisualObservation] = []
+        setting_txt = str(parsed.get("setting") or "").strip()
+        chars_txt = str(parsed.get("characters_summary") or "").strip()
+        move_txt = str(parsed.get("movement_progression") or "").strip()
+
+        if setting_txt:
+            observations.append(
+                VisualObservation(
+                    timestamp=timestamp,
+                    frame_id=frame_id,
+                    category="scene_setting",
+                    description=f"[{sig_dict['camera_shot']}] {setting_txt}",
+                    provider_model=self.model,
+                    confidence=0.9,
+                    taxonomy_signals=sig_dict,
+                )
+            )
+        if chars_txt or char_count > 0:
+            observations.append(
+                VisualObservation(
+                    timestamp=timestamp,
+                    frame_id=frame_id,
+                    category="subjects",
+                    description=chars_txt or f"{char_count} character(s) ({infer_interaction_mode(char_count)})",
+                    provider_model=self.model,
+                    confidence=0.9,
+                    taxonomy_signals=sig_dict,
+                )
+            )
+        if move_txt:
+            observations.append(
+                VisualObservation(
+                    timestamp=timestamp,
+                    frame_id=frame_id,
+                    category="action_intensity" if motion_score >= 0.25 else "mood_expression",
+                    description=move_txt,
+                    provider_model=self.model,
+                    confidence=0.88,
+                    taxonomy_signals=sig_dict,
+                )
+            )
+
+        if not observations:
+            observations.append(
+                VisualObservation(
+                    timestamp=timestamp,
+                    frame_id=frame_id,
+                    category="scene_setting",
+                    description=text[:200],
+                    provider_model=self.model,
+                    confidence=0.8,
+                    taxonomy_signals=sig_dict,
+                )
+            )
+        return observations
+
+    def _strip_heuristic_fallback(
+        self,
+        *,
+        strip_path: Path,
+        timestamp: float,
+        frame_id: Optional[str],
+        motion_score: float = 0.0,
+        transcript_snippet: str = "",
+    ) -> List[VisualObservation]:
+        """Motion- and transcript-aware fallback when Ollama strip vision is unavailable."""
+        sig: SignalClassification = classify_text_signals(
+            transcript_snippet,
+            evidence_source="strip_heuristic_fallback",
+        )
+        if motion_score >= 0.55:
+            sig.actions["physical_action_combat"] = max(sig.actions.get("physical_action_combat", 0.0), round(motion_score, 4))
+            sig.genres["action"] = max(sig.genres.get("action", 0.0), round(motion_score, 4))
+        elif motion_score >= 0.25:
+            sig.actions["reaction_gesture"] = max(sig.actions.get("reaction_gesture", 0.0), round(motion_score, 4))
+        if sig.actions:
+            sig.primary_action = max(sig.actions, key=sig.actions.get)
+        if sig.genres:
+            sig.primary_genre = max(sig.genres, key=sig.genres.get)
+
+        sig_dict = sig.to_dict()
+        sig_dict["motion_score"] = round(float(motion_score), 4)
+        sig_dict["camera_shot"] = "medium"
+        sig_dict["narrative_role_hint"] = "climax" if motion_score >= 0.6 else "escalation"
+        size_kb = strip_path.stat().st_size / 1024.0
+        return [
+            VisualObservation(
+                timestamp=timestamp,
+                frame_id=frame_id,
+                category="action_intensity" if motion_score >= 0.35 else "scene_setting",
+                description=(
+                    f"Multi-frame strip ({size_kb:.1f} KB, motion={motion_score:.2f}, "
+                    f"emotion={sig.primary_emotion}, action={sig.primary_action})."
+                ),
+                provider_model="heuristic_fallback",
+                confidence=0.65 if (motion_score > 0.0 or transcript_snippet) else 0.5,
+                taxonomy_signals=sig_dict,
+            )
+        ]
 
     def _parse_response(
         self,
@@ -139,6 +389,7 @@ class OllamaVisionAnalyzer:
                     description=line,
                     provider_model=self.model,
                     confidence=0.85,
+                    taxonomy_signals=classify_text_signals(line, evidence_source="ollama_vision").to_dict(),
                 )
             )
 
@@ -151,6 +402,7 @@ class OllamaVisionAnalyzer:
                     description=text[:200],
                     provider_model=self.model,
                     confidence=0.8,
+                    taxonomy_signals=classify_text_signals(text[:200], evidence_source="ollama_vision").to_dict(),
                 )
             )
 
@@ -172,5 +424,6 @@ class OllamaVisionAnalyzer:
                 description=f"Visual frame captured (file size: {size_kb:.1f} KB). AI vision service offline; heuristic baseline applied.",
                 provider_model="heuristic_fallback",
                 confidence=0.5,
+                taxonomy_signals=classify_text_signals("", evidence_source="heuristic_fallback").to_dict(),
             )
         ]

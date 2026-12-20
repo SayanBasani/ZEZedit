@@ -15,6 +15,8 @@ from app.core.config import Settings, get_settings
 from app.core.errors import NotFoundError, ProcessingError
 from app.db.connection import sqlite_session
 from app.services.jobs import JobOrchestrator
+from app.services.montage_planner import plan_senior_editorial_montage
+from app.services.narrative_graph import NarrativeBeatNode, NarrativeGraphEngine, build_narrative_node
 
 logger = logging.getLogger("zezedit.highlight_discovery")
 
@@ -529,6 +531,7 @@ class HighlightDiscoveryEngine:
         min_separation_seconds: float = 0.0,
         edit_mode: str = "single",
         artistic_style: str = "natural",
+        story_mode: str = "auto",
     ) -> List[Dict[str, Any]]:
         """Main highlight discovery workflow with persistent novelty, 7-dimension scoring, and natural boundaries."""
         creative_direction = CREATIVE_DIRECTION_ALIASES.get(
@@ -673,7 +676,12 @@ class HighlightDiscoveryEngine:
                     min_score=min_score,
                     target_clip_count=target_clip_count,
                 )
-                if cached:
+                cache_mode_ok = True
+                if cached and normalized_edit_mode == "montage":
+                    cache_mode_ok = any(c.get("edit_mode") == "montage" for c in cached)
+                elif cached and normalized_edit_mode == "single":
+                    cache_mode_ok = all(c.get("edit_mode", "single") == "single" for c in cached)
+                if cached and cache_mode_ok:
                     logger.info(
                         "Returning %d cached candidates for asset %s (analysis %s, direction %s)",
                         len(cached), media_asset_id, analysis_run_id, creative_direction
@@ -727,6 +735,19 @@ class HighlightDiscoveryEngine:
                 (media_asset_id,),
             ).fetchone()
             audio_data = dict(audio_feat) if audio_feat else None
+
+            scene_narrative_meta: List[Dict[str, Any]] = []
+            has_snm_tbl = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='scene_narrative_metadata'"
+            ).fetchone()
+            if has_snm_tbl:
+                scene_narrative_meta = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM scene_narrative_metadata WHERE analysis_run_id = ? ORDER BY start_time ASC",
+                        (analysis_run_id,),
+                    ).fetchall()
+                ]
 
         # Resolve target clip count (AI Recommended if not explicitly passed)
         if target_clip_count is None or target_clip_count <= 0:
@@ -954,13 +975,16 @@ class HighlightDiscoveryEngine:
                 temporal_index=temporal_index,
                 selected_scene_ids=selected_scene_ids,
                 artistic_style=normalized_style,
+                scene_narrative_meta=scene_narrative_meta,
+                story_mode=story_mode,
             )
             if normalized_edit_mode == "montage":
                 selected_candidates = montage_cands[:target_clip_count]
             else:
                 selected_candidates.extend(montage_cands)
 
-        if len(selected_candidates) < target_clip_count:
+        allow_single_fill = (normalized_edit_mode != "montage") or (len(selected_candidates) == 0)
+        if allow_single_fill and len(selected_candidates) < target_clip_count:
             for cand in processed_candidates:
                 if cand.alternative_of_id is not None:
                     continue
@@ -1925,6 +1949,8 @@ class HighlightDiscoveryEngine:
         temporal_index: Optional[Dict[str, Any]] = None,
         selected_scene_ids: Optional[List[str]] = None,
         artistic_style: str = "natural",
+        scene_narrative_meta: Optional[List[Dict[str, Any]]] = None,
+        story_mode: str = "auto",
     ) -> List[GeneratedCandidate]:
         """Build cohesive non-contiguous Master Edit Shorts by removing gaps and ordering Hook -> Buildup -> Climax."""
         if media_duration < 6.0:
@@ -2051,78 +2077,146 @@ class HighlightDiscoveryEngine:
         if len(distinct_beats) < 2:
             return []
 
-        # Build up to target_clip_count non-contiguous montage Shorts
+        def _safe_json_loads(raw_val: Any, fallback: Any) -> Any:
+            if isinstance(raw_val, (list, dict)):
+                return raw_val
+            if isinstance(raw_val, str) and raw_val.strip():
+                try:
+                    return json.loads(raw_val)
+                except Exception:
+                    return fallback
+            return fallback
+
+        # Enrich distinct beats into NarrativeBeatNodes and build coherent story threads (Task 4.4)
+        snm_list = scene_narrative_meta or []
+        beat_by_id: Dict[str, GeneratedCandidate] = {}
+        nodes: List[NarrativeBeatNode] = []
+
+        for idx_d, b in enumerate(distinct_beats):
+            beat_by_id[b.id] = b
+            # Gather overlapping scene narrative metadata, characters, speakers & prosody
+            over_cids: List[str] = []
+            over_sig: Dict[str, Any] = {}
+            over_prosody: Dict[str, Any] = {}
+            max_motion = 0.0
+            cam_shot = "medium"
+            role_hint = "escalation"
+            sc_idx_match = idx_d
+
+            for snm in snm_list:
+                s0 = float(snm.get("start_time", 0.0))
+                s1 = float(snm.get("end_time", 0.0))
+                if s1 >= b.start_time and s0 <= b.end_time:
+                    sc_idx_match = int(snm.get("scene_index", sc_idx_match))
+                    c_raw = _safe_json_loads(snm.get("character_ids_json"), [])
+                    over_cids.extend(str(c) for c in c_raw if str(c).strip())
+                    parsed_sig = _safe_json_loads(snm.get("signals_json"), {})
+                    if isinstance(parsed_sig, dict) and parsed_sig:
+                        over_sig = parsed_sig
+                    parsed_pro = _safe_json_loads(snm.get("prosody_json"), {})
+                    if isinstance(parsed_pro, dict) and parsed_pro:
+                        over_prosody = parsed_pro
+                    max_motion = max(max_motion, float(snm.get("motion_score", 0.0) or 0.0))
+                    cam_shot = str(snm.get("camera_shot") or cam_shot)
+                    role_hint = str(over_sig.get("narrative_role_hint") or role_hint)
+
+            over_speakers = [
+                str(t.get("speaker_label", ""))
+                for t in turns
+                if float(t.get("end_time", 0.0)) >= b.start_time and float(t.get("start_time", 0.0)) <= b.end_time
+            ]
+            over_obs_text = " ".join(
+                str(o.get("description", ""))
+                for o in observations
+                if b.start_time - 1.5 <= float(o.get("timestamp", -999.0)) <= b.end_time + 1.5
+            )
+            combined_beat_text = " ".join(
+                part for part in (b.transcript_excerpt, b.description, over_obs_text) if part and part.strip()
+            )
+            nodes.append(
+                build_narrative_node(
+                    node_id=b.id,
+                    scene_index=sc_idx_match,
+                    start_time=b.start_time,
+                    end_time=b.end_time,
+                    text=combined_beat_text,
+                    character_ids=over_cids,
+                    speaker_labels=over_speakers,
+                    camera_shot=cam_shot,
+                    narrative_role_hint=role_hint,
+                    motion_score=max_motion,
+                    signals_dict=over_sig or None,
+                    prosody_dict=over_prosody or None,
+                    base_score=b.score_breakdown.total_score,
+                )
+            )
+
+        graph_engine = NarrativeGraphEngine()
+        threads = graph_engine.select_coherent_montage_threads(
+            nodes,
+            target_count=target_clip_count,
+            min_duration=min_duration,
+            max_duration=max_duration,
+            creative_direction=creative_direction,
+            story_mode=story_mode,
+        )
+
+        # Build coherent non-contiguous montage Shorts (rejecting weak/disconnected threads)
         montages: List[GeneratedCandidate] = []
-        used_beat_ids: set[str] = set()
-        target_dur = min(max_duration, max(min_duration, (min_duration + max_duration) * 0.55))
+        node_by_id = {n.node_id: n for n in nodes}
 
-        for m_idx in range(target_clip_count):
-            pool = [b for b in distinct_beats if b.id not in used_beat_ids]
-            if len(pool) < 2:
-                pool = list(distinct_beats)
-            if len(pool) < 2:
-                break
-
-            chosen: List[GeneratedCandidate] = []
-            acc_dur = 0.0
-            for b in pool:
-                if acc_dur + b.duration > max_duration and len(chosen) >= 2:
-                    continue
-                if any(
-                    self._compute_temporal_overlap(b.start_time, b.end_time, c.start_time, c.end_time)[2] >= 0.25
-                    for c in chosen
-                ):
-                    continue
-                chosen.append(b)
-                acc_dur += b.duration
-                if len(chosen) >= 5 or (len(chosen) >= 3 and acc_dur >= target_dur):
-                    break
-
+        for m_idx, (thread_nodes, thread_coherence, thread_edges) in enumerate(threads):
+            chosen = [beat_by_id[n.node_id] for n in thread_nodes if n.node_id in beat_by_id]
             if len(chosen) < 2:
-                break
+                continue
 
-            # Order chosen beats into Narrative Arc: Hook -> Chronological Buildup -> Climax
-            hook_beat = max(
+            # Order chosen beats like a senior editor & refine clean boundaries/transitions (Task 4.5)
+            planned_cuts, shot_variety_score = plan_senior_editorial_montage(
                 chosen,
-                key=lambda b: (b.score_breakdown.hook_strength * 0.6 + b.score_breakdown.visual_interest * 0.25 + b.score_breakdown.total_score * 0.15),
+                node_by_id,
+                words=words,
+                artistic_style=artistic_style,
+                media_duration=media_duration,
             )
-            remaining_after_hook = [b for b in chosen if b.id != hook_beat.id]
-            climax_beat = max(
-                remaining_after_hook,
-                key=lambda b: (b.score_breakdown.emotional_intensity * 0.45 + b.score_breakdown.action_motion * 0.35 + b.score_breakdown.total_score * 0.20),
-            )
-            buildup_beats = sorted(
-                [b for b in remaining_after_hook if b.id != climax_beat.id],
-                key=lambda b: b.start_time,
-            )
-            ordered_beats = [hook_beat, *buildup_beats, climax_beat]
+            if len(planned_cuts) < 2:
+                continue
 
-            for b in ordered_beats:
-                used_beat_ids.add(b.id)
+            ordered_beats = [p.beat for p in planned_cuts]
+            hook_beat = ordered_beats[0]
+            climax_beat = ordered_beats[-1]
 
             montage_segments: List[Dict[str, Any]] = []
-            for idx_b, b in enumerate(ordered_beats):
-                role = "hook" if idx_b == 0 else ("climax" if idx_b == len(ordered_beats) - 1 else "buildup")
+            for p in planned_cuts:
+                nd = p.node
                 montage_segments.append({
-                    "order": idx_b + 1,
-                    "role": role,
-                    "start_time": round(b.start_time, 3),
-                    "end_time": round(b.end_time, 3),
-                    "duration": round(b.duration, 3),
-                    "score": round(b.score_breakdown.total_score, 2),
-                    "summary": (b.transcript_excerpt or b.suggested_title or "")[:120],
+                    "order": p.order,
+                    "role": p.role,
+                    "start_time": p.start_time,
+                    "end_time": p.end_time,
+                    "duration": p.duration,
+                    "score": round(p.beat.score_breakdown.total_score, 2),
+                    "summary": (p.beat.transcript_excerpt or p.beat.suggested_title or "")[:120],
+                    "character_ids": list(p.character_ids),
+                    "primary_emotion": nd.signals.primary_emotion,
+                    "primary_action": nd.signals.primary_action,
+                    "camera_shot": p.shot_scale,
+                    "transition_type": p.transition_type,
+                    "transition_duration": p.transition_duration,
+                    "boundary_reason": p.boundary_reason,
                 })
 
             total_montage_dur = round(sum(seg["duration"] for seg in montage_segments), 3)
             span_start = min(seg["start_time"] for seg in montage_segments)
             span_end = max(seg["end_time"] for seg in montage_segments)
             avg_score = round(sum(b.score_breakdown.total_score for b in ordered_beats) / len(ordered_beats), 2)
-            montage_score = min(99.0, round(avg_score + min(6.0, len(ordered_beats) * 1.5), 2))
+            montage_score = min(99.0, round(avg_score + min(6.0, thread_coherence * 6.0), 2))
+            coherence_pct = round(min(100.0, max(0.0, thread_coherence * 100.0)), 2)
+            continuity_reasons = sorted({r for e in thread_edges for r in e.relation_reason.split("; ") if r})
 
             base_b = ordered_beats[0].score_breakdown
             merged_breakdown = ScoreBreakdown(
                 semantic_interest=round(sum(b.score_breakdown.semantic_interest for b in ordered_beats) / len(ordered_beats), 2),
-                narrative_completeness=round(min(10.0, 7.5 + len(ordered_beats) * 0.5), 2),
+                narrative_completeness=round(min(10.0, 6.5 + thread_coherence * 3.5), 2),
                 conversation_structure=round(sum(b.score_breakdown.conversation_structure for b in ordered_beats) / len(ordered_beats), 2),
                 visual_interest=round(max(b.score_breakdown.visual_interest for b in ordered_beats), 2),
                 audio_evidence=round(sum(b.score_breakdown.audio_evidence for b in ordered_beats) / len(ordered_beats), 2),
@@ -2139,8 +2233,8 @@ class HighlightDiscoveryEngine:
                 speech_interest=round(sum(b.score_breakdown.speech_interest for b in ordered_beats) / len(ordered_beats), 2),
                 emotional_intensity=round(max(b.score_breakdown.emotional_intensity for b in ordered_beats), 2),
                 audio_activity=round(sum(b.score_breakdown.audio_activity for b in ordered_beats) / len(ordered_beats), 2),
-                context_completeness=round(min(100.0, 78.0 + len(ordered_beats) * 4.0), 2),
-                narrative_coherence=round(min(100.0, 80.0 + len(ordered_beats) * 4.0), 2),
+                context_completeness=round(min(100.0, 70.0 + thread_coherence * 28.0), 2),
+                narrative_coherence=coherence_pct,
                 distinctiveness=round(sum(b.score_breakdown.distinctiveness for b in ordered_beats) / len(ordered_beats), 2),
             )
 
@@ -2150,7 +2244,7 @@ class HighlightDiscoveryEngine:
             )
             merged_desc = " ".join(
                 b.description.strip() for b in ordered_beats if b.description and b.description.strip()
-            )[:300] or f"Master Edit combining {len(montage_segments)} high-impact scenes without dead gaps."
+            )[:300] or f"Master Edit combining {len(montage_segments)} narratively coherent scenes."
             hook_title = hook_beat.suggested_title or f"Master Edit #{m_idx + 1}"
             if len(hook_title) > 48:
                 hook_title = hook_title[:45].rstrip() + "..."
@@ -2162,6 +2256,7 @@ class HighlightDiscoveryEngine:
                     sum(float(b.signal_scores.get(k, 50.0)) for b in ordered_beats) / len(ordered_beats),
                     2,
                 )
+            signal_avg["narrative_coherence"] = coherence_pct
 
             montages.append(
                 GeneratedCandidate(
@@ -2179,7 +2274,14 @@ class HighlightDiscoveryEngine:
                     scene_refs=[ref for b in ordered_beats for ref in b.scene_refs],
                     visual_refs=[vr for b in ordered_beats for vr in b.visual_refs][:8],
                     audio_refs=[ar for b in ordered_beats for ar in b.audio_refs][:4],
-                    ai_explanation={"edit_mode": "montage", "montage_segments": montage_segments},
+                    ai_explanation={
+                        "edit_mode": "montage",
+                        "story_mode": story_mode,
+                        "coherence_score": thread_coherence,
+                        "shot_variety_score": shot_variety_score,
+                        "continuity_reasons": continuity_reasons[:6],
+                        "montage_segments": montage_segments,
+                    },
                     creative_direction=creative_direction,
                     natural_boundary_confidence=round(
                         sum(b.natural_boundary_confidence for b in ordered_beats) / len(ordered_beats), 3
@@ -2188,7 +2290,10 @@ class HighlightDiscoveryEngine:
                     signal_scores=signal_avg,
                     evidence_coverage=round(sum(b.evidence_coverage for b in ordered_beats) / len(ordered_beats), 3),
                     missing_evidence=[],
-                    generation_reason=f"Master Edit stitched {len(montage_segments)} non-contiguous beats ({cut_summary}), removing dead gaps.",
+                    generation_reason=(
+                        f"Coherent Master Edit (coherence {coherence_pct:.0f}%): "
+                        + ("; ".join(continuity_reasons[:3]) if continuity_reasons else cut_summary)
+                    ),
                     transcript_excerpt=" / ".join(b.transcript_excerpt[:70] for b in ordered_beats if b.transcript_excerpt)[:220],
                     edit_mode="montage",
                     montage_segments=montage_segments,
@@ -2288,7 +2393,9 @@ class HighlightDiscoveryEngine:
                 "montage_segments": cand.montage_segments,
                 "artistic_style": cand.artistic_style,
             }
-            cand.ai_explanation = explanation
+            existing = dict(cand.ai_explanation or {})
+            existing.update(explanation)
+            cand.ai_explanation = existing
 
         return candidates
 

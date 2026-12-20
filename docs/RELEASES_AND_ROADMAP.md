@@ -43,6 +43,17 @@
 | **3.3** | 🟢 | Updated `Start-ZEZEdit.ps1`, `start.bat`, `frontend/vite.config.ts`, and `backend/app/main.py` for dynamic free-port selection and `PYTHONPATH` folder isolation. |
 | **3.4** | 🟢 | Verified 3 simultaneous independent instances (`FolderA` on `:8001`, `FolderB` on `:8002`, Root on `:8000`) with isolated SQLite DBs and zero cross-folder interference. |
 
+* **Phase 4 — Multimodal Narrative Montage Engine (MMNME v2, 2026-12-20 — 🟢 Complete):**
+
+| Index | Status | Milestone | Effort |
+| :---: | :---: | :--- | :---: |
+| **4.1** | 🟢 | Extensible Multi-Category Taxonomy (`narrative_taxonomy.py`: 8 emotions, 7 actions, 8 genres) + `VisualObservation` wiring. | **Medium** |
+| **4.2** | 🟢 | Shot-Aware Multi-Frame Contact Strips (`frame_sampler.py`), WAV Audio Prosody (`audio_extractor.py`), JSON Strip Vision (`visual_understanding.py`), and migration `0050`. | **Extra High** |
+| **4.3** | 🟢 | Cross-Scene Character Re-ID & Whisper Speaker-Face Linking (`character_reid.py`) across voiced & silent non-contiguous scenes. | **High** |
+| **4.4** | 🟢 | Narrative Scene-Beat Graph & Coherence Rejection Gate (`narrative_graph.py`) with disjoint subplot pruning. | **Extra High** |
+| **4.5** | 🟢 | Senior-Videographer Montage Planner (`montage_planner.py`), per-segment subject crops, and FFmpeg `xfade` + `acrossfade` transitions (`export_service.py`). | **High** |
+| **4.6** | 🟢 | End-to-End Multi-Scene Validation (`test_end_to_end_mmnme_v2_m4_6.py`), full backend regression (`960 passed`, `2` pre-existing test-fixture issues), frontend (`71/71` files, `346` tests), and `vite build` (`7.77s`). | **Medium** |
+
 ---
 
 ## 2. Known External Limitations (Host / Platform Side)
