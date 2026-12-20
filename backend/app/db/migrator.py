@@ -37,6 +37,17 @@ def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _line_ending_sha256_variants(path: Path) -> tuple[str, str, str]:
+    raw = path.read_bytes()
+    lf = raw.replace(b"\r\n", b"\n")
+    crlf = lf.replace(b"\n", b"\r\n")
+    return (
+        hashlib.sha256(raw).hexdigest(),
+        hashlib.sha256(lf).hexdigest(),
+        hashlib.sha256(crlf).hexdigest(),
+    )
+
+
 def _parse_version_and_name(filename: str) -> tuple[str, str]:
     stem = Path(filename).stem
     parts = stem.split("_", 1)
@@ -88,11 +99,11 @@ def run_migrations(
         pending_files: List[tuple[str, str, str, Path]] = []
         for sql_file in migration_files:
             version, name = _parse_version_and_name(sql_file.name)
-            checksum = _file_sha256(sql_file)
+            checksum, lf_checksum, crlf_checksum = _line_ending_sha256_variants(sql_file)
 
             if version in applied_map:
                 recorded_checksum = applied_map[version]["checksum_sha256"]
-                if recorded_checksum != checksum:
+                if recorded_checksum not in (checksum, lf_checksum, crlf_checksum):
                     raise MigrationError(
                         f"Checksum mismatch for already-applied migration {version}_{name}.sql.",
                         details={
