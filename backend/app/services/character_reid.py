@@ -79,8 +79,18 @@ def _normalize_vector(vals: Sequence[float]) -> List[float]:
     return [round(float(v) / norm, 6) for v in vals]
 
 
+def _normalize_crop_lighting(crop_bgr: Any) -> Any:
+    """Normalize local brightness via CLAHE on Lab L-channel while preserving hue/chroma."""
+    lab = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2Lab)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
+    l_eq = clahe.apply(l_ch)
+    merged = cv2.merge((l_eq, a_ch, b_ch))
+    return cv2.cvtColor(merged, cv2.COLOR_Lab2BGR)
+
+
 def extract_character_descriptor(frame_bgr: Any, bbox: Tuple[int, int, int, int]) -> List[float]:
-    """Build an L2-normalized appearance descriptor combining head Lab/edge cues + upper-torso outfit histogram."""
+    """Build a lighting-normalized L2 descriptor combining head Lab cues + upper-torso outfit histogram."""
     if cv2 is None or np is None or frame_bgr is None or getattr(frame_bgr, "size", 0) == 0:
         return []
 
@@ -94,11 +104,12 @@ def extract_character_descriptor(frame_bgr: Any, bbox: Tuple[int, int, int, int]
     if head_crop.size == 0:
         return []
 
-    # 1. Head Lab histogram (skin + hair tone)
-    head_lab = cv2.cvtColor(cv2.resize(head_crop, (48, 48), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2Lab)
-    hist_l = cv2.calcHist([head_lab], [0], None, [8], [0, 256]).flatten()
-    hist_a = cv2.calcHist([head_lab], [1], None, [8], [0, 256]).flatten()
-    hist_b = cv2.calcHist([head_lab], [2], None, [8], [0, 256]).flatten()
+    # 1. Head Lab histogram after CLAHE luminance normalization (skin + hair chroma weighted above L)
+    head_norm = _normalize_crop_lighting(cv2.resize(head_crop, (48, 48), interpolation=cv2.INTER_AREA))
+    head_lab = cv2.cvtColor(head_norm, cv2.COLOR_BGR2Lab)
+    hist_l = cv2.calcHist([head_lab], [0], None, [8], [0, 256]).flatten() * 0.45
+    hist_a = cv2.calcHist([head_lab], [1], None, [8], [0, 256]).flatten() * 1.15
+    hist_b = cv2.calcHist([head_lab], [2], None, [8], [0, 256]).flatten() * 1.15
     head_hist = np.concatenate([hist_l, hist_a, hist_b]).astype(np.float32)
     if head_hist.sum() > 0:
         head_hist /= head_hist.sum()
@@ -113,23 +124,24 @@ def extract_character_descriptor(frame_bgr: Any, bbox: Tuple[int, int, int, int]
     else:
         torso_crop = head_crop
 
-    torso_hsv = cv2.cvtColor(cv2.resize(torso_crop, (48, 48), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV)
-    hist_h = cv2.calcHist([torso_hsv], [0], None, [12], [0, 180]).flatten()
-    hist_s = cv2.calcHist([torso_hsv], [1], None, [8], [0, 256]).flatten()
-    hist_v = cv2.calcHist([torso_hsv], [2], None, [8], [0, 256]).flatten()
+    torso_norm = _normalize_crop_lighting(cv2.resize(torso_crop, (48, 48), interpolation=cv2.INTER_AREA))
+    torso_hsv = cv2.cvtColor(torso_norm, cv2.COLOR_BGR2HSV)
+    hist_h = cv2.calcHist([torso_hsv], [0], None, [12], [0, 180]).flatten() * 1.35
+    hist_s = cv2.calcHist([torso_hsv], [1], None, [8], [0, 256]).flatten() * 1.0
+    hist_v = cv2.calcHist([torso_hsv], [2], None, [8], [0, 256]).flatten() * 0.35
     torso_hist = np.concatenate([hist_h, hist_s, hist_v]).astype(np.float32)
     if torso_hist.sum() > 0:
         torso_hist /= torso_hist.sum()
 
-    # 3. Low-res spatial luminance signature of torso + head (weighted gently)
-    gray_patch = cv2.cvtColor(cv2.resize(torso_crop, (6, 6), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).flatten().astype(np.float32)
+    # 3. Low-res spatial luminance signature of normalized torso (weighted gently)
+    gray_patch = cv2.cvtColor(cv2.resize(torso_norm, (6, 6), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).flatten().astype(np.float32)
     if gray_patch.std() > 1e-4:
         gray_patch = (gray_patch - gray_patch.mean()) / (gray_patch.std() * 6.0)
     else:
         gray_patch = np.zeros_like(gray_patch)
 
-    # Weight outfit (torso) strongly, then head tone, then coarse layout
-    combined = np.concatenate([head_hist * 0.85, torso_hist * 1.45, gray_patch * 0.30])
+    # Weight outfit (torso hue/sat) strongly, then head chroma, then coarse layout
+    combined = np.concatenate([head_hist * 0.85, torso_hist * 1.45, gray_patch * 0.25])
     return _normalize_vector(combined.tolist())
 
 
@@ -222,7 +234,7 @@ def detect_character_candidates_in_frame(
 class CharacterReIDEngine:
     """Clusters character detections across non-contiguous scenes and links speakers to characters."""
 
-    def __init__(self, similarity_threshold: float = 0.80) -> None:
+    def __init__(self, similarity_threshold: float = 0.74) -> None:
         self.similarity_threshold = similarity_threshold
 
     def cluster_and_link(

@@ -180,7 +180,7 @@ export interface DiscoverHighlightsOptions {
   min_duration?: number;
   max_duration?: number;
   target_clip_count?: number;
-  duration_preference?: 'ai_best_duration' | 'short' | 'medium' | 'long' | 'custom';
+  duration_preference?: 'ai_best_duration' | 'flexible_90s' | '15s' | '30s' | '60s' | '90s' | 'short' | 'medium' | 'long' | 'custom';
   novelty_mode?: 'strict' | 'relaxed';
   generation_type?: 'initial' | 'generate_more';
   use_ai_explanations?: boolean;
@@ -194,6 +194,7 @@ export interface DiscoverHighlightsOptions {
   min_separation_seconds?: number;
   edit_mode?: 'single' | 'montage' | 'auto';
   artistic_style?: string;
+  story_mode?: 'auto' | 'chronological' | 'storyline' | 'thematic' | 'teaser_hook';
 }
 
 export interface UpdateCandidatePayload {

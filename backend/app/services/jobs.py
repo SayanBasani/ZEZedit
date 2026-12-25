@@ -773,8 +773,8 @@ class JobOrchestrator:
                         job_id=job.id,
                         creative_direction=cfg.get("creative_direction", "best_overall"),
                         aspect_ratio=cfg.get("aspect_ratio", "9:16"),
-                        min_duration=cfg.get("min_duration") or 12.0,
-                        max_duration=cfg.get("max_duration") or 60.0,
+                        min_duration=cfg.get("min_duration"),
+                        max_duration=cfg.get("max_duration"),
                         target_clip_count=cfg.get("target_clip_count"),
                         duration_preference=cfg.get("duration_preference", "ai_best_duration"),
                         novelty_mode=cfg.get("novelty_mode", "strict"),
@@ -788,6 +788,7 @@ class JobOrchestrator:
                         min_separation_seconds=cfg.get("min_separation_seconds", 0.0),
                         edit_mode=cfg.get("edit_mode", "single"),
                         artistic_style=cfg.get("artistic_style", "natural"),
+                        story_mode=cfg.get("story_mode", "auto"),
                     )
                     if cfg.get("auto_render") and results:
                         try:

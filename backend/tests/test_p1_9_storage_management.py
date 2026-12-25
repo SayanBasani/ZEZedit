@@ -219,8 +219,8 @@ def test_shared_physical_files_counted_once(p1_9_env):
 
     # Canonical shared media must reflect the physical file size
     assert cats["canonical_shared_media_bytes"] == len(vid_bytes)
-    # Total application storage must not double-count the shared video
-    assert data["total_application_storage_bytes"] < len(vid_bytes) * 2 + 1024 * 1024
+    # Total application storage must not double-count the shared video (allow headroom for 51-migration SQLite DB + WAL)
+    assert data["total_application_storage_bytes"] < len(vid_bytes) * 2 + 2 * 1024 * 1024
 
 
 # 4. Logical asset counts distinguished from physical files

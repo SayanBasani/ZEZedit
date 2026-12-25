@@ -580,6 +580,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         max_duration: config.maxDurationSec,
         edit_mode: config.editMode || 'single',
         artistic_style: config.artisticStyle || 'natural',
+        story_mode: config.storyMode || 'auto',
         run_synchronously: true,
         auto_render: false,
       };

@@ -31,6 +31,7 @@ export interface GenerateShortsModalConfig {
   trackingMode: string;
   editMode?: 'single' | 'montage' | 'auto';
   artisticStyle?: string;
+  storyMode?: 'auto' | 'chronological' | 'storyline' | 'thematic' | 'teaser_hook';
 }
 
 export interface GenerateShortModalProps {
@@ -124,7 +125,8 @@ const ASPECT_RATIOS = [
 ];
 
 const DURATION_PREFERENCES = [
-  { id: 'ai_best_duration', label: 'AI Best Duration', desc: 'Natural narrative pacing' },
+  { id: 'ai_best_duration', label: 'AI Best (15s–90s)', desc: 'Natural story & action pacing' },
+  { id: 'flexible_90s', label: 'Flexible (Up to 90s)', desc: 'Full 1m 30s chapter / fight arc' },
   { id: '15s', label: '15 Seconds', desc: 'Punchy hook & climax' },
   { id: '30s', label: '30 Seconds', desc: 'Standard short length' },
   { id: '60s', label: '60 Seconds', desc: 'Extended story context' },
@@ -149,14 +151,15 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [artisticStyle, setArtisticStyle] = useState('natural');
   const [editMode, setEditMode] = useState<'single' | 'montage'>('montage');
   const [aspectRatio, setAspectRatio] = useState('9:16');
-  const [durationPref, setDurationPref] = useState('ai_best_duration');
+  const [durationPref, setDurationPref] = useState('flexible_90s');
   const [minDurationSec, setMinDurationSec] = useState<number>(15);
-  const [maxDurationSec, setMaxDurationSec] = useState<number>(45);
+  const [maxDurationSec, setMaxDurationSec] = useState<number>(90);
 
   // Advanced Options
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [noveltyMode, setNoveltyMode] = useState('strict');
   const [trackingMode, setTrackingMode] = useState('saliency');
+  const [storyMode, setStoryMode] = useState<'auto' | 'chronological' | 'storyline' | 'thematic' | 'teaser_hook'>('auto');
 
   if (!isOpen) return null;
 
@@ -183,6 +186,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       trackingMode,
       editMode,
       artisticStyle,
+      storyMode,
     };
     // Close modal immediately so user is never blocked and can navigate tabs freely
     onClose();
@@ -323,7 +327,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                   {editMode === 'montage' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
                 </div>
                 <p className="text-[11px] text-text-muted mt-0.5">
-                  Removes dead gaps and stitches top Hook, Buildup &amp; Climax scenes across the video.
+                  Chronological chapter compression &amp; full fight bursts (removes dead gaps).
                 </p>
               </button>
               <button
@@ -336,11 +340,11 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-text-primary">Standard Single Cut</span>
+                  <span className="text-xs font-semibold text-text-primary">Standard Single Cut (Legacy)</span>
                   {editMode === 'single' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
                 </div>
                 <p className="text-[11px] text-text-muted mt-0.5">
-                  Extracts one continuous uninterrupted moment per Short.
+                  Classic continuous cutter extracting one uninterrupted window per Short.
                 </p>
               </button>
             </div>
@@ -561,6 +565,37 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                     ))}
                   </div>
                 </div>
+
+                {/* Story Sequencing Strategy (for Master Edit Montage) */}
+                {editMode === 'montage' && (
+                  <div>
+                    <label className="text-[11px] font-semibold text-text-primary block mb-1.5">
+                      Story &amp; Montage Sequencing
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { id: 'auto', label: 'Chronological Chapter', desc: 'Forward-flowing local story (default)' },
+                        { id: 'storyline', label: 'Dialogue Storyline', desc: 'Character & dialogue continuity' },
+                        { id: 'thematic', label: 'Cross-Episode Theme', desc: 'Connects matching moments across episode' },
+                        { id: 'teaser_hook', label: 'Teaser Hook First', desc: 'Places climax hook at 0s before buildup' },
+                      ].map((sm) => (
+                        <button
+                          type="button"
+                          key={sm.id}
+                          onClick={() => setStoryMode(sm.id as any)}
+                          className={`p-2 rounded-lg border text-left transition ${
+                            storyMode === sm.id
+                              ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
+                              : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
+                          }`}
+                        >
+                          <span className="font-medium text-text-primary block">{sm.label}</span>
+                          <span className="text-[10px] text-text-muted">{sm.desc}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Subject Tracking Mode */}
                 <div>

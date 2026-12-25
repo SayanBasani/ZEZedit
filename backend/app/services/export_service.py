@@ -1715,8 +1715,11 @@ class ExportService:
             if asset["availability_status"] == "missing" or not media_path.exists():
                 raise MediaFileMissingError(f"Source media file not found on disk: {media_path}")
 
-            source_w = int(asset["width"] or 1920)
-            source_h = int(asset["height"] or 1080)
+            source_w, source_h = self._probe_video_dimensions(
+                media_path,
+                int(asset["width"] or 1920),
+                int(asset["height"] or 1080),
+            )
             has_audio = self._check_media_has_audio(media_path)
             meta = json.loads(asset["metadata_json"] or "{}") if "metadata_json" in asset.keys() and asset["metadata_json"] else {}
             is_10bit = "10" in str(meta.get("pix_fmt", "")) or "p010" in str(meta.get("pix_fmt", ""))
@@ -1738,6 +1741,7 @@ class ExportService:
                 source_h=source_h,
                 clip_edit=dict(clip_edit_row) if clip_edit_row else None,
                 job_id=job_id,
+                montage_segments=montage_segments if is_montage else None,
             )
 
             # Stage 6: Validate source interval
@@ -1937,7 +1941,11 @@ class ExportService:
                             seg_cx, seg_cy = nearest_kf.crop_x, nearest_kf.crop_y
                         else:
                             seg_cx, seg_cy = default_cx, default_cy
-                        seg_crop = f"crop={cw}:{ch}:{seg_cx}:{seg_cy},scale={target_w}:{target_h},setsar=1"
+                        eff_cw = max(2, (min(cw, source_w) // 2) * 2)
+                        eff_ch = max(2, (min(ch, source_h) // 2) * 2)
+                        seg_cx = max(0, min(source_w - eff_cw, (seg_cx // 2) * 2))
+                        seg_cy = max(0, min(source_h - eff_ch, (seg_cy // 2) * 2))
+                        seg_crop = f"crop={eff_cw}:{eff_ch}:{seg_cx}:{seg_cy},scale={target_w}:{target_h},setsar=1"
                         fc_parts.append(
                             f"[0:v]trim=start={ms:.3f}:end={me:.3f},setpts=PTS-STARTPTS,{seg_crop}[v{idx_m}]"
                         )
@@ -2060,12 +2068,21 @@ class ExportService:
 
                 output_lines: List[str] = []
                 cancelled_early = False
+                last_render_hb = time.monotonic()
                 if proc.stdout:
                     for line in proc.stdout:
                         line_str = line.strip()
                         output_lines.append(line_str)
                         if len(output_lines) > 50:
                             output_lines.pop(0)
+
+                        now_hb = time.monotonic()
+                        if now_hb - last_render_hb >= 5.0:
+                            last_render_hb = now_hb
+                            try:
+                                self.jobs.record_heartbeat(job_id)
+                            except Exception:
+                                pass
 
                         # Periodic cancellation check
                         if line_str.startswith("out_time_us=") or len(output_lines) % 10 == 0:
@@ -2316,6 +2333,28 @@ class ExportService:
     # Helper: Resolve Keyframes
     # -------------------------------------------------------------------------
 
+    def _probe_video_dimensions(self, media_path: Path, fallback_w: int, fallback_h: int) -> Tuple[int, int]:
+        """Probe actual source video stream dimensions to prevent crop bounds mismatches."""
+        cmd = [
+            self.settings.ffprobe_path or "ffprobe",
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width,height",
+            "-of", "csv=p=0:s=x",
+            str(media_path),
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+            raw = res.stdout.strip().splitlines()[0].strip() if res.stdout and res.stdout.strip() else ""
+            if "x" in raw:
+                w_str, h_str = raw.split("x", 1)
+                pw, ph = int(w_str), int(h_str)
+                if pw >= 16 and ph >= 16:
+                    return pw, ph
+        except Exception:
+            pass
+        return fallback_w, fallback_h
+
     def _check_media_has_audio(self, media_path: Path) -> bool:
         """Check if source media container actually contains an audio stream."""
         cmd = [
@@ -2347,6 +2386,7 @@ class ExportService:
         source_h: int,
         clip_edit: Optional[Dict[str, Any]] = None,
         job_id: Optional[str] = None,
+        montage_segments: Optional[List[Dict[str, Any]]] = None,
     ) -> List[CropKeyframe]:
         """Load keyframes from specified revision or plan, or compute fallback centered/manual keyframes."""
         keyframes: List[CropKeyframe] = []
@@ -2405,13 +2445,55 @@ class ExportService:
             cy = (max(0, min(source_h - ch, cy)) // 2) * 2
         else:
             # Dynamic subject tracking via ReframingService
-            try:
-                desired_strategy = "auto"
-                pinned_sub = None
-                if clip_edit:
-                    desired_strategy = clip_edit.get("framing_mode") or "auto"
-                    pinned_sub = clip_edit.get("tracked_subject_id")
+            desired_strategy = "auto"
+            pinned_sub = None
+            if clip_edit:
+                desired_strategy = clip_edit.get("framing_mode") or "auto"
+                pinned_sub = clip_edit.get("tracked_subject_id")
 
+            default_cx = (max(0, (source_w - cw) // 2) // 2) * 2
+            default_cy = (max(0, (source_h - ch) // 2) // 2) * 2
+
+            # Task 5.3: For non-contiguous montages, track ONLY active montage segments (never the multi-minute outer span)
+            if montage_segments and len(montage_segments) >= 2:
+                seg_keyframes: List[CropKeyframe] = []
+                for seg in montage_segments:
+                    ms = float(seg["start_time"])
+                    me = float(seg["end_time"])
+                    if me <= ms:
+                        continue
+                    if job_id:
+                        self.jobs.record_heartbeat(job_id)
+                    seg_kfs: List[CropKeyframe] = []
+                    try:
+                        seg_plan = self.reframing_service.analyze_and_create_plan(
+                            project_id=project_id,
+                            media_asset_id=media_asset_id,
+                            candidate_id=None,
+                            target_aspect_ratio=target_aspect,
+                            framing_strategy=desired_strategy,
+                            start_time=ms,
+                            end_time=me,
+                            pinned_subject_id=pinned_sub,
+                        )
+                        if seg_plan and seg_plan.keyframes:
+                            seg_kfs = list(seg_plan.keyframes)
+                    except Exception as seg_exc:
+                        logger.info("Segment reframing bypassed for [%.2f, %.2f] (%s); using centered crop", ms, me, seg_exc)
+                    if not seg_kfs:
+                        mid_t = round((ms + me) * 0.5, 3)
+                        seg_kfs = [
+                            CropKeyframe(timestamp=round(ms, 3), crop_x=default_cx, crop_y=default_cy, crop_w=cw, crop_h=ch),
+                            CropKeyframe(timestamp=mid_t, crop_x=default_cx, crop_y=default_cy, crop_w=cw, crop_h=ch),
+                            CropKeyframe(timestamp=round(me, 3), crop_x=default_cx, crop_y=default_cy, crop_w=cw, crop_h=ch),
+                        ]
+                    seg_keyframes.extend(seg_kfs)
+                    if job_id:
+                        self.jobs.record_heartbeat(job_id)
+                if seg_keyframes:
+                    return seg_keyframes
+
+            try:
                 if job_id:
                     self.jobs.record_heartbeat(job_id)
                 new_plan = self.reframing_service.analyze_and_create_plan(
@@ -2431,8 +2513,8 @@ class ExportService:
             except Exception as plan_exc:
                 logger.info("Dynamic reframing plan generation bypassed (%s); applying centered keyframes", plan_exc)
 
-            cx = (max(0, (source_w - cw) // 2) // 2) * 2
-            cy = (max(0, (source_h - ch) // 2) // 2) * 2
+            cx = default_cx
+            cy = default_cy
 
         steps = max(3, int((end_time - start_time) * 4))
         dt = (end_time - start_time) / steps

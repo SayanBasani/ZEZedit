@@ -937,6 +937,7 @@ class VideoAnalysisPipeline:
                     transcription = await asyncio.to_thread(
                         self.transcriber.transcribe,
                         audio_path,
+                        language=audio_meta.selected_language,
                         progress_callback=on_transcribe_progress,
                     )
             else:

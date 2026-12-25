@@ -182,8 +182,9 @@ _EDUCATIONAL_KEYWORDS = (
 )
 _VISUAL_ACTION_KEYWORDS = (
     "fight", "fighting", "combat", "punch", "kick", "sword", "battle", "clash",
-    "chase", "run", "jump", "stunt", "explosion", "attack", "dodge", "weapon",
-    "action", "sprint", "knock", "hit", "skill", "fast motion", "sparring",
+    "chase", "stunt", "explosion", "attack", "dodge", "weapon",
+    "sparring", "martial arts", "gunfight", "shootout", "physical_action_combat",
+    "chase_motion", "fast motion", "kinetic", "brawl", "duel", "slam",
 )
 _VISUAL_ATTITUDE_KEYWORDS = (
     "confident", "attitude", "smirk", "stare", "glare", "walk", "boss",
@@ -473,6 +474,89 @@ class HighlightDiscoveryEngine:
 
         return candidates
 
+    @staticmethod
+    def _cluster_action_bursts(
+        scenes: List[Dict[str, Any]],
+        min_duration: float = 10.0,
+        max_duration: float = 90.0,
+        max_gap: float = 2.5,
+    ) -> List[Dict[str, Any]]:
+        """Merge contiguous rapid-cut or high-motion scenes into uninterrupted full Action Blocks."""
+        if not scenes:
+            return []
+
+        ordered = sorted(scenes, key=lambda s: float(s.get("start_time", 0.0)))
+        n = len(ordered)
+
+        def _is_action_shot(idx: int) -> bool:
+            sc = ordered[idx]
+            s0 = float(sc.get("start_time", 0.0))
+            s1 = float(sc.get("end_time", 0.0))
+            dur = max(0.0, s1 - s0)
+            chg = float(sc.get("change_score", 0.0) or 0.0)
+            if chg >= 0.42:
+                return True
+            # Rapid anime/action cut cadence: shot <= 3.2s next to another short/dynamic shot
+            if dur <= 3.2:
+                prev_short = idx > 0 and (float(ordered[idx - 1]["end_time"]) - float(ordered[idx - 1]["start_time"])) <= 3.5
+                next_short = idx + 1 < n and (float(ordered[idx + 1]["end_time"]) - float(ordered[idx + 1]["start_time"])) <= 3.5
+                if prev_short or next_short:
+                    return True
+            return False
+
+        bursts: List[Dict[str, Any]] = []
+        i = 0
+        while i < n:
+            if not _is_action_shot(i):
+                i += 1
+                continue
+
+            b_start = float(ordered[i]["start_time"])
+            b_end = float(ordered[i]["end_time"])
+            motions = [float(ordered[i].get("change_score", 0.0) or 0.0)]
+            cuts = 1
+            j = i + 1
+            bridged_quiet = False
+
+            while j < n:
+                nx = ordered[j]
+                ns = float(nx["start_time"])
+                ne = float(nx["end_time"])
+                ndur = ne - ns
+                gap = ns - b_end
+                if gap > max_gap or (ne - b_start) > max_duration:
+                    break
+                if _is_action_shot(j):
+                    b_end = ne
+                    motions.append(float(nx.get("change_score", 0.0) or 0.0))
+                    cuts += 1
+                    bridged_quiet = False
+                    j += 1
+                elif not bridged_quiet and ndur <= 3.0 and (j + 1 < n) and _is_action_shot(j + 1) and (float(ordered[j + 1]["end_time"]) - b_start) <= max_duration:
+                    # Bridge a single brief reaction shot inside an ongoing fight sequence
+                    b_end = ne
+                    motions.append(float(nx.get("change_score", 0.0) or 0.0))
+                    cuts += 1
+                    bridged_quiet = True
+                    j += 1
+                else:
+                    break
+
+            span = round(b_end - b_start, 3)
+            if span >= min_duration and cuts >= 2:
+                bursts.append({
+                    "start_time": round(b_start, 3),
+                    "end_time": round(b_end, 3),
+                    "duration": span,
+                    "cut_count": cuts,
+                    "avg_motion": round(sum(motions) / max(1, len(motions)), 4),
+                })
+                i = j
+            else:
+                i += 1
+
+        return bursts
+
     def _fetch_cached_candidates(
         self,
         conn: sqlite3.Connection,
@@ -515,8 +599,8 @@ class HighlightDiscoveryEngine:
         job_id: Optional[str] = None,
         creative_direction: str = "best_overall",
         aspect_ratio: str = "9:16",
-        min_duration: Optional[float] = 12.0,
-        max_duration: Optional[float] = 60.0,
+        min_duration: Optional[float] = None,
+        max_duration: Optional[float] = None,
         target_clip_count: Optional[int] = None,
         use_ai_explanations: bool = True,
         is_generate_more: bool = False,
@@ -545,20 +629,27 @@ class HighlightDiscoveryEngine:
         if normalized_style not in ARTISTIC_STYLE_PRESETS:
             normalized_style = "natural"
 
-        # Apply duration bounds based on duration_preference only if caller did not provide custom min/max
-        if min_duration is None or max_duration is None:
-            if duration_preference == "short":
-                min_duration = min_duration if min_duration is not None else 15.0
-                max_duration = max_duration if max_duration is not None else 30.0
-            elif duration_preference == "medium":
-                min_duration = min_duration if min_duration is not None else 30.0
-                max_duration = max_duration if max_duration is not None else 60.0
-            elif duration_preference == "long":
-                min_duration = min_duration if min_duration is not None else 60.0
-                max_duration = max_duration if max_duration is not None else 90.0
-            elif duration_preference in ("ai_best_duration", "ai_best"):
-                min_duration = min_duration if min_duration is not None else 15.0
-                max_duration = max_duration if max_duration is not None else 65.0
+        # Resolve duration bounds dynamically from preset table unless explicit overrides were provided
+        preset_key = str(duration_preference or "ai_best_duration").lower().strip()
+        preset_bounds = {
+            "short": (15.0, 30.0),
+            "15s": (10.0, 22.0),
+            "medium": (25.0, 60.0),
+            "30s": (18.0, 42.0),
+            "60s": (35.0, 70.0),
+            "long": (45.0, 90.0),
+            "90s": (45.0, 90.0),
+            "flexible_90s": (15.0, 90.0),
+            "ai_best_duration": (12.0, 60.0),
+            "ai_best": (12.0, 60.0),
+        }
+        pref_min, pref_max = preset_bounds.get(preset_key, (12.0, 90.0))
+        if min_duration is None:
+            min_duration = pref_min
+        if max_duration is None:
+            max_duration = pref_max
+        min_duration = float(min_duration)
+        max_duration = max(min_duration + 5.0, float(max_duration))
 
         generation_run_id = f"cgr_{uuid.uuid4().hex[:12]}"
         now = _now_utc()
@@ -605,17 +696,29 @@ class HighlightDiscoveryEngine:
                 if not run_row or run_row["status"] != "completed":
                     raise ProcessingError(f"Analysis run '{analysis_run_id}' is not in completed state.")
 
-            # Load persistent novelty history for this asset early
+            # Load persistent novelty history for this asset early (with segment-level montage intervals)
+            hist_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(media_generated_clips_history)").fetchall()
+            }
+            seg_col_sql = "h.segments_json" if "segments_json" in hist_cols else "NULL AS segments_json"
             history_rows = conn.execute(
-                """
-                SELECT id, start_time, end_time, duration, creative_direction, aspect_ratio, score, title
-                FROM media_generated_clips_history
-                WHERE media_asset_id = ?
-                ORDER BY created_at ASC
+                f"""
+                SELECT h.id, h.start_time, h.end_time, h.duration, h.creative_direction,
+                       h.aspect_ratio, h.score, h.title, {seg_col_sql},
+                       sc.ai_explanation_json AS candidate_ai_explanation_json
+                FROM media_generated_clips_history h
+                LEFT JOIN shorts_candidates sc ON h.candidate_id = sc.id
+                WHERE h.media_asset_id = ?
+                ORDER BY h.created_at ASC
                 """,
                 (media_asset_id,),
             ).fetchall()
-            history_clips = [dict(r) for r in history_rows]
+            history_clips = []
+            for r in history_rows:
+                hd = dict(r)
+                hd["segments"] = self._extract_history_segments(hd)
+                history_clips.append(hd)
 
             # 2a. Job Retry Check: If this exact job_id was already executed and completed, return its candidates
             if job_id and not force_rediscovery:
@@ -898,45 +1001,7 @@ class HighlightDiscoveryEngine:
             return {w.lower().strip(".,!?;:\"'()[]") for w in text.split() if len(w) > 2}
 
         for cand in valid_candidates:
-            is_novel = True
-            cand_tokens = _tokenize(cand.description + " " + cand.suggested_title)
-
-            for hist in history_clips:
-                # 1. Exact or near-exact boundary match (< 2.5s tolerance at both ends)
-                if abs(cand.start_time - hist["start_time"]) < 2.5 and abs(cand.end_time - hist["end_time"]) < 2.5:
-                    is_novel = False
-                    break
-
-                # 2. Temporal overlap (tIoU and asymmetric overlap ratios)
-                tiou, cand_overlap_ratio, shorter_overlap_ratio = self._compute_temporal_overlap(
-                    cand.start_time, cand.end_time, hist["start_time"], hist["end_time"]
-                )
-                intersection = max(0.0, min(cand.end_time, hist["end_time"]) - max(cand.start_time, hist["start_time"]))
-                hist_dur = max(0.001, hist["end_time"] - hist["start_time"])
-                hist_overlap_ratio = intersection / hist_dur
-
-                iou_limit = 0.55 if novelty_mode == "relaxed" else 0.45
-                ratio_limit = 0.65 if novelty_mode == "relaxed" else 0.55
-                shorter_limit = 0.70 if novelty_mode == "relaxed" else 0.60
-
-                if (
-                    tiou >= iou_limit
-                    or cand_overlap_ratio >= ratio_limit
-                    or hist_overlap_ratio >= ratio_limit
-                    or shorter_overlap_ratio >= shorter_limit
-                ):
-                    is_novel = False
-                    break
-
-                # 3. Content similarity (if words overlap substantially and temporal overlap > 30%)
-                hist_tokens = _tokenize(hist.get("title", ""))
-                if cand_tokens and hist_tokens and len(cand_tokens) > 3 and len(hist_tokens) > 3:
-                    jaccard = len(cand_tokens & hist_tokens) / len(cand_tokens | hist_tokens)
-                    if jaccard > 0.75 and cand_overlap_ratio > 0.30:
-                        is_novel = False
-                        break
-
-            if is_novel:
+            if self._is_candidate_novel_against_history(cand, history_clips, novelty_mode):
                 novelty_passed.append(cand)
             else:
                 novelty_exclusions_count += 1
@@ -977,11 +1042,30 @@ class HighlightDiscoveryEngine:
                 artistic_style=normalized_style,
                 scene_narrative_meta=scene_narrative_meta,
                 story_mode=story_mode,
+                history_clips=history_clips,
+                novelty_mode=novelty_mode,
             )
-            if normalized_edit_mode == "montage":
-                selected_candidates = montage_cands[:target_clip_count]
-            else:
-                selected_candidates.extend(montage_cands)
+            # Post-synthesis segment-level novelty gate + intra-batch anti-clone lock
+            seg_overlap_cap = 0.35 if novelty_mode == "relaxed" else 0.25
+            for mc in montage_cands:
+                if not self._is_candidate_novel_against_history(mc, history_clips, novelty_mode):
+                    novelty_exclusions_count += 1
+                    continue
+                mc_segs = self._extract_candidate_segments(mc)
+                overlaps_sibling = False
+                for sel in selected_candidates:
+                    sel_segs = self._extract_candidate_segments(sel)
+                    _, shorter_seg_ratio, matched_segs = self._segments_overlap_metrics(mc_segs, sel_segs)
+                    if shorter_seg_ratio >= seg_overlap_cap or matched_segs >= 2:
+                        overlaps_sibling = True
+                        break
+                if overlaps_sibling:
+                    continue
+                selected_candidates.append(mc)
+                if len(selected_candidates) >= (
+                    target_clip_count if normalized_edit_mode == "montage" else max(1, target_clip_count // 2)
+                ):
+                    break
 
         allow_single_fill = (normalized_edit_mode != "montage") or (len(selected_candidates) == 0)
         if allow_single_fill and len(selected_candidates) < target_clip_count:
@@ -992,10 +1076,16 @@ class HighlightDiscoveryEngine:
                 if min_score > 0.0 and cand.score_breakdown.total_score < min_score:
                     continue
 
-                # Compare against already selected candidates in current batch
+                # Compare against already selected candidates in current batch (segment-aware)
                 overlaps_batch = False
+                cand_segs = [(cand.start_time, cand.end_time)]
                 for sel in selected_candidates:
                     if sel.edit_mode == "montage":
+                        sel_segs = self._extract_candidate_segments(sel)
+                        _, shorter_seg_ratio, _ = self._segments_overlap_metrics(cand_segs, sel_segs)
+                        if shorter_seg_ratio >= 0.35:
+                            overlaps_batch = True
+                            break
                         continue
                     tiou, _, shorter_ratio = self._compute_temporal_overlap(
                         cand.start_time, cand.end_time, sel.start_time, sel.end_time
@@ -1015,6 +1105,27 @@ class HighlightDiscoveryEngine:
                 selected_candidates.append(cand)
                 if len(selected_candidates) >= target_clip_count:
                     break
+
+        # For action_motion montages, also promote strong contiguous Action Burst Blocks if slots remain or top action burst beats sparse multi-cut scraps
+        if creative_direction == "action_motion" and normalized_edit_mode in ("montage", "auto"):
+            action_burst_cands = [
+                c
+                for c in processed_candidates
+                if c.alternative_of_id is None
+                and c.gate_result.passed
+                and "action_burst" in (c.secondary_categories or [])
+                and (min_score <= 0.0 or c.score_breakdown.total_score >= min_score)
+            ]
+            for ab in action_burst_cands:
+                if len(selected_candidates) >= target_clip_count:
+                    break
+                ab_segs = [(ab.start_time, ab.end_time)]
+                if any(
+                    self._segments_overlap_metrics(ab_segs, self._extract_candidate_segments(sel))[1] >= 0.30
+                    for sel in selected_candidates
+                ):
+                    continue
+                selected_candidates.append(ab)
 
         for cand in selected_candidates:
             cand.artistic_style = normalized_style
@@ -1237,6 +1348,29 @@ class HighlightDiscoveryEngine:
                     }
                 )
 
+        # Strategy D3: Action Burst Clustering — merge contiguous rapid-cut fight/motion shots into full unbroken Action Blocks
+        action_bursts = self._cluster_action_bursts(
+            scenes=scenes,
+            min_duration=min_duration,
+            max_duration=max_duration,
+        )
+        for burst in action_bursts:
+            bs, be = burst["start_time"], burst["end_time"]
+            sc_turns = self._query_interval_index(turn_index, bs, be) if turn_index is not None else []
+            text = " ".join(t["text"] for t in sc_turns) if sc_turns else "Continuous high-motion action burst"
+            candidates.append(
+                {
+                    "start_time": bs,
+                    "end_time": be,
+                    "source": "action_burst",
+                    "turn_ids": [t["id"] for t in sc_turns],
+                    "text": text,
+                    "primary_speaker": sc_turns[0]["speaker_label"] if sc_turns else "Visual",
+                    "burst_cut_count": burst["cut_count"],
+                    "burst_avg_motion": burst["avg_motion"],
+                }
+            )
+
         # Strategy E: Fallback if video has no speech turns: generate uniform duration candidate windows
         if not candidates and media_duration > min_duration:
             step = min(max_duration / 2.0, 30.0)
@@ -1256,6 +1390,89 @@ class HighlightDiscoveryEngine:
                 t += step
 
         return candidates
+
+    @staticmethod
+    def _cluster_action_bursts(
+        scenes: List[Dict[str, Any]],
+        min_duration: float = 10.0,
+        max_duration: float = 90.0,
+        max_gap: float = 2.5,
+    ) -> List[Dict[str, Any]]:
+        """Merge contiguous rapid-cut or high-motion scenes into uninterrupted full Action Blocks."""
+        if not scenes:
+            return []
+
+        ordered = sorted(scenes, key=lambda s: float(s.get("start_time", 0.0)))
+        n = len(ordered)
+
+        def _is_action_shot(idx: int) -> bool:
+            sc = ordered[idx]
+            s0 = float(sc.get("start_time", 0.0))
+            s1 = float(sc.get("end_time", 0.0))
+            dur = max(0.0, s1 - s0)
+            chg = float(sc.get("change_score", 0.0) or 0.0)
+            if chg >= 0.42:
+                return True
+            # Rapid anime/action cut cadence: shot <= 3.2s next to another short/dynamic shot
+            if dur <= 3.2:
+                prev_short = idx > 0 and (float(ordered[idx - 1]["end_time"]) - float(ordered[idx - 1]["start_time"])) <= 3.5
+                next_short = idx + 1 < n and (float(ordered[idx + 1]["end_time"]) - float(ordered[idx + 1]["start_time"])) <= 3.5
+                if prev_short or next_short:
+                    return True
+            return False
+
+        bursts: List[Dict[str, Any]] = []
+        i = 0
+        while i < n:
+            if not _is_action_shot(i):
+                i += 1
+                continue
+
+            b_start = float(ordered[i]["start_time"])
+            b_end = float(ordered[i]["end_time"])
+            motions = [float(ordered[i].get("change_score", 0.0) or 0.0)]
+            cuts = 1
+            j = i + 1
+            bridged_quiet = False
+
+            while j < n:
+                nx = ordered[j]
+                ns = float(nx["start_time"])
+                ne = float(nx["end_time"])
+                ndur = ne - ns
+                gap = ns - b_end
+                if gap > max_gap or (ne - b_start) > max_duration:
+                    break
+                if _is_action_shot(j):
+                    b_end = ne
+                    motions.append(float(nx.get("change_score", 0.0) or 0.0))
+                    cuts += 1
+                    bridged_quiet = False
+                    j += 1
+                elif not bridged_quiet and ndur <= 3.0 and (j + 1 < n) and _is_action_shot(j + 1) and (float(ordered[j + 1]["end_time"]) - b_start) <= max_duration:
+                    # Bridge a single brief reaction shot inside an ongoing fight sequence
+                    b_end = ne
+                    motions.append(float(nx.get("change_score", 0.0) or 0.0))
+                    cuts += 1
+                    bridged_quiet = True
+                    j += 1
+                else:
+                    break
+
+            span = round(b_end - b_start, 3)
+            if span >= min_duration and cuts >= 2:
+                bursts.append({
+                    "start_time": round(b_start, 3),
+                    "end_time": round(b_end, 3),
+                    "duration": span,
+                    "cut_count": cuts,
+                    "avg_motion": round(sum(motions) / max(1, len(motions)), 4),
+                })
+                i = j
+            else:
+                i += 1
+
+        return bursts
 
     @staticmethod
     def _build_interval_index(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[float], List[float]]:
@@ -1579,14 +1796,30 @@ class HighlightDiscoveryEngine:
             speech_interest = 0.0
 
         # Visual cue extraction across scene observations (enables fighting, attitude & sad edits without dialogue)
-        visual_obs_text = " ".join(str(o.get("description", "")) for o in clip_obs).lower()
-        has_visual_action = any(k in visual_obs_text for k in _VISUAL_ACTION_KEYWORDS)
-        has_visual_attitude = any(k in visual_obs_text for k in _VISUAL_ATTITUDE_KEYWORDS)
-        has_visual_sad = any(k in visual_obs_text for k in _VISUAL_SAD_KEYWORDS)
+        raw_obs_text = " ".join(str(o.get("description", "")) for o in clip_obs).lower()
+        clean_obs_text = raw_obs_text
+        for benign_tag in ("action=calm_dialogue", "action=reaction_gesture", "action=minimal_motion", "action=none"):
+            clean_obs_text = clean_obs_text.replace(benign_tag, "")
+        has_visual_action = any(k in clean_obs_text for k in _VISUAL_ACTION_KEYWORDS)
+        has_visual_attitude = any(k in clean_obs_text for k in _VISUAL_ATTITUDE_KEYWORDS)
+        has_visual_sad = any(k in clean_obs_text for k in _VISUAL_SAD_KEYWORDS)
         avg_scene_change = (
             sum(float(sc.get("change_score", 0.0) or 0.0) for sc in clip_scenes) / len(clip_scenes)
             if clip_scenes
             else 0.0
+        )
+        max_scene_change = (
+            max(float(sc.get("change_score", 0.0) or 0.0) for sc in clip_scenes)
+            if clip_scenes
+            else 0.0
+        )
+        cut_density = len(clip_scenes) / max(1.0, duration / 10.0)
+        has_action_evidence = (
+            has_visual_action
+            or avg_scene_change >= 0.44
+            or max_scene_change >= 0.58
+            or cut_density >= 2.2
+            or cand.get("source") == "action_burst"
         )
 
         # Dimension 2: emotional_intensity (0 to 100) — grounded in both speech and visual mood/action
@@ -1704,8 +1937,11 @@ class HighlightDiscoveryEngine:
                 speech_interest = min(100.0, speech_interest + 20.0)
 
         elif creative_direction == "action_motion":
-            if has_visual_action or len(clip_scenes) >= 3 or avg_scene_change >= 0.4:
+            if has_action_evidence:
                 visual_interest = min(100.0, visual_interest + 25.0)
+            elif speech_present:
+                # Penalize calm talking-head segments when Action & Fight direction is requested
+                visual_interest = max(0.0, visual_interest - 20.0)
 
         elif creative_direction == "attitude_edit":
             if has_visual_attitude or has_visual_action:
@@ -1819,6 +2055,10 @@ class HighlightDiscoveryEngine:
             rejection_reasons.append("Candidate boundary exceeds source media boundaries")
         if not text.strip() and not clip_scenes and not clip_obs:
             rejection_reasons.append("Empty candidate: no speech or scene content detected")
+        if creative_direction == "action_motion" and speech_present and not has_action_evidence:
+            rejection_reasons.append(
+                "Action-floor gate: talking-only or low-motion sequence lacks action intensity"
+            )
 
         if any(w in first_words for w in ("and", "so", "but", "because")) and speech_present:
             warnings.append("Opening may require prior context (starts with conjunction)")
@@ -1843,9 +2083,11 @@ class HighlightDiscoveryEngine:
         # 5. Category Classification
         category = "Conversation"
         secondary_categories: List[str] = []
+        if cand.get("source") == "action_burst":
+            secondary_categories.append("action_burst")
 
-        if has_visual_action or creative_direction == "action_motion" or len(clip_scenes) >= 3:
-            category = "Action & Fight" if has_visual_action else "Action & Motion"
+        if has_visual_action or cand.get("source") == "action_burst" or (creative_direction == "action_motion" and has_action_evidence):
+            category = "Action & Fight" if (has_visual_action or avg_scene_change >= 0.44 or cand.get("source") == "action_burst") else "Action & Motion"
         elif creative_direction == "attitude_edit" or has_visual_attitude:
             category = "Attitude & Presence"
         elif creative_direction == "emotional_sad" or has_visual_sad:
@@ -1930,6 +2172,150 @@ class HighlightDiscoveryEngine:
         overlap_ratio_shorter = intersection / min(dur_a, dur_b)
         return tiou, overlap_ratio_a, overlap_ratio_shorter
 
+    @staticmethod
+    def _extract_history_segments(hist: Dict[str, Any]) -> List[Tuple[float, float]]:
+        """Extract segment-level intervals from history row or linked candidate ai_explanation."""
+        segs: List[Tuple[float, float]] = []
+        raw_segs = hist.get("segments_json")
+        if raw_segs:
+            try:
+                parsed = json.loads(raw_segs) if isinstance(raw_segs, str) else raw_segs
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, dict) and "start_time" in item and "end_time" in item:
+                            s0, s1 = float(item["start_time"]), float(item["end_time"])
+                            if s1 > s0:
+                                segs.append((s0, s1))
+            except Exception:
+                pass
+        if not segs and hist.get("candidate_ai_explanation_json"):
+            try:
+                expl = json.loads(hist["candidate_ai_explanation_json"])
+                for item in (expl.get("montage_segments") or []) if isinstance(expl, dict) else []:
+                    if isinstance(item, dict) and "start_time" in item and "end_time" in item:
+                        s0, s1 = float(item["start_time"]), float(item["end_time"])
+                        if s1 > s0:
+                            segs.append((s0, s1))
+            except Exception:
+                pass
+        if not segs:
+            s0 = float(hist.get("start_time", 0.0))
+            s1 = float(hist.get("end_time", 0.0))
+            if s1 > s0:
+                segs.append((s0, s1))
+        return segs
+
+    @staticmethod
+    def _extract_candidate_segments(cand: GeneratedCandidate) -> List[Tuple[float, float]]:
+        """Return inner montage segments if present, otherwise the candidate's outer interval."""
+        if cand.montage_segments:
+            out: List[Tuple[float, float]] = []
+            for seg in cand.montage_segments:
+                s0, s1 = float(seg.get("start_time", 0.0)), float(seg.get("end_time", 0.0))
+                if s1 > s0:
+                    out.append((s0, s1))
+            if out:
+                return out
+        return [(float(cand.start_time), float(cand.end_time))]
+
+    @staticmethod
+    def _segments_overlap_metrics(
+        segs_a: List[Tuple[float, float]],
+        segs_b: List[Tuple[float, float]],
+    ) -> Tuple[float, float, int]:
+        """Compute segment-level intersection seconds, shorter-set overlap ratio, and matched segment count."""
+        if not segs_a or not segs_b:
+            return 0.0, 0.0, 0
+        dur_a = sum(max(0.0, e - s) for s, e in segs_a)
+        dur_b = sum(max(0.0, e - s) for s, e in segs_b)
+        if dur_a <= 0.0 or dur_b <= 0.0:
+            return 0.0, 0.0, 0
+
+        total_inter = 0.0
+        matched_segments = 0
+        for a0, a1 in segs_a:
+            a_dur = max(0.001, a1 - a0)
+            seg_inter_acc = 0.0
+            for b0, b1 in segs_b:
+                inter = min(a1, b1) - max(a0, b0)
+                if inter > 0.0:
+                    seg_inter_acc += inter
+            total_inter += min(a_dur, seg_inter_acc)
+            if seg_inter_acc >= min(1.5, a_dur * 0.40):
+                matched_segments += 1
+
+        shorter_dur = min(dur_a, dur_b)
+        return total_inter, min(1.0, total_inter / shorter_dur), matched_segments
+
+    def _is_candidate_novel_against_history(
+        self,
+        cand: GeneratedCandidate,
+        history_clips: List[Dict[str, Any]],
+        novelty_mode: str = "strict",
+    ) -> bool:
+        """Check single-cut or montage candidate novelty at segment granularity against persistent history."""
+        if not history_clips:
+            return True
+
+        def _tokenize(text: str) -> set[str]:
+            if not text:
+                return set()
+            return {w.lower().strip(".,!?;:\"'()[]") for w in text.split() if len(w) > 2}
+
+        cand_segs = self._extract_candidate_segments(cand)
+        is_cand_montage = bool(cand.montage_segments) or cand.edit_mode == "montage"
+        cand_tokens = _tokenize(cand.description + " " + cand.suggested_title)
+        seg_ratio_limit = 0.35 if novelty_mode == "relaxed" else 0.25
+
+        for hist in history_clips:
+            hist_segs = hist.get("segments") or self._extract_history_segments(hist)
+            is_hist_montage = len(hist_segs) >= 2
+
+            if is_cand_montage or is_hist_montage:
+                inter_sec, shorter_seg_ratio, matched_segs = self._segments_overlap_metrics(cand_segs, hist_segs)
+                if shorter_seg_ratio >= seg_ratio_limit or matched_segs >= 2:
+                    return False
+                # Also reject near-exact single-span clone
+                if (
+                    len(cand_segs) == 1
+                    and len(hist_segs) == 1
+                    and abs(cand_segs[0][0] - hist_segs[0][0]) < 2.5
+                    and abs(cand_segs[0][1] - hist_segs[0][1]) < 2.5
+                ):
+                    return False
+                continue
+
+            # Single-cut vs single-cut historical checks
+            if abs(cand.start_time - hist["start_time"]) < 2.5 and abs(cand.end_time - hist["end_time"]) < 2.5:
+                return False
+
+            tiou, cand_overlap_ratio, shorter_overlap_ratio = self._compute_temporal_overlap(
+                cand.start_time, cand.end_time, hist["start_time"], hist["end_time"]
+            )
+            intersection = max(0.0, min(cand.end_time, hist["end_time"]) - max(cand.start_time, hist["start_time"]))
+            hist_dur = max(0.001, hist["end_time"] - hist["start_time"])
+            hist_overlap_ratio = intersection / hist_dur
+
+            iou_limit = 0.55 if novelty_mode == "relaxed" else 0.45
+            ratio_limit = 0.65 if novelty_mode == "relaxed" else 0.55
+            shorter_limit = 0.70 if novelty_mode == "relaxed" else 0.60
+
+            if (
+                tiou >= iou_limit
+                or cand_overlap_ratio >= ratio_limit
+                or hist_overlap_ratio >= ratio_limit
+                or shorter_overlap_ratio >= shorter_limit
+            ):
+                return False
+
+            hist_tokens = _tokenize(hist.get("title", ""))
+            if cand_tokens and hist_tokens and len(cand_tokens) > 3 and len(hist_tokens) > 3:
+                jaccard = len(cand_tokens & hist_tokens) / len(cand_tokens | hist_tokens)
+                if jaccard > 0.75 and cand_overlap_ratio > 0.30:
+                    return False
+
+        return True
+
     def _synthesize_montage_candidates(
         self,
         *,
@@ -1951,6 +2337,8 @@ class HighlightDiscoveryEngine:
         artistic_style: str = "natural",
         scene_narrative_meta: Optional[List[Dict[str, Any]]] = None,
         story_mode: str = "auto",
+        history_clips: Optional[List[Dict[str, Any]]] = None,
+        novelty_mode: str = "strict",
     ) -> List[GeneratedCandidate]:
         """Build cohesive non-contiguous Master Edit Shorts by removing gaps and ordering Hook -> Buildup -> Climax."""
         if media_duration < 6.0:
@@ -1996,6 +2384,23 @@ class HighlightDiscoveryEngine:
                 elif dur > beat_max:
                     break
 
+        if creative_direction in ("action_motion", "attitude_edit"):
+            burst_cap = min(max_duration, max(28.0, beat_max * 2.5))
+            for burst in self._cluster_action_bursts(
+                scenes=scenes,
+                min_duration=max(3.5, beat_min),
+                max_duration=burst_cap,
+            ):
+                bs, be = burst["start_time"], burst["end_time"]
+                raw_beats.append({
+                    "start_time": bs,
+                    "end_time": be,
+                    "source": "action_burst",
+                    "turn_ids": [],
+                    "text": f"Full action burst ({burst['cut_count']} cuts)",
+                    "primary_speaker": "Visual",
+                })
+
         for sc in scenes:
             sc_start = float(sc["start_time"])
             sc_end = float(sc["end_time"])
@@ -2038,8 +2443,10 @@ class HighlightDiscoveryEngine:
         if not raw_beats:
             return []
 
+        effective_beat_cap = min(max_duration, max(28.0, beat_max * 2.5)) if creative_direction in ("action_motion", "attitude_edit") else beat_max
         scored_beats: List[GeneratedCandidate] = []
         for beat in raw_beats[:400]:
+            cur_beat_max = effective_beat_cap if beat.get("source") == "action_burst" else beat_max
             sb = self._score_candidate(
                 cand=beat,
                 segments=segments,
@@ -2050,14 +2457,29 @@ class HighlightDiscoveryEngine:
                 words=words,
                 media_duration=media_duration,
                 min_duration=beat_min,
-                max_duration=beat_max,
+                max_duration=cur_beat_max,
                 creative_direction=creative_direction,
                 generation_run_id=generation_run_id,
                 custom_weights=custom_weights,
                 temporal_index=temporal_index,
             )
-            if sb.duration >= beat_min and (sb.end_time - sb.start_time) <= beat_max:
+            if sb.duration >= beat_min and (sb.end_time - sb.start_time) <= cur_beat_max and sb.gate_result.passed:
                 scored_beats.append(sb)
+
+        # Exclude beats that overlap previously generated clip segments so Generate More discovers fresh chapters
+        if history_clips:
+            beat_overlap_cap = 0.45 if novelty_mode == "relaxed" else 0.30
+            hist_all_segs: List[Tuple[float, float]] = []
+            for h in history_clips:
+                hist_all_segs.extend(h.get("segments") or self._extract_history_segments(h))
+            fresh_beats: List[GeneratedCandidate] = []
+            for sb in scored_beats:
+                _, beat_hist_ratio, _ = self._segments_overlap_metrics(
+                    [(sb.start_time, sb.end_time)], hist_all_segs
+                )
+                if beat_hist_ratio < beat_overlap_cap:
+                    fresh_beats.append(sb)
+            scored_beats = fresh_beats
 
         if not scored_beats:
             return []
@@ -2067,8 +2489,8 @@ class HighlightDiscoveryEngine:
         distinct_beats: List[GeneratedCandidate] = []
         for b in scored_beats:
             if any(
-                self._compute_temporal_overlap(b.start_time, b.end_time, d.start_time, d.end_time)[2] >= 0.35
-                or abs(b.start_time - d.start_time) < 2.0
+                self._compute_temporal_overlap(b.start_time, b.end_time, d.start_time, d.end_time)[2] >= 0.25
+                or abs(b.start_time - d.start_time) < 2.5
                 for d in distinct_beats
             ):
                 continue
@@ -2170,13 +2592,14 @@ class HighlightDiscoveryEngine:
             if len(chosen) < 2:
                 continue
 
-            # Order chosen beats like a senior editor & refine clean boundaries/transitions (Task 4.5)
+            # Order chosen beats chronologically inside chapter & refine boundaries/transitions (Tasks 4.5 + 5.6)
             planned_cuts, shot_variety_score = plan_senior_editorial_montage(
                 chosen,
                 node_by_id,
                 words=words,
                 artistic_style=artistic_style,
                 media_duration=media_duration,
+                chronological=(story_mode != "teaser_hook"),
             )
             if len(planned_cuts) < 2:
                 continue
@@ -2399,6 +2822,89 @@ class HighlightDiscoveryEngine:
 
         return candidates
 
+    @staticmethod
+    def _cluster_action_bursts(
+        scenes: List[Dict[str, Any]],
+        min_duration: float = 10.0,
+        max_duration: float = 90.0,
+        max_gap: float = 2.5,
+    ) -> List[Dict[str, Any]]:
+        """Merge contiguous rapid-cut or high-motion scenes into uninterrupted full Action Blocks."""
+        if not scenes:
+            return []
+
+        ordered = sorted(scenes, key=lambda s: float(s.get("start_time", 0.0)))
+        n = len(ordered)
+
+        def _is_action_shot(idx: int) -> bool:
+            sc = ordered[idx]
+            s0 = float(sc.get("start_time", 0.0))
+            s1 = float(sc.get("end_time", 0.0))
+            dur = max(0.0, s1 - s0)
+            chg = float(sc.get("change_score", 0.0) or 0.0)
+            if chg >= 0.42:
+                return True
+            # Rapid anime/action cut cadence: shot <= 3.2s next to another short/dynamic shot
+            if dur <= 3.2:
+                prev_short = idx > 0 and (float(ordered[idx - 1]["end_time"]) - float(ordered[idx - 1]["start_time"])) <= 3.5
+                next_short = idx + 1 < n and (float(ordered[idx + 1]["end_time"]) - float(ordered[idx + 1]["start_time"])) <= 3.5
+                if prev_short or next_short:
+                    return True
+            return False
+
+        bursts: List[Dict[str, Any]] = []
+        i = 0
+        while i < n:
+            if not _is_action_shot(i):
+                i += 1
+                continue
+
+            b_start = float(ordered[i]["start_time"])
+            b_end = float(ordered[i]["end_time"])
+            motions = [float(ordered[i].get("change_score", 0.0) or 0.0)]
+            cuts = 1
+            j = i + 1
+            bridged_quiet = False
+
+            while j < n:
+                nx = ordered[j]
+                ns = float(nx["start_time"])
+                ne = float(nx["end_time"])
+                ndur = ne - ns
+                gap = ns - b_end
+                if gap > max_gap or (ne - b_start) > max_duration:
+                    break
+                if _is_action_shot(j):
+                    b_end = ne
+                    motions.append(float(nx.get("change_score", 0.0) or 0.0))
+                    cuts += 1
+                    bridged_quiet = False
+                    j += 1
+                elif not bridged_quiet and ndur <= 3.0 and (j + 1 < n) and _is_action_shot(j + 1) and (float(ordered[j + 1]["end_time"]) - b_start) <= max_duration:
+                    # Bridge a single brief reaction shot inside an ongoing fight sequence
+                    b_end = ne
+                    motions.append(float(nx.get("change_score", 0.0) or 0.0))
+                    cuts += 1
+                    bridged_quiet = True
+                    j += 1
+                else:
+                    break
+
+            span = round(b_end - b_start, 3)
+            if span >= min_duration and cuts >= 2:
+                bursts.append({
+                    "start_time": round(b_start, 3),
+                    "end_time": round(b_end, 3),
+                    "duration": span,
+                    "cut_count": cuts,
+                    "avg_motion": round(sum(motions) / max(1, len(motions)), 4),
+                })
+                i = j
+            else:
+                i += 1
+
+        return bursts
+
     def _persist_candidates_and_history(
         self,
         candidates: List[GeneratedCandidate],
@@ -2561,20 +3067,51 @@ class HighlightDiscoveryEngine:
 
                 # Persist to media_generated_clips_history for persistent novelty non-repetition
                 clip_hist_id = f"clip_hist_{uuid.uuid4().hex[:12]}"
-                conn.execute(
-                    """
-                    INSERT INTO media_generated_clips_history (
-                        id, media_asset_id, project_id, generation_run_id,
-                        candidate_id, start_time, end_time, duration,
-                        creative_direction, aspect_ratio, score, title, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        clip_hist_id, media_asset_id, project_id, generation_run_id,
-                        cand.id, cand.start_time, cand.end_time, cand.duration,
-                        cand.creative_direction, aspect_ratio, b.total_score, cand.suggested_title, now,
-                    ),
+                segs_payload = (
+                    json.dumps(
+                        [
+                            {"start_time": float(s["start_time"]), "end_time": float(s["end_time"])}
+                            for s in cand.montage_segments
+                        ]
+                    )
+                    if cand.montage_segments
+                    else None
                 )
+                hist_cols = {
+                    r["name"]
+                    for r in conn.execute("PRAGMA table_info(media_generated_clips_history)").fetchall()
+                }
+                if "segments_json" in hist_cols:
+                    conn.execute(
+                        """
+                        INSERT INTO media_generated_clips_history (
+                            id, media_asset_id, project_id, generation_run_id,
+                            candidate_id, start_time, end_time, duration,
+                            creative_direction, aspect_ratio, score, title, segments_json, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clip_hist_id, media_asset_id, project_id, generation_run_id,
+                            cand.id, cand.start_time, cand.end_time, cand.duration,
+                            cand.creative_direction, aspect_ratio, b.total_score, cand.suggested_title,
+                            segs_payload, now,
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO media_generated_clips_history (
+                            id, media_asset_id, project_id, generation_run_id,
+                            candidate_id, start_time, end_time, duration,
+                            creative_direction, aspect_ratio, score, title, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            clip_hist_id, media_asset_id, project_id, generation_run_id,
+                            cand.id, cand.start_time, cand.end_time, cand.duration,
+                            cand.creative_direction, aspect_ratio, b.total_score, cand.suggested_title, now,
+                        ),
+                    )
 
                 results.append(
                     {

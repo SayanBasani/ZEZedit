@@ -44,16 +44,20 @@ class OllamaVisionAnalyzer:
         self,
         base_url: str = "http://127.0.0.1:11434",
         model: str = "qwen3-vl:4b-instruct",
-        timeout_seconds: float = 12.0,
+        timeout_seconds: float = 45.0,
+        max_consecutive_failures: int = 3,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_seconds = timeout_seconds
         self._disabled = False
+        self._consecutive_failures = 0
+        self._max_consecutive_failures = max(1, int(max_consecutive_failures))
 
     def reset(self) -> None:
-        """Reset disabled state for a new analysis run."""
+        """Reset disabled state and failure counter for a new analysis run."""
         self._disabled = False
+        self._consecutive_failures = 0
 
     async def is_available(self) -> bool:
         """Check if Ollama service is reachable."""
@@ -94,6 +98,7 @@ class OllamaVisionAnalyzer:
             "prompt": prompt,
             "images": [_encode_image_b64(image_path)],
             "stream": False,
+            "keep_alive": "10m",
             "options": {"temperature": 0.2, "num_predict": 150},
         }
 
@@ -104,12 +109,34 @@ class OllamaVisionAnalyzer:
                     data = resp.json()
                     response_text = data.get("response", "").strip()
                     if response_text:
+                        self._consecutive_failures = 0
                         return self._parse_response(response_text, timestamp, frame_id)
-        except Exception as exc:
-            logger.warning("Ollama vision analysis request failed: %s; using fast heuristic fallback for remaining frames", exc)
+                self._record_failure(f"HTTP {resp.status_code}")
+        except httpx.ConnectError as exc:
+            logger.warning("Ollama service unreachable (%s); disabling vision for remainder of run", exc)
             self._disabled = True
+        except Exception as exc:
+            self._record_failure(str(exc))
 
         return self._heuristic_fallback(image_path, timestamp, frame_id)
+
+    def _record_failure(self, reason: str) -> None:
+        """Track consecutive vision errors and disable only after threshold is exceeded."""
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= self._max_consecutive_failures:
+            logger.warning(
+                "Ollama vision failed %d consecutive times (%s); disabling vision for remaining frames",
+                self._consecutive_failures,
+                reason,
+            )
+            self._disabled = True
+        else:
+            logger.warning(
+                "Ollama vision attempt failed (%s; failure %d/%d); using fallback for this scene only",
+                reason,
+                self._consecutive_failures,
+                self._max_consecutive_failures,
+            )
 
     async def analyze_scene_strip(
         self,
@@ -165,25 +192,42 @@ class OllamaVisionAnalyzer:
             "prompt": prompt,
             "images": [_encode_image_b64(strip_path)],
             "stream": False,
+            "keep_alive": "10m",
             "format": "json",
             "options": {"temperature": 0.15, "num_predict": 240},
         }
-        try:
-            async with httpx.AsyncClient(timeout=max(self.timeout_seconds, 18.0)) as client:
-                resp = await client.post(f"{self.base_url}/api/generate", json=payload)
-                if resp.status_code == 200:
-                    response_text = resp.json().get("response", "").strip()
-                    if response_text:
-                        return self._parse_strip_json_response(
-                            response_text,
-                            timestamp=mid_ts,
-                            frame_id=frame_id,
-                            motion_score=motion_score,
-                            transcript_snippet=transcript_snippet,
-                        )
-        except Exception as exc:
-            logger.warning("Ollama strip vision failed: %s; switching to motion-aware fallback", exc)
-            self._disabled = True
+        strip_timeout = max(float(self.timeout_seconds), 45.0)
+        attempts = 2 if self._consecutive_failures == 0 else 1
+        for attempt_idx in range(attempts):
+            req_timeout = strip_timeout if attempt_idx == 0 else max(strip_timeout, 60.0)
+            try:
+                async with httpx.AsyncClient(timeout=req_timeout) as client:
+                    resp = await client.post(f"{self.base_url}/api/generate", json=payload)
+                    if resp.status_code == 200:
+                        response_text = resp.json().get("response", "").strip()
+                        if response_text:
+                            self._consecutive_failures = 0
+                            return self._parse_strip_json_response(
+                                response_text,
+                                timestamp=mid_ts,
+                                frame_id=frame_id,
+                                motion_score=motion_score,
+                                transcript_snippet=transcript_snippet,
+                            )
+                    self._record_failure(f"HTTP {resp.status_code}")
+                    break
+            except httpx.ConnectError as exc:
+                logger.warning("Ollama strip vision unreachable (%s); disabling vision for remainder of run", exc)
+                self._disabled = True
+                break
+            except httpx.TimeoutException as exc:
+                if attempt_idx + 1 < attempts:
+                    logger.info("Ollama vision cold-start timed out at %.0fs; retrying once with extended warm-up timeout", req_timeout)
+                    continue
+                self._record_failure(f"timeout ({exc})")
+            except Exception as exc:
+                self._record_failure(str(exc))
+                break
 
         return self._strip_heuristic_fallback(
             strip_path=strip_path,
@@ -341,14 +385,15 @@ class OllamaVisionAnalyzer:
         sig_dict["camera_shot"] = "medium"
         sig_dict["narrative_role_hint"] = "climax" if motion_score >= 0.6 else "escalation"
         size_kb = strip_path.stat().st_size / 1024.0
+        act_label = sig.primary_action if sig.primary_action not in ("calm_dialogue", "reaction_gesture") else "minimal_motion"
         return [
             VisualObservation(
                 timestamp=timestamp,
                 frame_id=frame_id,
-                category="action_intensity" if motion_score >= 0.35 else "scene_setting",
+                category="action_intensity" if motion_score >= 0.50 else "scene_setting",
                 description=(
                     f"Multi-frame strip ({size_kb:.1f} KB, motion={motion_score:.2f}, "
-                    f"emotion={sig.primary_emotion}, action={sig.primary_action})."
+                    f"emotion={sig.primary_emotion}, activity={act_label})."
                 ),
                 provider_model="heuristic_fallback",
                 confidence=0.65 if (motion_score > 0.0 or transcript_snippet) else 0.5,

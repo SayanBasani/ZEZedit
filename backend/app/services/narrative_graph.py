@@ -302,7 +302,21 @@ class NarrativeGraphEngine:
             total *= 0.60
 
         total = round(max(0.0, min(1.0, total)), 4)
-        coherent = bool(total >= self.min_edge_coherence and not (char_mismatch and topic_jaccard < 0.05 and emotion_arc < 0.55))
+
+        # Chapter-locality constraint: penalize and reject jumps across distant chapters (>4 min apart) unless thematic mode
+        temporal_gap = max(0.0, max(node_a.start_time, node_b.start_time) - min(node_a.end_time, node_b.end_time))
+        chapter_ok = True
+        if story_mode != "thematic" and temporal_gap > 210.0:
+            total = round(total * (0.42 if temporal_gap > 360.0 else 0.65), 4)
+            reasons.append("chapter distance penalty")
+            if temporal_gap > 240.0:
+                chapter_ok = False
+
+        coherent = bool(
+            chapter_ok
+            and total >= self.min_edge_coherence
+            and not (char_mismatch and topic_jaccard < 0.05 and emotion_arc < 0.55)
+        )
 
         return NarrativeEdge(
             source_id=node_a.node_id,
@@ -350,39 +364,69 @@ class NarrativeGraphEngine:
         creative_direction: str = "best_overall",
         story_mode: str = "auto",
         min_thread_coherence: Optional[float] = None,
+        chapter_window_sec: Optional[float] = None,
     ) -> List[Tuple[List[NarrativeBeatNode], float, List[NarrativeEdge]]]:
-        """Greedily grow high-coherence montage threads and prune/reject disconnected clips."""
+        """Greedily grow chapter-local chronological montage threads and reject disconnected clips."""
         if len(nodes) < 2:
             return []
 
         threshold = self.min_edge_coherence if min_thread_coherence is None else min_thread_coherence
         ranked_anchors = sorted(nodes, key=lambda n: n.base_score, reverse=True)
         used_node_ids: Set[str] = set()
+        used_intervals: List[Tuple[float, float]] = []
         threads: List[Tuple[List[NarrativeBeatNode], float, List[NarrativeEdge]]] = []
-        target_dur = min(max_duration, max(min_duration, (min_duration + max_duration) * 0.55))
+        target_dur = min(max_duration, max(min_duration, (min_duration + max_duration) * 0.65))
+
+        media_span = max(n.end_time for n in nodes) - min(n.start_time for n in nodes)
+        if chapter_window_sec is not None:
+            eff_chapter_window = float(chapter_window_sec)
+        elif story_mode != "thematic" and media_span > 180.0:
+            # Keep long-episode stories inside a single focused narrative chapter (~2.5-3.5 min)
+            eff_chapter_window = min(210.0, max(120.0, max_duration * 2.5))
+        else:
+            eff_chapter_window = max(210.0, media_span)
+
+        def _overlaps_used(n: NarrativeBeatNode) -> bool:
+            if n.node_id in used_node_ids:
+                return True
+            n_dur = max(0.001, n.end_time - n.start_time)
+            for u0, u1 in used_intervals:
+                inter = min(n.end_time, u1) - max(n.start_time, u0)
+                if inter <= 0.0:
+                    continue
+                shorter = min(n_dur, max(0.001, u1 - u0))
+                if (inter / shorter) >= 0.25:
+                    return True
+            return False
 
         for anchor in ranked_anchors:
             if len(threads) >= target_count:
                 break
-            if anchor.node_id in used_node_ids:
+            if _overlaps_used(anchor):
                 continue
 
             chosen: List[NarrativeBeatNode] = [anchor]
             chosen_edges: List[NarrativeEdge] = []
             acc_dur = anchor.duration
 
-            while len(chosen) < 5 and acc_dur < target_dur:
+            while len(chosen) < 7 and acc_dur < target_dur:
                 best_candidate: Optional[NarrativeBeatNode] = None
                 best_edge: Optional[NarrativeEdge] = None
                 best_gain = -1.0
+                win_start = min(c.start_time for c in chosen)
+                win_end = max(c.end_time for c in chosen)
 
                 for cand in ranked_anchors:
-                    if cand.node_id in used_node_ids or any(c.node_id == cand.node_id for c in chosen):
+                    if _overlaps_used(cand) or any(c.node_id == cand.node_id for c in chosen):
                         continue
                     # Reject temporally overlapping cuts
                     if any(not (cand.end_time <= c.start_time + 0.5 or cand.start_time >= c.end_time - 0.5) for c in chosen):
                         continue
                     if acc_dur + cand.duration > max_duration and len(chosen) >= 2:
+                        continue
+                    # Enforce localized chapter containment so story beats stay inside one contiguous narrative chapter
+                    new_span = max(win_end, cand.end_time) - min(win_start, cand.start_time)
+                    if new_span > eff_chapter_window:
                         continue
 
                     # Evaluate coherence against ALL already selected beats in thread
@@ -401,7 +445,13 @@ class NarrativeGraphEngine:
                     if avg_coh < threshold:
                         continue
 
-                    gain = avg_coh * 0.65 + min(1.0, cand.base_score / 100.0) * 0.35
+                    # Locality preference: closer sequential beats within the same chapter score higher
+                    min_gap = min(
+                        max(0.0, cand.start_time - c.end_time) if cand.start_time >= c.end_time else max(0.0, c.start_time - cand.end_time)
+                        for c in chosen
+                    )
+                    proximity_score = max(0.0, 1.0 - (min_gap / max(60.0, eff_chapter_window)))
+                    gain = avg_coh * 0.52 + min(1.0, cand.base_score / 100.0) * 0.28 + proximity_score * 0.20
                     if gain > best_gain:
                         best_gain = gain
                         best_candidate = cand
@@ -426,6 +476,8 @@ class NarrativeGraphEngine:
 
             for c in chosen:
                 used_node_ids.add(c.node_id)
-            threads.append((chosen, thread_coherence, chosen_edges))
+                used_intervals.append((c.start_time, c.end_time))
+            ordered_chosen = sorted(chosen, key=lambda n: (n.start_time, n.end_time))
+            threads.append((ordered_chosen, thread_coherence, chosen_edges))
 
         return threads

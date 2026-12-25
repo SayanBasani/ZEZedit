@@ -63,6 +63,7 @@ class DiscoverHighlightsRequest(BaseModel):
     min_separation_seconds: float = Field(default=0.0)
     edit_mode: str = Field(default="single", description="'single', 'montage', or 'auto'")
     artistic_style: str = Field(default="natural", description="Artistic visual look & pacing preset")
+    story_mode: str = Field(default="auto", description="'auto', 'chronological', 'storyline', 'thematic', or 'teaser_hook'")
 
 
 class UpdateCandidateRequest(BaseModel):
@@ -318,6 +319,7 @@ def start_highlight_discovery(
             "min_separation_seconds": payload.min_separation_seconds,
             "edit_mode": payload.edit_mode,
             "artistic_style": payload.artistic_style,
+            "story_mode": payload.story_mode,
             "use_ai_explanations": payload.use_ai_explanations,
             "selected_scene_ids": payload.selected_scene_ids,
             "excluded_scene_ids": payload.excluded_scene_ids,
@@ -337,8 +339,8 @@ def start_highlight_discovery(
                 job_id=job.id,
                 creative_direction=payload.creative_direction,
                 aspect_ratio=payload.aspect_ratio,
-                min_duration=payload.min_duration or 12.0,
-                max_duration=payload.max_duration or 60.0,
+                min_duration=payload.min_duration,
+                max_duration=payload.max_duration,
                 target_clip_count=payload.target_clip_count,
                 duration_preference=payload.duration_preference,
                 novelty_mode=payload.novelty_mode,
@@ -352,6 +354,7 @@ def start_highlight_discovery(
                 min_separation_seconds=payload.min_separation_seconds,
                 edit_mode=payload.edit_mode,
                 artistic_style=payload.artistic_style,
+                story_mode=payload.story_mode,
             )
             if not results:
                 job_orchestrator.complete_job(job.id, result_summary={"status": "completed", "count": 0})

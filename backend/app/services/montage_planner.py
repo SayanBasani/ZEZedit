@@ -135,53 +135,75 @@ def plan_senior_editorial_montage(
     words: Sequence[Dict[str, Any]] = (),
     artistic_style: str = "natural",
     media_duration: Optional[float] = None,
+    chronological: bool = False,
 ) -> Tuple[List[EditorialSegmentPlan], float]:
-    """Sequence coherent beats like a senior editor: Hook -> Shot-Rhythm Buildup -> Climax + Transitions."""
+    """Sequence coherent beats (strictly chronological chapter flow when chronological=True) + Transitions."""
     if len(chosen_beats) < 2:
         return [], 0.0
 
-    # 1. Pick strongest visual/attention Hook
-    hook_beat = max(
-        chosen_beats,
-        key=lambda b: (
-            b.score_breakdown.hook_strength * 0.55
-            + b.score_breakdown.visual_interest * 0.25
-            + (12.0 if (b.id in node_by_id and node_by_id[b.id].has_setup_cue) else 0.0)
-            + b.score_breakdown.total_score * 0.15
-        ),
-    )
-    remaining = [b for b in chosen_beats if b.id != hook_beat.id]
+    full_sequence: List[Tuple[str, Any, NarrativeBeatNode]] = []
+    if chronological:
+        ordered_beats = sorted(chosen_beats, key=lambda b: (float(b.start_time), float(b.end_time)))
+        for idx, b_item in enumerate(ordered_beats):
+            n_item = node_by_id.get(b_item.id) or NarrativeBeatNode(
+                node_id=b_item.id,
+                scene_index=idx,
+                start_time=b_item.start_time,
+                end_time=b_item.end_time,
+                duration=b_item.duration,
+            )
+            if idx == 0:
+                role = "hook"
+            elif idx == len(ordered_beats) - 1:
+                role = "climax"
+            elif n_item.narrative_role_hint == "reaction":
+                role = "reaction"
+            else:
+                role = "buildup"
+            full_sequence.append((role, b_item, n_item))
+    else:
+        # 1. Pick strongest visual/attention Hook
+        hook_beat = max(
+            chosen_beats,
+            key=lambda b: (
+                b.score_breakdown.hook_strength * 0.55
+                + b.score_breakdown.visual_interest * 0.25
+                + (12.0 if (b.id in node_by_id and node_by_id[b.id].has_setup_cue) else 0.0)
+                + b.score_breakdown.total_score * 0.15
+            ),
+        )
+        remaining = [b for b in chosen_beats if b.id != hook_beat.id]
 
-    # 2. Pick strongest emotional/action Climax / Payoff
-    climax_beat = max(
-        remaining,
-        key=lambda b: (
-            b.score_breakdown.emotional_intensity * 0.42
-            + b.score_breakdown.action_motion * 0.33
-            + (10.0 if (b.id in node_by_id and node_by_id[b.id].has_payoff_cue) else 0.0)
-            + b.score_breakdown.total_score * 0.20
-        ),
-    )
+        # 2. Pick strongest emotional/action Climax / Payoff
+        climax_beat = max(
+            remaining,
+            key=lambda b: (
+                b.score_breakdown.emotional_intensity * 0.42
+                + b.score_breakdown.action_motion * 0.33
+                + (10.0 if (b.id in node_by_id and node_by_id[b.id].has_payoff_cue) else 0.0)
+                + b.score_breakdown.total_score * 0.20
+            ),
+        )
 
-    hook_node = node_by_id.get(hook_beat.id) or NarrativeBeatNode(
-        node_id=hook_beat.id, scene_index=0, start_time=hook_beat.start_time, end_time=hook_beat.end_time, duration=hook_beat.duration
-    )
-    buildup_pairs = [
-        (b, node_by_id.get(b.id) or NarrativeBeatNode(node_id=b.id, scene_index=i + 1, start_time=b.start_time, end_time=b.end_time, duration=b.duration))
-        for i, b in enumerate(remaining)
-        if b.id != climax_beat.id
-    ]
-    ordered_buildup = _order_buildup_for_shot_rhythm(buildup_pairs, hook_node.camera_shot)
+        hook_node = node_by_id.get(hook_beat.id) or NarrativeBeatNode(
+            node_id=hook_beat.id, scene_index=0, start_time=hook_beat.start_time, end_time=hook_beat.end_time, duration=hook_beat.duration
+        )
+        buildup_pairs = [
+            (b, node_by_id.get(b.id) or NarrativeBeatNode(node_id=b.id, scene_index=i + 1, start_time=b.start_time, end_time=b.end_time, duration=b.duration))
+            for i, b in enumerate(remaining)
+            if b.id != climax_beat.id
+        ]
+        ordered_buildup = _order_buildup_for_shot_rhythm(buildup_pairs, hook_node.camera_shot)
 
-    climax_node = node_by_id.get(climax_beat.id) or NarrativeBeatNode(
-        node_id=climax_beat.id, scene_index=len(chosen_beats) - 1, start_time=climax_beat.start_time, end_time=climax_beat.end_time, duration=climax_beat.duration
-    )
+        climax_node = node_by_id.get(climax_beat.id) or NarrativeBeatNode(
+            node_id=climax_beat.id, scene_index=len(chosen_beats) - 1, start_time=climax_beat.start_time, end_time=climax_beat.end_time, duration=climax_beat.duration
+        )
 
-    full_sequence: List[Tuple[str, Any, NarrativeBeatNode]] = [("hook", hook_beat, hook_node)]
-    for b_item, n_item in ordered_buildup:
-        role = "reaction" if n_item.narrative_role_hint == "reaction" else "buildup"
-        full_sequence.append((role, b_item, n_item))
-    full_sequence.append(("climax", climax_beat, climax_node))
+        full_sequence.append(("hook", hook_beat, hook_node))
+        for b_item, n_item in ordered_buildup:
+            role = "reaction" if n_item.narrative_role_hint == "reaction" else "buildup"
+            full_sequence.append((role, b_item, n_item))
+        full_sequence.append(("climax", climax_beat, climax_node))
 
     plans: List[EditorialSegmentPlan] = []
     for idx, (role, beat, node) in enumerate(full_sequence):
@@ -199,9 +221,24 @@ def plan_senior_editorial_montage(
                 b_reason = "conflict_preserved"
                 break
 
+        # Dead-pause / overlap / micro-gap bridge: ensure chronological cuts NEVER overlap and micro-gaps bridge cleanly
+        remaining_after = len(full_sequence) - (idx + 1)
+        if chronological and plans and (s_ref - plans[-1].end_time) <= 1.2:
+            if (plans[-1].duration + max(0.0, e_ref - plans[-1].end_time)) <= 22.0 and (len(plans) + remaining_after) >= 2:
+                prev_plan = plans[-1]
+                prev_plan.end_time = max(prev_plan.end_time, e_ref)
+                prev_plan.duration = round(max(0.5, prev_plan.end_time - prev_plan.start_time), 3)
+                prev_plan.boundary_reason = "dead_pause_bridged"
+                continue
+            s_ref = round(plans[-1].end_time, 3)
+            e_ref = round(e_ref, 3)
+            if e_ref <= s_ref + 0.5:
+                continue
+            b_reason = "continuous_flow_join"
+
         plans.append(
             EditorialSegmentPlan(
-                order=idx + 1,
+                order=len(plans) + 1,
                 role=role,
                 node=node,
                 beat=beat,
@@ -213,6 +250,10 @@ def plan_senior_editorial_montage(
                 character_ids=sorted(node.character_ids),
             )
         )
+
+    if len(plans) >= 2:
+        plans[0].role = "hook"
+        plans[-1].role = "climax"
 
     # 3. Assign pairwise transition style cleanly (stored on incoming segment i -> i+1 as plans[i].transition_type)
     for idx in range(len(plans)):

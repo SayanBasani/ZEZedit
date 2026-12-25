@@ -132,11 +132,67 @@ def detect_scenes_ffmpeg(
 
     logger.info("Detected %d scene(s) across %.2fs video", len(scenes), effective_duration)
 
+    # Compute genuine per-scene motion energy instead of leaving flat cut thresholds
+    score_scene_motion(video_path, scenes)
+
     # Generate scene thumbnails if directory specified
     if thumbnails_dir is not None:
         generate_scene_thumbnails(video_path, scenes, thumbnails_dir)
 
     return scenes
+
+
+def score_scene_motion(video_path: Path, scenes: List[DetectedScene]) -> None:
+    """Populate per-scene change_score [0.0, 1.0] from intra-scene pixel motion and cut cadence."""
+    if not scenes or not video_path.exists():
+        return
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+    except Exception:
+        return
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        cap.release()
+        return
+
+    try:
+        for sc in scenes:
+            dur = max(0.0, sc.end_time - sc.start_time)
+            if dur < 0.08:
+                continue
+            pad = min(0.15, dur * 0.15)
+            t1 = sc.start_time + pad
+            t2 = (sc.start_time + sc.end_time) * 0.5
+            t3 = max(t1, sc.end_time - pad)
+            sample_times = [t1, t2, t3] if dur >= 0.4 else [t1, t3]
+
+            frames_gray = []
+            for ts in sample_times:
+                cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    continue
+                small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                frames_gray.append(gray)
+
+            if len(frames_gray) >= 2:
+                diffs = [
+                    float(np.mean(cv2.absdiff(frames_gray[i], frames_gray[i + 1]))) / 255.0
+                    for i in range(len(frames_gray) - 1)
+                ]
+                mean_diff = sum(diffs) / len(diffs)
+                motion_norm = min(0.88, mean_diff * 4.5)
+                cadence_bonus = 0.12 if dur <= 2.2 else (0.06 if dur <= 3.5 else 0.0)
+                sc.change_score = round(min(1.0, max(0.02, motion_norm + cadence_bonus)), 4)
+            elif dur <= 2.2:
+                sc.change_score = round(min(1.0, float(sc.change_score or 0.35) + 0.10), 4)
+    except Exception as exc:
+        logger.debug("Scene motion scoring fallback (%s): %s", video_path.name, exc)
+    finally:
+        cap.release()
 
 
 def generate_scene_thumbnails(

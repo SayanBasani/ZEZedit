@@ -35,13 +35,92 @@ class AudioMetadata:
     speech_density: float = 1.0
     silence_intervals: List[Dict[str, float]] = field(default_factory=list)
     prosody_windows: List[Dict[str, Any]] = field(default_factory=list)
+    selected_stream_ordinal: int = 0
+    selected_language: Optional[str] = None
+    available_audio_tracks: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
 
-def inspect_audio_stream(input_path: Path) -> AudioMetadata:
-    """Inspect input media for audio streams and properties via FFprobe."""
+_ISO_639_2_TO_1 = {
+    "eng": "en",
+    "en": "en",
+    "hin": "hi",
+    "hi": "hi",
+    "jpn": "ja",
+    "ja": "ja",
+    "spa": "es",
+    "es": "es",
+    "fra": "fr",
+    "fre": "fr",
+    "fr": "fr",
+    "deu": "de",
+    "ger": "de",
+    "de": "de",
+    "kor": "ko",
+    "ko": "ko",
+    "zho": "zh",
+    "chi": "zh",
+    "zh": "zh",
+    "por": "pt",
+    "pt": "pt",
+    "rus": "ru",
+    "ru": "ru",
+}
+
+
+def normalize_language_code(raw_lang: Optional[str]) -> Optional[str]:
+    """Normalize FFprobe audio language tag to a 2-letter Whisper ISO-639-1 code when known."""
+    if not raw_lang:
+        return None
+    cleaned = str(raw_lang).strip().lower()
+    if not cleaned or cleaned in ("und", "unknown", "none"):
+        return None
+    return _ISO_639_2_TO_1.get(cleaned, cleaned[:2] if len(cleaned) >= 2 and cleaned.isalpha() else None)
+
+
+def select_best_audio_stream(
+    streams: List[Dict[str, Any]],
+    preferred_languages: Tuple[str, ...] = ("en", "hi", "ja"),
+) -> Tuple[int, Dict[str, Any], Optional[str]]:
+    """Choose the cleanest audio track ordinal on multi-track media (preferring English when present)."""
+    if not streams:
+        return 0, {}, None
+
+    scored: List[Tuple[Tuple[int, int, int, int], int, Dict[str, Any], Optional[str]]] = []
+    for ordinal, st in enumerate(streams):
+        tags = st.get("tags") or {}
+        disp = st.get("disposition") or {}
+        norm_lang = normalize_language_code(tags.get("language"))
+        title = str(tags.get("title") or "").lower()
+
+        if norm_lang and norm_lang in preferred_languages:
+            lang_rank = len(preferred_languages) - preferred_languages.index(norm_lang)
+        elif norm_lang:
+            lang_rank = 1
+        else:
+            lang_rank = 0
+
+        # Penalize commentary/descriptive tracks relative to primary dialogue tracks
+        is_commentary = 1 if ("commentary" in title or disp.get("comment") == 1) else 0
+        is_default = 1 if disp.get("default") == 1 else 0
+        ch = int(st.get("channels") or 0)
+
+        rank_key = (lang_rank, 1 - is_commentary, is_default, ch)
+        scored.append((rank_key, ordinal, st, norm_lang))
+
+    # Stable tie-breaker: preserve earliest ordinal on equal rank
+    scored.sort(key=lambda item: (item[0], -item[1]), reverse=True)
+    _, best_ordinal, best_stream, best_lang = scored[0]
+    return best_ordinal, best_stream, best_lang
+
+
+def inspect_audio_stream(
+    input_path: Path,
+    preferred_languages: Tuple[str, ...] = ("en", "hi", "ja"),
+) -> AudioMetadata:
+    """Inspect input media for audio streams and select the best track via FFprobe."""
     settings = get_settings()
     ffprobe_bin = settings.ffprobe_path or "ffprobe"
 
@@ -52,7 +131,7 @@ def inspect_audio_stream(input_path: Path) -> AudioMetadata:
         ffprobe_bin,
         "-v", "error",
         "-select_streams", "a",
-        "-show_entries", "stream=index,codec_name,channels,sample_rate,bit_rate,duration",
+        "-show_entries", "stream=index,codec_name,channels,sample_rate,bit_rate,duration,disposition:stream_tags=language,title",
         "-show_entries", "format=duration,bit_rate",
         "-of", "json",
         str(input_path),
@@ -82,13 +161,34 @@ def inspect_audio_stream(input_path: Path) -> AudioMetadata:
             silence_intervals=[{"start": 0.0, "end": dur, "duration": dur}] if dur > 0 else [],
         )
 
-    # Use first audio stream
-    st = streams[0]
+    # Select best audio stream across multi-track containers (e.g. MKV with hin/eng/jpn)
+    best_ordinal, st, selected_lang = select_best_audio_stream(streams, preferred_languages=preferred_languages)
     fmt = probe_data.get("format", {})
     dur = float(st.get("duration") or fmt.get("duration") or 0.0)
     sr = int(st["sample_rate"]) if "sample_rate" in st and str(st["sample_rate"]).isdigit() else None
     ch = int(st["channels"]) if "channels" in st else None
     br = int(st.get("bit_rate") or fmt.get("bit_rate") or 0) or None
+
+    tracks_summary = [
+        {
+            "ordinal": idx,
+            "stream_index": s.get("index"),
+            "language": (s.get("tags") or {}).get("language"),
+            "title": (s.get("tags") or {}).get("title"),
+            "codec_name": s.get("codec_name"),
+            "channels": s.get("channels"),
+        }
+        for idx, s in enumerate(streams)
+    ]
+
+    if len(streams) > 1:
+        logger.info(
+            "Multi-track audio detected on %s (%d tracks); selected ordinal %d (lang=%s)",
+            input_path.name,
+            len(streams),
+            best_ordinal,
+            selected_lang or "auto",
+        )
 
     return AudioMetadata(
         has_audio=True,
@@ -98,6 +198,9 @@ def inspect_audio_stream(input_path: Path) -> AudioMetadata:
         bit_rate=br,
         duration_seconds=dur,
         speech_density=1.0,
+        selected_stream_ordinal=best_ordinal,
+        selected_language=selected_lang,
+        available_audio_tracks=tracks_summary,
     )
 
 
@@ -234,13 +337,14 @@ def extract_audio_16k_mono(
         meta.speech_density = 0.0
         return (output_path, meta) if return_metadata else output_path
 
-    # 2. Extract primary audio track
+    # 2. Extract selected audio track
+    stream_map = f"0:a:{meta.selected_stream_ordinal}"
     cmd = [
         ffmpeg_bin,
         "-y",
         "-loglevel", "error",
         "-i", str(input_path),
-        "-map", "0:a:0",
+        "-map", stream_map,
         "-vn",
         "-ac", "1",
         "-ar", "16000",
