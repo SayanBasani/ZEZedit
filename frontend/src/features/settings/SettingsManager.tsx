@@ -28,7 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
-import { formatBinaryBytes } from '../../utils/formatters';
+import { formatBytesDetailed as formatBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Dialog } from '../../components/ui/Dialog';
@@ -71,10 +71,6 @@ import {
 } from '../../types/system';
 
 type SettingsTab = 'general' | 'performance' | 'storage' | 'backups' | 'providers' | 'diagnostics';
-
-function formatBytes(bytes: number): string {
-  return formatBinaryBytes(bytes, 2);
-}
 
 export interface SettingsManagerProps {
   initialTab?: SettingsTab;

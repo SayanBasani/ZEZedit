@@ -19,7 +19,10 @@ import {
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { ExportBatchRecord, ExportItem, StreamTopology } from '../../types/exports';
-import { formatBinaryBytes } from '../../utils/formatters';
+import {
+  formatBytesDetailed as formatBytes,
+  formatClockDuration as formatSeconds,
+} from '../../utils/formatters';
 import {
   fetchExportTopology,
   getExportDownloadUrl,
@@ -106,15 +109,6 @@ export const ExportInspectionDrawer: React.FC<ExportInspectionDrawerProps> = ({
         Pending
       </Badge>
     );
-  };
-
-  const formatBytes = (bytes: number) => formatBinaryBytes(bytes, 2);
-
-  const formatSeconds = (sec: number) => {
-    if (!sec || isNaN(sec)) return '0:00';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
   const formatEncoderDisplayName = (encoder?: string | null) => {

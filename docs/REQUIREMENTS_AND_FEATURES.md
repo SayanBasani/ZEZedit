@@ -12,6 +12,7 @@ This document summarizes the core functional, security, and UI/UX requirements i
   * **Multi-Segment Montage (`edit_mode="montage"`):** Extracts non-contiguous Hook → Buildup → Climax beats, strips dead gaps, and stitches with FFmpeg `-filter_complex` + remapped ASS captions.
   * **Standard Single Cut (`edit_mode="single"`):** Contiguous highlight discovery with natural boundary snapping and novelty deduplication.
   * **Visual-First Scoring & Artistic Styles:** Supports silent fighting/action/attitude/sad scenes plus 6 artistic visual/pacing presets (`natural`, `action_fight`, `attitude_sigma`, `emotional_sad`, `cinematic_teal`, `viral_punch`).
+* **Unified Creative Studio (25 Editing Styles, `/creative-studio`):** Multi-source moment pooling, stackable style modifiers, STFT music beat/drop synchronization, 15 cinematic mood grades, optical-flow match-cut transitions, SFX/Voiceover/Synthetic 2D Presenter layers, Custom Prompt interpreter (`Style 25`) with reusable SQLite presets, pre-render sequence preview, and subtitles OFF by default unless explicitly requested.
 * **Smart Reframing & Exports:** Subject tracking, 6 aspect-ratio presets (`9:16`, `16:9`, `1:1`, `4:5`, `4:3`, `3:4`) + HEVC presets, hardware encoder detection with CPU fallback, and automated output validation via FFprobe.
 
 ---

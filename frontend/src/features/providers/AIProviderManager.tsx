@@ -33,11 +33,7 @@ import {
   ModelPullProgress,
   OllamaInventoryResponse,
 } from '../../types/system';
-import { formatBinaryBytes } from '../../utils/formatters';
-
-function formatBytes(bytes: number): string {
-  return formatBinaryBytes(bytes, 2);
-}
+import { formatBytesDetailed as formatBytes } from '../../utils/formatters';
 
 export const AIProviderManager: React.FC = () => {
   const [providers, setProviders] = useState<AIProvider[]>([]);

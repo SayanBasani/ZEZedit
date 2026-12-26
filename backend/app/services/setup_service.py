@@ -17,6 +17,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import psutil
@@ -34,6 +36,15 @@ from app.schemas.setup import (
     SetupProfileSummary,
 )
 from app.services.hardware_acceleration import get_hardware_acceleration_service
+
+_SETUP_CACHE_TTL_SECONDS = 60.0
+_SETUP_CACHE_LOCK = threading.Lock()
+_SETUP_CACHE: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
+
+
+def clear_setup_cache() -> None:
+    with _SETUP_CACHE_LOCK:
+        _SETUP_CACHE.clear()
 
 _SECRET_PATTERNS = [
     re.compile(r"(AIzaSy[A-Za-z0-9_\-]{10,})"),
@@ -478,7 +489,15 @@ class SetupService:
             repair_hint=hint,
         )
 
-    def get_profiles(self) -> List[SetupProfileSummary]:
+    def get_profiles(self, *, force_refresh: bool = False) -> List[SetupProfileSummary]:
+        cache_key = ("profiles", str(self.project_root))
+        now = time.monotonic()
+        if not force_refresh:
+            with _SETUP_CACHE_LOCK:
+                hit = _SETUP_CACHE.get(cache_key)
+                if hit and (now - hit[0]) < _SETUP_CACHE_TTL_SECONDS:
+                    return list(hit[1])
+
         manifest = self.load_manifest()
         profiles_raw = manifest.get("profiles", {})
         out: List[SetupProfileSummary] = []
@@ -497,10 +516,14 @@ class SetupService:
                     dependencies=deps,
                 )
             )
+        with _SETUP_CACHE_LOCK:
+            _SETUP_CACHE[cache_key] = (now, list(out))
         return out
 
-    def get_dependencies(self, profile: Optional[str] = None) -> List[DependencyCheckItem]:
-        profiles = self.get_profiles()
+    def get_dependencies(
+        self, profile: Optional[str] = None, *, force_refresh: bool = False
+    ) -> List[DependencyCheckItem]:
+        profiles = self.get_profiles(force_refresh=force_refresh)
         if profile:
             valid = {p.id for p in profiles}
             if profile not in valid:
@@ -511,10 +534,27 @@ class SetupService:
             items.extend(p.dependencies)
         return items
 
-    def get_environments(self) -> List[ManagedEnvironmentStatus]:
-        return self.env_manager.list_environments()
+    def get_environments(self, *, force_refresh: bool = False) -> List[ManagedEnvironmentStatus]:
+        cache_key = ("environments", str(self.project_root), str(self.env_manager.envs_root))
+        now = time.monotonic()
+        if not force_refresh:
+            with _SETUP_CACHE_LOCK:
+                hit = _SETUP_CACHE.get(cache_key)
+                if hit and (now - hit[0]) < _SETUP_CACHE_TTL_SECONDS:
+                    return list(hit[1])
+        envs = self.env_manager.list_environments()
+        with _SETUP_CACHE_LOCK:
+            _SETUP_CACHE[cache_key] = (now, list(envs))
+        return envs
 
-    def get_diagnostics(self) -> SetupDiagnosticsResponse:
+    def get_diagnostics(self, *, force_refresh: bool = False) -> SetupDiagnosticsResponse:
+        cache_key = ("diagnostics", str(self.project_root), str(self.settings.storage_root))
+        now = time.monotonic()
+        if not force_refresh:
+            with _SETUP_CACHE_LOCK:
+                hit = _SETUP_CACHE.get(cache_key)
+                if hit and (now - hit[0]) < _SETUP_CACHE_TTL_SECONDS:
+                    return hit[1]
         layout = StorageLayout.from_root(self.settings.storage_root)
         vm = psutil.virtual_memory()
         disk = psutil.disk_usage(str(self.project_root))
@@ -540,7 +580,7 @@ class SetupService:
         if setup_log_dir.exists():
             recent_logs = [p.name for p in sorted(setup_log_dir.glob("setup_*.log"), reverse=True)[:10]]
 
-        return SetupDiagnosticsResponse(
+        res = SetupDiagnosticsResponse(
             generated_at=datetime.now(timezone.utc).isoformat(),
             project_root=str(self.project_root),
             os_edition=platform.system(),
@@ -570,3 +610,6 @@ class SetupService:
                 "Diagnostics export never includes .env secrets or OAuth tokens.",
             ],
         )
+        with _SETUP_CACHE_LOCK:
+            _SETUP_CACHE[cache_key] = (now, res)
+        return res

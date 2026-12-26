@@ -539,15 +539,16 @@ def delete_media(
 
 # -------------------- THUMBNAILS & PROXIES --------------------
 
-@router.get("/{asset_id}/thumbnail")
-def get_thumbnail_file(
+def _serve_asset_thumbnail(
     project_id: str,
     asset_id: str,
-    pipeline: MediaPipelineService = Depends(get_pipeline_service),
-    service: MediaService = Depends(get_media_service),
+    pipeline: MediaPipelineService,
+    service: MediaService,
+    missing_code: str = "THUMBNAIL_NOT_FOUND",
 ) -> FileResponse:
-    """Serve the thumbnail image for a media asset with on-demand fallback generation."""
+    """Resolve, lazily generate if missing, and serve an asset thumbnail safely."""
     from app.services.media_thumbnail import generate_thumbnail
+
     asset = service.get_media_asset(project_id, asset_id)
     thumb_path = None
     if asset.thumbnail_reference_path:
@@ -567,21 +568,54 @@ def get_thumbnail_file(
             source_path = pipeline.storage.media / (asset.storage_path or "")
         if source_path and source_path.is_file():
             try:
-                generate_thumbnail(source_path, thumb_path, media_type=asset.media_type or "video", duration=asset.duration_seconds)
-                service.update_media_metadata(asset.project_id, asset_id, {"thumbnail_reference_path": f"thumbnails/{thumb_path.name}"})
+                generated = generate_thumbnail(
+                    source_path,
+                    thumb_path,
+                    media_type=asset.media_type or "video",
+                    duration=asset.duration_seconds,
+                )
             except Exception as exc:
                 raise AppError(
                     code="THUMBNAIL_NOT_FOUND",
                     message=f"Thumbnail for asset '{asset_id}' could not be generated: {exc}",
                     status_code=404,
                 )
+            if not generated or not thumb_path.is_file() or thumb_path.stat().st_size == 0:
+                raise AppError(
+                    code="THUMBNAIL_NOT_FOUND",
+                    message=f"Thumbnail for asset '{asset_id}' is not available.",
+                    status_code=404,
+                )
+            service.update_media_metadata(
+                asset.project_id,
+                asset_id,
+                {"thumbnail_reference_path": f"thumbnails/{thumb_path.name}"},
+            )
         else:
             raise AppError(
-                code="THUMBNAIL_FILE_MISSING",
+                code=missing_code,
                 message=f"Thumbnail file for asset '{asset_id}' does not exist on disk and source is missing.",
                 status_code=404,
             )
+
+    if not thumb_path.is_file() or thumb_path.stat().st_size == 0:
+        raise AppError(
+            code="THUMBNAIL_NOT_FOUND",
+            message=f"Thumbnail for asset '{asset_id}' does not exist on disk.",
+            status_code=404,
+        )
     return FileResponse(thumb_path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/{asset_id}/thumbnail")
+def get_thumbnail_file(
+    project_id: str,
+    asset_id: str,
+    pipeline: MediaPipelineService = Depends(get_pipeline_service),
+    service: MediaService = Depends(get_media_service),
+) -> FileResponse:
+    """Serve the thumbnail image for a media asset with on-demand fallback generation."""
+    return _serve_asset_thumbnail(project_id, asset_id, pipeline, service, missing_code="THUMBNAIL_FILE_MISSING")
 
 
 @router.post("/{asset_id}/thumbnail/regenerate", response_model=MediaAssetResponse)
@@ -1064,41 +1098,7 @@ def get_media_thumbnail_global(
     service: MediaService = Depends(get_media_service),
 ) -> FileResponse:
     """Serve media thumbnail directly by asset ID."""
-    from app.services.media_thumbnail import generate_thumbnail
-    asset = service.get_media_asset("all", asset_id)
-    thumb_path = None
-    if asset.thumbnail_reference_path:
-        p = Path(asset.thumbnail_reference_path)
-        if p.is_file():
-            thumb_path = p
-        elif (pipeline.storage.root / asset.thumbnail_reference_path).is_file():
-            thumb_path = pipeline.storage.root / asset.thumbnail_reference_path
-        elif (pipeline.storage.thumbnails / p.name).is_file():
-            thumb_path = pipeline.storage.thumbnails / p.name
-    if not thumb_path or not thumb_path.is_file():
-        thumb_path = pipeline.storage.thumbnails / f"{asset_id}.jpg"
-
-    if not thumb_path.exists() or thumb_path.stat().st_size == 0:
-        source_path = Path(asset.storage_path) if asset.storage_path else None
-        if not source_path or not source_path.is_file():
-            source_path = pipeline.storage.media / (asset.storage_path or "")
-        if source_path and source_path.is_file():
-            try:
-                generate_thumbnail(source_path, thumb_path, media_type=asset.media_type or "video", duration=asset.duration_seconds)
-                service.update_media_metadata(asset.project_id, asset_id, {"thumbnail_reference_path": f"thumbnails/{thumb_path.name}"})
-            except Exception as exc:
-                raise AppError(
-                    code="THUMBNAIL_NOT_FOUND",
-                    message=f"Thumbnail for asset '{asset_id}' could not be generated: {exc}",
-                    status_code=404,
-                )
-        else:
-            raise AppError(
-                code="THUMBNAIL_NOT_FOUND",
-                message=f"Thumbnail for asset '{asset_id}' not found.",
-                status_code=404,
-            )
-    return FileResponse(thumb_path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+    return _serve_asset_thumbnail("all", asset_id, pipeline, service, missing_code="THUMBNAIL_NOT_FOUND")
 
 
 @global_media_router.get("/{asset_id}/proxy")

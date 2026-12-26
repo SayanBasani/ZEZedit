@@ -11,6 +11,7 @@ import {
   Tag,
   Youtube,
 } from 'lucide-react';
+import { MarkdownView } from '../../components/ui/MarkdownView';
 import {
   fetchDocArticleDetail,
   fetchDocArticles,
@@ -302,34 +303,8 @@ export const DocumentationView: React.FC = () => {
               )}
 
               {/* Article Content Rendered */}
-              <div className="prose prose-invert prose-slate max-w-none text-text-secondary text-sm leading-relaxed space-y-4">
-                {articleDetail.markdown_content.split('\n\n').map((block, idx) => {
-                  if (block.startsWith('# ')) {
-                    return (
-                      <h1 key={idx} className="text-2xl font-bold text-text-primary tracking-tight pb-2 border-b border-border">
-                        {block.replace('# ', '')}
-                      </h1>
-                    );
-                  }
-                  if (block.startsWith('### ')) {
-                    return (
-                      <h3 key={idx} className="text-base font-semibold text-text-primary pt-3">
-                        {block.replace('### ', '')}
-                      </h3>
-                    );
-                  }
-                  if (block.startsWith('- ')) {
-                    const items = block.split('\n- ');
-                    return (
-                      <ul key={idx} className="list-disc pl-5 space-y-1 text-text-secondary">
-                        {items.map((item, i) => (
-                          <li key={i}>{item.replace(/^- /, '')}</li>
-                        ))}
-                      </ul>
-                    );
-                  }
-                  return <p key={idx}>{block}</p>;
-                })}
+              <div className="max-w-none">
+                <MarkdownView content={articleDetail.markdown_content} />
               </div>
 
               {/* Related Guides Section */}

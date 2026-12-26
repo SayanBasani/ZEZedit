@@ -14,6 +14,7 @@ import {
   Settings as SettingsIcon,
   Share2,
   Shield,
+  Sliders,
   Sparkles,
   Sun,
   Wrench,
@@ -62,6 +63,11 @@ const SetupDiagnosticsView = lazy(() =>
 const TimelineEditor = lazy(() =>
   import('../features/timeline/TimelineEditor').then((m) => ({ default: m.TimelineEditor })),
 );
+const CreativeStudioView = lazy(() =>
+  import('../features/creativeStudio/CreativeStudioView').then((m) => ({
+    default: m.CreativeStudioView,
+  })),
+);
 import {
   fetchHealth,
   fetchJobs,
@@ -77,19 +83,11 @@ export type NavSection =
   | 'videos'
   | 'video-dashboard'
   | 'projects'
-  | 'media'
-  | 'studio'
-  | 'workspace'
-  | 'analysis'
-  | 'highlights'
-  | 'reframing'
   | 'timeline'
-  | 'ai-editor'
+  | 'creative-studio'
   | 'queue'
   | 'ai-providers'
   | 'docs'
-  | 'characters'
-  | 'exports'
   | 'social-accounts'
   | 'social-settings'
   | 'settings'
@@ -103,12 +101,64 @@ export const App: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const navigateTo = (tab: NavSection, path?: string) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    const routeMap: Partial<Record<NavSection, string>> = {
+      dashboard: '/',
+      projects: '/projects',
+      videos: '/videos',
+      'creative-studio': '/creative-studio',
+      timeline: '/timeline',
+      queue: '/processes',
+      'ai-providers': '/ai-providers',
+      'social-accounts': '/social/accounts',
+      'social-settings': '/social/settings',
+      settings: '/settings',
+      docs: '/docs',
+      setup: '/setup',
+      diagnostics: '/diagnostics',
+    };
+    const nextPath = path ?? routeMap[tab];
+    if (nextPath && typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+    }
+  };
+
   // Global Centralized State (avoiding repeated duplicate polling)
   const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('zezedit.selectedProjectId') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
   const [projectMedia, setProjectMedia] = useState<MediaAssetItem[]>([]);
   const [selectedMediaAsset, setSelectedMediaAsset] = useState<MediaAssetItem | null>(null);
-  const [studioAssetId, setStudioAssetId] = useState<string | null>(null);
+  const [studioAssetId, setStudioAssetId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('zezedit.studioAssetId');
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('zezedit.selectedProjectId', selectedProjectId);
+    } catch {
+      // ignore
+    }
+  }, [selectedProjectId]);
+
+  useEffect(() => {
+    try {
+      if (studioAssetId) window.localStorage.setItem('zezedit.studioAssetId', studioAssetId);
+    } catch {
+      // ignore
+    }
+  }, [studioAssetId]);
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -182,7 +232,8 @@ export const App: React.FC = () => {
           return;
         }
       }
-      if (path === '/videos' || path === '/media') setActiveTab('videos');
+      if (path === '/videos' || path === '/media' || path === '/exports') setActiveTab('videos');
+      else if (path === '/creative-studio') setActiveTab('creative-studio');
       else if (path === '/projects') setActiveTab('projects');
       else if (path === '/timeline') setActiveTab('timeline');
       else if (path === '/processes' || path === '/queue') setActiveTab('queue');
@@ -192,7 +243,6 @@ export const App: React.FC = () => {
       else if (path === '/setup') setActiveTab('setup');
       else if (path === '/diagnostics') setActiveTab('diagnostics');
       else if (path === '/docs') setActiveTab('docs');
-      else if (path === '/exports') setActiveTab('exports');
       else if (path === '/settings') setActiveTab('settings');
       else if (path === '/' || path === '/dashboard') setActiveTab('dashboard');
     };
@@ -309,7 +359,7 @@ export const App: React.FC = () => {
         {/* Sidebar Brand Header */}
         <div className="h-14 px-3.5 border-b border-border flex items-center justify-between shrink-0">
           <div
-            onClick={() => setActiveTab('dashboard')}
+            onClick={() => navigateTo('dashboard')}
             className="flex items-center gap-2.5 cursor-pointer truncate"
           >
             <div className="p-1.5 rounded-md bg-surface-hover border border-border text-text-primary shrink-0">
@@ -345,10 +395,7 @@ export const App: React.FC = () => {
             collapsed={sidebarCollapsed}
             icon={<LayoutDashboard className="w-4 h-4" />}
             label="Dashboard"
-            onClick={() => {
-              setActiveTab('dashboard');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('dashboard')}
           />
 
           {/* 2. Projects Manager */}
@@ -358,11 +405,7 @@ export const App: React.FC = () => {
             icon={<FolderKanban className="w-4 h-4" />}
             label="Projects"
             badge={projects.length ? String(projects.length) : undefined}
-            onClick={() => {
-              setActiveTab('projects');
-              window.history.pushState(null, '', '/projects');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('projects')}
           />
 
           {/* 3. Short Video Generator (Central Video Library) */}
@@ -372,10 +415,16 @@ export const App: React.FC = () => {
             icon={<Sparkles className="w-4 h-4" />}
             label="Short Video Generator"
             badge={projectMedia.length ? String(projectMedia.length) : undefined}
-            onClick={() => {
-              setActiveTab('videos');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('videos')}
+          />
+
+          <SidebarNavButton
+            active={activeTab === 'creative-studio'}
+            collapsed={sidebarCollapsed}
+            icon={<Sliders className="w-4 h-4" />}
+            label="Creative Studio"
+            badge="25"
+            onClick={() => navigateTo('creative-studio')}
           />
 
           <SidebarNavButton
@@ -383,11 +432,7 @@ export const App: React.FC = () => {
             collapsed={sidebarCollapsed}
             icon={<Film className="w-4 h-4" />}
             label="Timeline Editor"
-            onClick={() => {
-              setActiveTab('timeline');
-              window.history.pushState(null, '', '/timeline');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('timeline')}
           />
 
           {/* 3. Operations & Queue */}
@@ -405,11 +450,7 @@ export const App: React.FC = () => {
             icon={<Activity className="w-4 h-4" />}
             label="Processes"
             badge={activeJobsCount > 0 ? String(activeJobsCount) : undefined}
-            onClick={() => {
-              setActiveTab('queue');
-              window.history.pushState(null, '', '/processes');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('queue')}
           />
 
           {Boolean(health?.social_publishing_enabled) && (
@@ -419,22 +460,14 @@ export const App: React.FC = () => {
                 collapsed={sidebarCollapsed}
                 icon={<Share2 className="w-4 h-4" />}
                 label="Social Accounts"
-                onClick={() => {
-                  setActiveTab('social-accounts');
-                  window.history.pushState(null, '', '/social/accounts');
-                  setMobileMenuOpen(false);
-                }}
+                onClick={() => navigateTo('social-accounts')}
               />
               <SidebarNavButton
                 active={activeTab === 'social-settings'}
                 collapsed={sidebarCollapsed}
                 icon={<Key className="w-4 h-4" />}
                 label="Social Config"
-                onClick={() => {
-                  setActiveTab('social-settings');
-                  window.history.pushState(null, '', '/social/settings');
-                  setMobileMenuOpen(false);
-                }}
+                onClick={() => navigateTo('social-settings')}
               />
             </>
           )}
@@ -452,10 +485,7 @@ export const App: React.FC = () => {
             collapsed={sidebarCollapsed}
             icon={<SettingsIcon className="w-4 h-4" />}
             label="Settings"
-            onClick={() => {
-              setActiveTab('settings');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('settings')}
           />
 
           <SidebarNavButton
@@ -463,10 +493,7 @@ export const App: React.FC = () => {
             collapsed={sidebarCollapsed}
             icon={<BookOpen className="w-4 h-4" />}
             label="Documentation"
-            onClick={() => {
-              setActiveTab('docs');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('docs')}
           />
 
           <SidebarNavButton
@@ -474,10 +501,7 @@ export const App: React.FC = () => {
             collapsed={sidebarCollapsed}
             icon={<Wrench className="w-4 h-4" />}
             label="Setup & Diagnostics"
-            onClick={() => {
-              setActiveTab('setup');
-              setMobileMenuOpen(false);
-            }}
+            onClick={() => navigateTo('setup')}
           />
         </nav>
 
@@ -503,7 +527,7 @@ export const App: React.FC = () => {
       {/* Main Viewport Container */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {/* Top Header */}
-        <header className="h-14 shrink-0 border-b border-border bg-surface/50 backdrop-blur-sm px-4 flex items-center justify-between gap-4">
+        <header className="h-14 shrink-0 border-b border-border bg-surface/80 backdrop-blur-md px-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
@@ -521,18 +545,10 @@ export const App: React.FC = () => {
                 ? 'Video Edit Dashboard'
                 : activeTab === 'projects'
                 ? 'Projects Manager'
-                : activeTab === 'media'
-                ? 'Short Video Generator'
-                : activeTab === 'studio' || activeTab === 'workspace'
-                ? 'Video Edit Dashboard'
-                : activeTab === 'analysis'
-                ? 'Video Analysis Workspace'
-                : activeTab === 'highlights'
-                ? 'AI Highlights & Shorts Studio'
-                : activeTab === 'reframing'
-                ? 'Smart Reframing & Subject Tracking Studio'
-                : activeTab === 'exports'
-                ? 'Shorts Rendering & Export Studio'
+                : activeTab === 'creative-studio'
+                ? 'Creative Studio'
+                : activeTab === 'timeline'
+                ? 'Timeline Editor'
                 : activeTab === 'queue'
                 ? 'Central Process Manager'
                 : activeTab === 'ai-providers'
@@ -557,7 +573,7 @@ export const App: React.FC = () => {
             <Badge
               variant={health?.status === 'ready' ? 'success' : 'warning'}
               icon={<Shield className="w-3 h-3 shrink-0" />}
-              className="max-w-[72px] sm:max-w-none truncate"
+              className="max-w-[96px] sm:max-w-none truncate"
             >
               <span className="truncate">
                 {health?.status === 'ready' ? 'Ready' : health?.status || 'Connecting'}
@@ -608,9 +624,9 @@ export const App: React.FC = () => {
               media={projectMedia}
               onNavigate={(tab) => {
                 if (tab === 'media') {
-                  setActiveTab('videos');
+                  navigateTo('videos');
                 } else {
-                  setActiveTab(tab);
+                  navigateTo(tab);
                 }
               }}
               onCreateProject={() => setActiveTab('projects')}
@@ -629,7 +645,7 @@ export const App: React.FC = () => {
 
           {activeTab === 'projects' && <ProjectsView />}
 
-          {(activeTab === 'videos' || activeTab === 'media') && (
+          {activeTab === 'videos' && (
             <ShortVideoGeneratorLibrary
               onOpenDashboard={(asset) => {
                 setSelectedMediaAsset(asset);
@@ -640,12 +656,21 @@ export const App: React.FC = () => {
             />
           )}
 
-          {(activeTab === 'video-dashboard' || activeTab === 'studio') && (
+          {activeTab === 'video-dashboard' && (
             (studioAssetId || selectedMediaAsset?.id || projectMedia[0]?.id) ? (
               <VideoEditDashboard
                 assetId={studioAssetId || selectedMediaAsset?.id || projectMedia[0]?.id || ''}
-                projectId={selectedMediaAsset?.project_id || 'default'}
+                projectId={
+                  selectedMediaAsset?.project_id ||
+                  (selectedProjectId !== 'all' ? selectedProjectId : undefined)
+                }
                 socialPublishingEnabled={Boolean(health?.social_publishing_enabled)}
+                onOpenCreativeStudio={(aid, pid) => {
+                  if (pid) setSelectedProjectId(pid);
+                  setStudioAssetId(aid);
+                  setActiveTab('creative-studio');
+                  window.history.pushState(null, '', '/creative-studio');
+                }}
                 onBack={() => {
                   setActiveTab('videos');
                   window.history.pushState(null, '', '/videos');
@@ -663,20 +688,43 @@ export const App: React.FC = () => {
             )
           )}
 
+          {activeTab === 'creative-studio' && (
+            <CreativeStudioView
+              projects={projects}
+              selectedProjectId={selectedProjectId}
+              initialAssetId={studioAssetId || selectedMediaAsset?.id || projectMedia[0]?.id || null}
+              onSelectProject={(pid) => setSelectedProjectId(pid || 'all')}
+              onOpenTimeline={(pid) => {
+                if (pid) setSelectedProjectId(pid);
+                setActiveTab('timeline');
+                window.history.pushState(null, '', '/timeline');
+              }}
+              onOpenProcessQueue={() => {
+                setActiveTab('queue');
+                window.history.pushState(null, '', '/processes');
+              }}
+            />
+          )}
+
           {activeTab === 'timeline' && (
             <div className="h-[calc(100vh-60px)] p-2">
-              <TimelineEditor
-                currentProject={
-                  projects.find((p) => p.id === (selectedProjectId === 'all' ? 'default' : selectedProjectId)) ||
-                  projects[0] || {
-                    id: 'default',
-                    name: 'Default Project',
-                    description: '',
-                    created_at: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
-                  }
+              {(() => {
+                const resolvedTlProject =
+                  projects.find((p) => p.id === selectedProjectId) || projects[0] || null;
+                if (!resolvedTlProject) {
+                  return loading ? (
+                    <div className="p-6 text-xs text-text-muted">Loading project timeline...</div>
+                  ) : (
+                    <div className="p-8 text-center text-xs text-text-muted space-y-3">
+                      <p>No active project available for the Timeline Editor yet.</p>
+                      <Button size="sm" variant="primary" onClick={() => setActiveTab('projects')}>
+                        Go to Projects
+                      </Button>
+                    </div>
+                  );
                 }
-              />
+                return <TimelineEditor currentProject={resolvedTlProject} />;
+              })()}
             </div>
           )}
 

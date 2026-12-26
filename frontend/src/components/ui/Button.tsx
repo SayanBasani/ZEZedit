@@ -21,7 +21,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const baseStyles =
-    'inline-flex items-center justify-center font-medium rounded-lg transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed select-none';
+    'inline-flex items-center justify-center font-medium rounded-lg transition-[background-color,border-color,color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-offset-canvas disabled:opacity-50 disabled:cursor-not-allowed select-none';
 
   const sizeStyles = {
     sm: 'px-2.5 py-1.5 text-xs gap-1.5',
@@ -31,13 +31,13 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variantStyles = {
     primary:
-      'bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs focus:ring-indigo-500 border border-transparent',
+      'bg-indigo-600 hover:bg-indigo-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] focus:ring-indigo-500 border border-indigo-500/40',
     secondary:
-      'bg-surface hover:bg-surface-hover text-text-primary border border-border focus:ring-border-focus',
+      'bg-surface hover:bg-surface-hover text-text-primary border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] focus:ring-border-focus',
     outline:
       'bg-transparent hover:bg-surface border border-border text-text-primary focus:ring-border-focus',
     danger:
-      'bg-red-600 hover:bg-red-500 text-white shadow-xs focus:ring-red-500 border border-transparent',
+      'bg-red-600 hover:bg-red-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] focus:ring-red-500 border border-red-500/40',
     ghost:
       'bg-transparent hover:bg-surface text-text-secondary hover:text-text-primary border border-transparent focus:ring-border-focus',
   }[variant];

@@ -417,11 +417,11 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
               statusFilter === 'running' ? 'border-indigo-500 shadow-sm' : 'border-[#27272a] hover:border-[#3f3f46]'
             }`}
           >
-            <div className="text-[11px] font-medium text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 animate-pulse" />
+            <div className="text-[11px] font-medium text-indigo-400 tracking-wide flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5" />
               <span>Running</span>
             </div>
-            <div className="text-2xl font-bold font-mono mt-1 text-indigo-400">
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-indigo-400">
               {stats?.running ?? jobs.filter((j) => j.status === 'running').length}
             </div>
           </div>
@@ -750,28 +750,33 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
 
                         {/* Progress */}
                         <td className="py-2.5 px-3 w-32">
-                          <div className="space-y-1">
-                            <div className="flex justify-between text-[10px] text-[#a1a1aa] font-mono">
-                              <span>{Math.round(job.progress_pct)}%</span>
-                              {job.estimated_remaining_seconds ? (
-                                <span>~{Math.round(job.estimated_remaining_seconds)}s</span>
-                              ) : null}
-                            </div>
-                            <div className="h-1.5 w-full bg-[#27272a] rounded-full overflow-hidden">
-                              <div
-                                className={`h-full transition-all duration-300 ${
-                                  isRunning
-                                    ? 'bg-indigo-500'
-                                    : isCompleted
-                                    ? 'bg-emerald-500'
-                                    : isFailed
-                                    ? 'bg-red-500'
-                                    : 'bg-[#52525b]'
-                                }`}
-                                style={{ width: `${Math.min(job.progress_pct, 100)}%` }}
-                              />
-                            </div>
-                          </div>
+                          {(() => {
+                            const displayPct = isCompleted ? 100 : Math.min(100, Math.max(0, job.progress_pct || 0));
+                            return (
+                              <div className="space-y-1">
+                                <div className="flex justify-between text-[10px] text-[#a1a1aa] font-mono">
+                                  <span>{Math.round(displayPct)}%</span>
+                                  {job.estimated_remaining_seconds && !isCompleted ? (
+                                    <span>~{Math.round(job.estimated_remaining_seconds)}s</span>
+                                  ) : null}
+                                </div>
+                                <div className="h-1.5 w-full bg-[#27272a] rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full transition-all duration-300 ${
+                                      isRunning
+                                        ? 'bg-indigo-500'
+                                        : isCompleted
+                                        ? 'bg-emerald-500'
+                                        : isFailed
+                                        ? 'bg-red-500'
+                                        : 'bg-[#52525b]'
+                                    }`}
+                                    style={{ width: `${displayPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         {/* Current Stage */}
@@ -930,7 +935,9 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                         Progress
                       </span>
                       <span className="text-white font-medium mt-0.5 block">
-                        {Math.round(selectedJob?.progress_pct ?? jobLogs?.progress_percent ?? 0)}%
+                        {(selectedJob?.status || jobLogs?.status) === 'completed'
+                          ? '100%'
+                          : `${Math.round(selectedJob?.progress_pct ?? jobLogs?.progress_percent ?? 0)}%`}
                       </span>
                     </div>
 

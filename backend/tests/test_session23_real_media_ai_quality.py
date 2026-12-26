@@ -435,6 +435,16 @@ def test_permanent_novelty_on_multiple_batches(client: TestClient, tmp_path):
             """,
             (pid, asset_id, now_iso, now_iso),
         )
+        for s_idx, (s_start, s_end) in enumerate([(0.0, 5.0), (5.0, 10.0), (10.0, 15.0)]):
+            conn.execute(
+                """
+                INSERT INTO video_scenes (
+                    id, analysis_run_id, media_asset_id, scene_index,
+                    start_time, end_time, representative_timestamp, change_score, created_at
+                ) VALUES (?, 'run_batch_01', ?, ?, ?, ?, ?, 0.65, ?)
+                """,
+                (f"sc_nov_{s_idx}", asset_id, s_idx, s_start, s_end, (s_start + s_end) / 2.0, now_iso),
+            )
 
     # Batch 1
     res1 = client.post(

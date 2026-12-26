@@ -109,7 +109,20 @@ def generate_thumbnail(
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
         if proc.returncode == 0 and output.exists() and output.stat().st_size > 0:
             return output
-        # Audio without art is common and normal, return None
+        # Audio without embedded art: render a compact waveform JPEG preview
+        wave_cmd = [
+            ffmpeg,
+            "-f", "lavfi", "-i", "color=c=0x0f172a:s=320x180:d=1",
+            "-i", str(source),
+            "-filter_complex", "[1:a]aformat=channel_layouts=mono,showwavespic=s=320x180:colors=0x38bdf8[fg];[0:v][fg]overlay=format=auto",
+            "-frames:v", "1",
+            "-q:v", "4",
+            str(output),
+            "-y",
+        ]
+        wave_proc = subprocess.run(wave_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
+        if wave_proc.returncode == 0 and output.exists() and output.stat().st_size > 0:
+            return output
         return None
 
     return None

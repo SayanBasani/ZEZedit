@@ -21,6 +21,6 @@
 
 ## Product Surfaces
 
-1. **Shorts Generator & Video Studio** (`/projects`, `/videos`, `/videos/:assetId`, `/timeline`, `/exports`): Video ingestion, multi-stage AI/visual analysis, **Master Edit Montage** & **Single-Cut** Shorts discovery, smart reframing, timeline editing, and FFmpeg export rendering with artistic looks.
+1. **Shorts Generator, Creative Studio & Video Workspace** (`/projects`, `/videos`, `/videos/:assetId`, `/creative-studio`, `/timeline`): Video ingestion, multi-stage AI/visual analysis, **Master Edit Montage** & **Single-Cut** Shorts discovery, **25-Style Creative Studio** (custom prompts, saved presets, beat-sync music, AI voice/presenter, pre-render preview), smart reframing, timeline editing, and recoverable FFmpeg MP4 exports.
 2. **Social Publishing** (`/social/accounts`, `/social/settings`): Guided OAuth connection wizard (with inline Meta & Google app credential setup), multi-destination scheduling, YouTube Daily Quota Guard, and AI/SEO metadata generation.
 3. **Operations, Settings & Diagnostics** (`/processes`, `/settings`, `/setup`): Background job queue, consolidated **Settings** (General, AI Providers, Processing & Performance, Storage Management, Backups & Recovery), **Setup & Diagnostics**, and **Documentation** (Quick-Start & Technical).

@@ -13,8 +13,8 @@ export const Card: React.FC<CardProps> = ({
 }) => {
   return (
     <div
-      className={`bg-surface border border-border rounded-xl p-4 transition-all ${
-        interactive ? 'hover:border-border-focus hover:shadow-sm cursor-pointer' : ''
+      className={`bg-surface border border-border rounded-xl p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] transition-colors duration-150 ${
+        interactive ? 'hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer' : ''
       } ${className}`}
       {...props}
     >

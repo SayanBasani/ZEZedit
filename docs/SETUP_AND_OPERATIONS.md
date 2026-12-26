@@ -78,7 +78,7 @@ All settings use the `ZEZEDIT_` prefix (`backend/app/core/config.py`, template i
 
 ## 4. Backup, Restore & Disaster Recovery
 
-* **Live Database:** `storage/db/zezedit.db` in SQLite `WAL` mode with foreign keys enabled (`schema_migrations` version `0049`).
+* **Live Database:** `storage/db/zezedit.db` in SQLite `WAL` mode with foreign keys enabled (`schema_migrations` version `0054`).
 * **Automatic Snapshots (`storage/backups/`):** `migrator.py` creates `pre_migration_NNNN_<timestamp>.db` before schema upgrades, and `backup_service.py` creates `backup_pre_restore_<timestamp>.db` before any restore.
 * **Manual Snapshots:** Created hot via **Settings → Backups & Recovery** and verified with `PRAGMA integrity_check`.
 * **Clear All User Data (`storage/services/storage.py`):** Clears user media, proxies, thumbnails, analysis, characters, timelines, shorts, exports, temp files, and user tables (`projects`, `media_assets`, `jobs`, `exports`, `social_accounts`, etc.) while **preserving** code, `.venv`, `node_modules`, `.env`, `storage/backups/`, `schema_migrations`, and `app_settings`.

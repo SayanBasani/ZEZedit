@@ -4028,6 +4028,218 @@ export function generateIndependentMetadataFields(payload: {
   );
 }
 
+// --- Phase ZE-1 to ZE-9: Unified Creative Studio, Styles, Music & Saved Presets ---
+
+export function fetchCreativeStyles(
+  category?: string,
+  modifiersOnly = false
+): Promise<import('../types/creativeStudio').StyleSpec[]> {
+  const params = new URLSearchParams();
+  if (category) params.set('category', category);
+  if (modifiersOnly) params.set('modifiers_only', 'true');
+  const qs = params.toString();
+  return request<import('../types/creativeStudio').StyleSpec[]>(
+    `/styles${qs ? `?${qs}` : ''}`
+  );
+}
+
+export function resolveCreativeStyle(payload: {
+  primary_style_id: string;
+  modifier_ids?: string[];
+  overrides?: Record<string, any>;
+}): Promise<import('../types/creativeStudio').ResolvedStyleConfig> {
+  return request<import('../types/creativeStudio').ResolvedStyleConfig>('/styles/resolve', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function generateCreativeStyle(
+  payload: import('../types/creativeStudio').CreativeGenerateRequest
+): Promise<import('../types/creativeStudio').CreativeGenerateResponse> {
+  return request<import('../types/creativeStudio').CreativeGenerateResponse>(
+    '/styles/generate',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    90000
+  );
+}
+
+export function listProjectCreativePlans(
+  projectId: string
+): Promise<import('../types/creativeStudio').CreativeEditingPlan[]> {
+  return request<import('../types/creativeStudio').CreativeEditingPlan[]>(
+    `/projects/${projectId}/creative-plans`
+  );
+}
+
+export function searchUniversalMoments(payload: {
+  media_asset_ids: string[];
+  query?: string;
+  emotion?: string;
+  action?: string;
+  genre?: string;
+  limit?: number;
+}): Promise<import('../types/creativeStudio').MomentIndexEntry[]> {
+  return request<import('../types/creativeStudio').MomentIndexEntry[]>('/styles/moments/search', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getMediaEntityTimeline(
+  mediaAssetId: string
+): Promise<import('../types/creativeStudio').EntityTimelineItem[]> {
+  return request<import('../types/creativeStudio').EntityTimelineItem[]>(
+    `/styles/media/${mediaAssetId}/entities`
+  );
+}
+
+export function overrideMediaEntity(
+  mediaAssetId: string,
+  payload: {
+    action: 'rename' | 'merge' | 'exclude' | 'restore';
+    character_key: string;
+    display_name?: string;
+    target_character_key?: string;
+  }
+): Promise<import('../types/creativeStudio').EntityTimelineItem[]> {
+  return request<import('../types/creativeStudio').EntityTimelineItem[]>(
+    `/styles/media/${mediaAssetId}/entities/override`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function previewCustomPrompt(payload: {
+  prompt_text: string;
+  project_id?: string;
+  media_asset_ids?: string[];
+  has_music?: boolean;
+  target_duration_sec?: number;
+}): Promise<import('../types/creativeStudio').ParsedPromptPlan> {
+  return request<import('../types/creativeStudio').ParsedPromptPlan>('/styles/prompt/preview', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchCreativePresets(
+  projectId?: string
+): Promise<import('../types/creativeStudio').CreativePresetRecord[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  return request<import('../types/creativeStudio').CreativePresetRecord[]>(`/styles/presets${qs}`);
+}
+
+export function createCreativePreset(
+  payload: import('../types/creativeStudio').CreatePresetRequest
+): Promise<import('../types/creativeStudio').CreativePresetRecord> {
+  return request<import('../types/creativeStudio').CreativePresetRecord>('/styles/presets', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateCreativePreset(
+  presetId: string,
+  payload: { name?: string; description?: string; is_favorite?: boolean; prompt_text?: string }
+): Promise<import('../types/creativeStudio').CreativePresetRecord> {
+  return request<import('../types/creativeStudio').CreativePresetRecord>(
+    `/styles/presets/${presetId}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function deleteCreativePreset(presetId: string): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/styles/presets/${presetId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function applyCreativePreset(
+  presetId: string,
+  payload: import('../types/creativeStudio').ApplyPresetRequest
+): Promise<import('../types/creativeStudio').CreativeGenerateResponse> {
+  return request<import('../types/creativeStudio').CreativeGenerateResponse>(
+    `/styles/presets/${presetId}/apply`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    90000
+  );
+}
+
+export function fetchProjectMusicTracks(
+  projectId: string
+): Promise<import('../types/creativeStudio').MusicTrackRecord[]> {
+  return request<import('../types/creativeStudio').MusicTrackRecord[]>(
+    `/projects/${projectId}/music`
+  );
+}
+
+export async function uploadProjectMusic(
+  projectId: string,
+  file: File,
+  title?: string
+): Promise<import('../types/creativeStudio').MusicTrackRecord> {
+  const form = new FormData();
+  form.append('file', file);
+  if (title) form.append('title', title);
+  const res = await fetch(`${API_BASE}/projects/${projectId}/music/upload`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new ApiClientError(`Music upload failed (${res.status})`, `HTTP_${res.status}`);
+  }
+  return (await res.json()) as import('../types/creativeStudio').MusicTrackRecord;
+}
+
+export function extractMusicFromVideo(
+  projectId: string,
+  mediaAssetId: string,
+  title?: string
+): Promise<import('../types/creativeStudio').MusicTrackRecord> {
+  return request<import('../types/creativeStudio').MusicTrackRecord>(
+    `/projects/${projectId}/music/extract-from-video`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ media_asset_id: mediaAssetId, title }),
+    },
+    60000
+  );
+}
+
+export function analyzeMusicTrack(
+  musicTrackId: string,
+  windowDuration = 30.0
+): Promise<import('../types/creativeStudio').MusicTrackAnalysis> {
+  return request<import('../types/creativeStudio').MusicTrackAnalysis>(
+    `/music/${musicTrackId}/analyze?window_duration=${windowDuration}`,
+    { method: 'POST' },
+    60000
+  );
+}
+
+export function fetchTtsProviders(): Promise<import('../types/creativeStudio').TtsProviderInfo[]> {
+  return request<import('../types/creativeStudio').TtsProviderInfo[]>('/voice-studio/tts/providers');
+}
+
+export function fetchPresenterPresets(): Promise<import('../types/creativeStudio').PresenterPreset[]> {
+  return request<import('../types/creativeStudio').PresenterPreset[]>(
+    '/voice-studio/presenter/presets'
+  );
+}
+
+
 
 
 

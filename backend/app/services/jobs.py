@@ -33,7 +33,7 @@ VALID_TRANSITIONS: Dict[str, set[str]] = {
 }
 
 
-DISPATCHABLE_JOB_TYPES = {"export_render", "candidate_generation", "media_analysis"}
+DISPATCHABLE_JOB_TYPES = {"export_render", "candidate_generation", "media_analysis", "timeline_render"}
 
 
 class JobOrchestrator:
@@ -712,7 +712,7 @@ class JobOrchestrator:
             rows = conn.execute(
                 """
                 SELECT id, job_type FROM jobs 
-                WHERE status = 'queued' AND job_type IN ('export_render', 'candidate_generation', 'media_analysis')
+                WHERE status = 'queued' AND job_type IN ('export_render', 'candidate_generation', 'media_analysis', 'timeline_render')
                 ORDER BY priority DESC, created_at ASC
                 """
             ).fetchall()
@@ -828,6 +828,32 @@ class JobOrchestrator:
                         asyncio.run(pipeline.execute_analysis(run_id, job_id=job.id))
                     else:
                         raise ValueError(f"Job {job.id} missing run_id in input_config.")
+                elif job.job_type == "timeline_render":
+                    from app.models.export import STANDARD_EXPORT_PRESETS
+                    from app.models.timeline import TimelineRenderRequest
+                    from app.services.timeline_renderer import TimelineRenderer
+
+                    tl_renderer = TimelineRenderer(settings=self.settings, db_path=self.db_path)
+                    cfg = job.input_config or {}
+                    tl_id = cfg.get("timeline_id")
+                    if not tl_id:
+                        raise ValueError(f"Job {job.id} missing timeline_id in input_config.")
+                    preset_id = str(cfg.get("preset_id") or "shorts_reels_9_16")
+                    preset = STANDARD_EXPORT_PRESETS.get(preset_id) or STANDARD_EXPORT_PRESETS["shorts_reels_9_16"]
+                    req_obj = TimelineRenderRequest(
+                        preset_id=preset_id,
+                        title=cfg.get("title"),
+                        crf=cfg.get("crf"),
+                        include_audio=bool(cfg.get("include_audio", True)),
+                        acceleration_mode=cfg.get("acceleration_mode", "auto"),
+                    )
+                    tl_renderer._execute_timeline_render(
+                        job_id=job.id,
+                        project_id=job.project_id or "default",
+                        timeline_id=tl_id,
+                        preset=preset,
+                        request=req_obj,
+                    )
                 else:
                     raise ValueError(f"Unsupported job type for background execution: '{job.job_type}'")
             except Exception as exc:

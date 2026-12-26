@@ -13,7 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
-import { formatBinaryBytes } from '../../utils/formatters';
+import { formatBytesDetailed as formatBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import {
@@ -33,10 +33,6 @@ import {
   SetupDiagnosticsResponse,
   SetupProfileSummary,
 } from '../../types/setup';
-
-function formatBytes(bytes: number): string {
-  return formatBinaryBytes(bytes, 2);
-}
 
 export const SetupDiagnosticsView: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState<SetupDiagnosticsResponse | null>(null);

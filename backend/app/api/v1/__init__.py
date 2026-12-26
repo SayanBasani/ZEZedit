@@ -16,10 +16,12 @@ from app.api.v1.highlights import global_highlights_router, router as highlights
 from app.api.v1.jobs import processes_router, router as jobs_router
 from app.api.v1.maintenance import router as maintenance_router
 from app.api.v1.media import global_media_router, router as media_router
+from app.api.v1.music import project_music_router, router as music_router
 from app.api.v1.projects import router as projects_router
 from app.api.v1.reframing import global_reframing_router, router as reframing_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.setup import router as setup_router
+from app.api.v1.styles import project_plans_router as style_project_plans_router, router as styles_router
 from app.api.v1.voice_studio import router as voice_studio_router
 from app.api.v1.timeline import global_timeline_router, global_waveform_router, router as timeline_router
 from app.core.config import Settings, get_settings
@@ -34,6 +36,8 @@ def build_api_v1_router(settings: Optional[Settings] = None) -> APIRouter:
     router.include_router(projects_router)
     router.include_router(media_router)
     router.include_router(global_media_router)
+    router.include_router(project_music_router)
+    router.include_router(music_router)
     router.include_router(global_waveform_router)
     router.include_router(global_timeline_router)
     router.include_router(analysis_router)
@@ -54,6 +58,8 @@ def build_api_v1_router(settings: Optional[Settings] = None) -> APIRouter:
     router.include_router(docs_router)
     router.include_router(settings_router)
     router.include_router(setup_router)
+    router.include_router(styles_router)
+    router.include_router(style_project_plans_router)
     router.include_router(voice_studio_router)
     router.include_router(backups_router)
     router.include_router(maintenance_router)

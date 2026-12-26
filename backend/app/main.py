@@ -288,6 +288,8 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         title="ZezEdit 2.0 API",
         version=settings.app_version,
         description="Local-first AI video editor backend foundation",
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
         lifespan=lifespan,
     )
 

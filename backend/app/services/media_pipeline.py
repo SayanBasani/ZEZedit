@@ -120,7 +120,7 @@ class MediaPipelineService:
             },
         )
         self.job_orchestrator.transition_job_state(
-            job.id, "running", progress_pct=0.1, stage="preparing"
+            job.id, "running", progress_pct=10.0, stage="preparing"
         )
 
         try:
@@ -144,7 +144,7 @@ class MediaPipelineService:
 
             # Probe media metadata with FFprobe
             self.job_orchestrator.transition_job_state(
-                job.id, "running", progress_pct=0.3, stage="extracting_metadata"
+                job.id, "running", progress_pct=30.0, stage="extracting_metadata"
             )
             probe = probe_media_file(effective_path, ffprobe_path=self.settings.ffprobe_path)
 
@@ -179,7 +179,7 @@ class MediaPipelineService:
             thumb_rel_path: Optional[str] = None
             if generate_thumbnail_now and probe.media_type in {"video", "image", "audio"}:
                 self.job_orchestrator.transition_job_state(
-                    job.id, "running", progress_pct=0.6, stage="generating_thumbnail"
+                    job.id, "running", progress_pct=60.0, stage="generating_thumbnail"
                 )
                 thumb_dest = self.storage.thumbnails / f"{asset.id}.jpg"
                 thumb_res = generate_thumbnail(
@@ -200,7 +200,7 @@ class MediaPipelineService:
             # Generate Proxy if requested and media is video
             if generate_proxy_now and probe.media_type == "video":
                 self.job_orchestrator.transition_job_state(
-                    job.id, "running", progress_pct=0.8, stage="generating_proxy"
+                    job.id, "running", progress_pct=80.0, stage="generating_proxy"
                 )
                 proxy_dest = self.storage.proxies / f"{asset.id}_proxy_{proxy_profile}.mp4"
                 self.media_service.update_media_metadata(
@@ -236,7 +236,7 @@ class MediaPipelineService:
             self.job_orchestrator.transition_job_state(
                 job.id,
                 "completed",
-                progress_pct=1.0,
+                progress_pct=100.0,
                 stage="completed",
                 result_metadata={"asset_id": asset.id, "media_type": probe.media_type},
             )
@@ -336,7 +336,7 @@ class MediaPipelineService:
                 },
             )
             self.job_orchestrator.transition_job_state(
-                job.id, "running", progress_pct=0.1, stage="streaming_upload"
+                job.id, "running", progress_pct=10.0, stage="streaming_upload"
             )
             # Pre-flight checks if size is already hinted
             file_size_hint = getattr(upload_file, "size", None) or expected_size
@@ -424,7 +424,7 @@ class MediaPipelineService:
 
             # Validate media while still in temporary staging (.uploading) prior to publication
             self.job_orchestrator.transition_job_state(
-                job.id, "running", progress_pct=0.4, stage="validating_media"
+                job.id, "running", progress_pct=40.0, stage="validating_media"
             )
             probe = probe_media_file(part_path, ffprobe_path=self.settings.ffprobe_path)
 
@@ -602,7 +602,7 @@ class MediaPipelineService:
             # Thumbnail
             if generate_thumbnail_now and probe.media_type in {"video", "image", "audio"}:
                 self.job_orchestrator.transition_job_state(
-                    job.id, "running", progress_pct=0.7, stage="generating_thumbnail"
+                    job.id, "running", progress_pct=70.0, stage="generating_thumbnail"
                 )
                 thumb_dest = self.storage.thumbnails / f"{asset.id}.jpg"
                 thumb_res = generate_thumbnail(
@@ -622,7 +622,7 @@ class MediaPipelineService:
             # Proxy
             if generate_proxy_now and probe.media_type == "video":
                 self.job_orchestrator.transition_job_state(
-                    job.id, "running", progress_pct=0.85, stage="generating_proxy"
+                    job.id, "running", progress_pct=85.0, stage="generating_proxy"
                 )
                 proxy_dest = self.storage.proxies / f"{asset.id}_proxy_{proxy_profile}.mp4"
                 self.media_service.update_media_metadata(
@@ -657,7 +657,7 @@ class MediaPipelineService:
             self.job_orchestrator.transition_job_state(
                 job.id,
                 "completed",
-                progress_pct=1.0,
+                progress_pct=100.0,
                 stage="completed",
                 result_metadata={"asset_id": asset.id, "bytes": total_bytes, "sha256": computed_sha256},
             )
@@ -734,7 +734,7 @@ class MediaPipelineService:
             input_config={"asset_id": asset_id, "profile": profile},
         )
         self.job_orchestrator.transition_job_state(
-            job.id, "running", progress_pct=0.1, stage="transcoding_proxy"
+            job.id, "running", progress_pct=10.0, stage="transcoding_proxy"
         )
         self.media_service.update_media_metadata(
             project_id=project_id,
@@ -762,7 +762,7 @@ class MediaPipelineService:
             self.job_orchestrator.transition_job_state(
                 job.id,
                 "completed",
-                progress_pct=1.0,
+                progress_pct=100.0,
                 stage="completed",
                 result_metadata={"proxy_path": str(proxy_res)},
             )
@@ -802,7 +802,7 @@ class MediaPipelineService:
             input_config={"asset_id": asset_id},
         )
         self.job_orchestrator.transition_job_state(
-            job.id, "running", progress_pct=0.2, stage="rendering_thumbnail"
+            job.id, "running", progress_pct=20.0, stage="rendering_thumbnail"
         )
 
         try:
@@ -821,11 +821,11 @@ class MediaPipelineService:
                     updates={"thumbnail_reference_path": str(thumb_res)},
                 )
                 self.job_orchestrator.transition_job_state(
-                    job.id, "completed", progress_pct=1.0, stage="completed"
+                    job.id, "completed", progress_pct=100.0, stage="completed"
                 )
             else:
                 self.job_orchestrator.transition_job_state(
-                    job.id, "completed", progress_pct=1.0, stage="no_artwork_available"
+                    job.id, "completed", progress_pct=100.0, stage="no_artwork_available"
                 )
             return self.media_service.get_media_asset(project_id, asset_id)
         except Exception as exc:

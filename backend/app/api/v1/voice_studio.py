@@ -7,6 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.core.config import Settings, get_settings
 from app.core.errors import NotFoundError, ValidationError
 from app.core.storage import StorageLayout
+from app.voice_studio.avatar_presenter import (
+    AvatarPresenterService,
+    PresenterRenderRequest,
+    PresenterRenderResponse,
+)
 from app.voice_studio.schemas import (
     AudioInspectionRequest,
     AudioInspectionResponse,
@@ -19,6 +24,14 @@ from app.voice_studio.schemas import (
     VoiceProviderInfo,
 )
 from app.voice_studio.service import VoiceStudioService
+from app.voice_studio.tts_service import (
+    ScriptGenerateRequest,
+    ScriptGenerateResponse,
+    TtsProviderCapability,
+    TtsSynthesizeRequest,
+    TtsSynthesizeResponse,
+    TtsVoiceService,
+)
 
 router = APIRouter(prefix="/voice-studio", tags=["voice-studio"])
 
@@ -29,6 +42,22 @@ def get_voice_studio_service(request: Request) -> VoiceStudioService:
         settings.storage_root
     )
     return VoiceStudioService(settings=settings, db_path=layout.db_file)
+
+
+def get_tts_service(request: Request) -> TtsVoiceService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    return TtsVoiceService(settings=settings, db_path=layout.db_file)
+
+
+def get_presenter_service(request: Request) -> AvatarPresenterService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    return AvatarPresenterService(settings=settings, db_path=layout.db_file)
 
 
 @router.get("/providers", response_model=List[VoiceProviderInfo])
@@ -127,3 +156,42 @@ def cancel_voice_job(
         raise HTTPException(status_code=404, detail=str(exc))
     except ValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/tts/providers", response_model=List[TtsProviderCapability])
+def list_tts_providers(tts: TtsVoiceService = Depends(get_tts_service)):
+    """List available local/optional TTS providers and installed voices honestly."""
+    return tts.list_capabilities()
+
+
+@router.post("/tts/script", response_model=ScriptGenerateResponse)
+def generate_narration_script(
+    req: ScriptGenerateRequest,
+    tts: TtsVoiceService = Depends(get_tts_service),
+):
+    """Generate an editable AI voiceover script from source scenes / topic."""
+    return tts.generate_script(req)
+
+
+@router.post("/tts/synthesize", response_model=TtsSynthesizeResponse)
+def synthesize_tts_audio(
+    req: TtsSynthesizeRequest,
+    tts: TtsVoiceService = Depends(get_tts_service),
+):
+    """Synthesize spoken audio WAV and register reusable voiceover asset."""
+    return tts.synthesize(req)
+
+
+@router.get("/presenter/presets")
+def list_presenter_presets(presenter: AvatarPresenterService = Depends(get_presenter_service)):
+    """List built-in clearly synthetic 2D virtual presenter presets."""
+    return presenter.list_presets()
+
+
+@router.post("/presenter/render", response_model=PresenterRenderResponse)
+def render_virtual_presenter(
+    req: PresenterRenderRequest,
+    presenter: AvatarPresenterService = Depends(get_presenter_service),
+):
+    """Render an optional lip-synced synthetic 2D presenter MP4 synced to narration WAV."""
+    return presenter.render_presenter(req)

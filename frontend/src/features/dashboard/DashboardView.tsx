@@ -5,6 +5,7 @@ import {
   FileCode,
   Film,
   Settings as SettingsIcon,
+  Sliders,
   Sparkles,
   Upload,
   Video,
@@ -13,7 +14,11 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Skeleton } from '../../components/ui/States';
 import { JobItem, MediaAssetItem, ProjectItem } from '../../types/projects';
-import { formatBinaryBytes } from '../../utils/formatters';
+import {
+  formatBytes,
+  formatClockPadded as formatSeconds,
+  formatCompactDuration,
+} from '../../utils/formatters';
 
 export interface DashboardViewProps {
   projects: ProjectItem[];
@@ -40,21 +45,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return media.reduce((acc, m) => acc + (m.duration_seconds || 0), 0);
   }, [media]);
 
-  const formatTotalTime = (sec: number) => {
-    if (!sec || isNaN(sec)) return '0m';
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
-  };
-
-  const formatSeconds = (sec?: number | null) => {
-    if (!sec || isNaN(sec)) return '00:00';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
-
-  const formatBytes = (bytes?: number | null) => formatBinaryBytes(bytes, 1);
+  const formatTotalTime = (sec: number) => formatCompactDuration(sec);
 
   return (
     <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 select-none">
@@ -96,6 +87,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </Button>
             <Button
               variant="outline"
+              onClick={() => onNavigate('creative-studio')}
+              leftIcon={<Sliders className="w-4 h-4" />}
+            >
+              Creative Studio (25 Styles)
+            </Button>
+            <Button
+              variant="outline"
               onClick={() => onNavigate('queue')}
               leftIcon={<Activity className="w-4 h-4" />}
             >
@@ -107,28 +105,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-border">
             <div className="space-y-0.5">
               <span className="text-[11px] text-text-muted">Indexed videos</span>
-              <div className="text-lg font-semibold text-text-primary font-mono">
+              <div className="text-lg font-semibold text-text-primary font-mono tabular-nums">
                 {loading ? <Skeleton className="h-6 w-10" /> : media.length}
               </div>
             </div>
 
             <div className="space-y-0.5">
               <span className="text-[11px] text-text-muted">Total ingested</span>
-              <div className="text-lg font-semibold text-text-primary font-mono">
+              <div className="text-lg font-semibold text-text-primary font-mono tabular-nums">
                 {loading ? <Skeleton className="h-6 w-14" /> : formatTotalTime(totalDurationSec)}
               </div>
             </div>
 
             <div className="space-y-0.5">
               <span className="text-[11px] text-text-muted">Active queue jobs</span>
-              <div className="text-lg font-semibold text-text-primary font-mono">
+              <div className="text-lg font-semibold text-text-primary font-mono tabular-nums">
                 {loading ? <Skeleton className="h-6 w-8" /> : activeJobs.length}
               </div>
             </div>
 
             <div className="space-y-0.5">
               <span className="text-[11px] text-text-muted">Hardware mode</span>
-              <div className="text-lg font-semibold text-text-primary font-mono">
+              <div className="text-lg font-semibold text-text-primary font-mono whitespace-nowrap">
                 CPU-First
               </div>
             </div>
@@ -138,17 +136,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Right Column: 5 Cols (Real Code-Based Product Preview) */}
         <div className="lg:col-span-5 flex flex-col justify-between p-5 rounded-xl bg-surface border border-border font-mono text-xs space-y-4">
           {/* Terminal Window Chrome */}
-          <div className="flex items-center justify-between pb-3 border-b border-border text-[11px]">
-            <div className="flex items-center gap-2">
-              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40" />
-              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40" />
-              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40" />
-              <span className="text-text-muted pl-1.5 flex items-center gap-1.5">
-                <FileCode className="w-3.5 h-3.5" />
-                engine.pipeline.config.json
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border text-[11px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40 shrink-0" />
+              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40 shrink-0" />
+              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40 shrink-0" />
+              <span className="text-text-muted pl-1.5 flex items-center gap-1.5 truncate">
+                <FileCode className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">engine.pipeline.config.json</span>
               </span>
             </div>
-            <span className="text-text-muted font-mono">JSON</span>
+            <span className="text-text-muted font-mono shrink-0">JSON</span>
           </div>
 
           {/* Syntax Highlighted Code Preview */}
@@ -293,7 +291,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Indexed source videos
             </h2>
             <p className="text-xs text-text-muted">
-              Select any ingested media to open its dedicated 8-tab studio dashboard.
+              Select any ingested media to open its dedicated 10-tab studio dashboard.
             </p>
           </div>
 
@@ -335,11 +333,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {media.slice(0, 6).map((v) => {
               const title = (v.metadata?.title as string) || v.original_filename;
+              const badgeLabel =
+                v.width && v.height
+                  ? `${v.width}x${v.height}`
+                  : v.audio_codec?.toUpperCase() || v.media_type.toUpperCase();
               return (
                 <div
                   key={v.id}
                   onClick={() => onOpenVideo?.(v)}
-                  className="p-4 rounded-xl bg-surface border border-border hover:border-text-muted cursor-pointer transition flex flex-col justify-between space-y-3"
+                  className="p-4 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex flex-col justify-between space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
                 >
                   <div className="space-y-1">
                     <div className="flex items-start justify-between gap-2">
@@ -347,12 +349,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {title}
                       </h3>
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-hover border border-border text-text-muted shrink-0">
-                        {v.width}x{v.height}
+                        {badgeLabel}
                       </span>
                     </div>
-                    <p className="text-xs text-text-muted truncate">
-                      {v.original_filename}
-                    </p>
+                    {title !== v.original_filename && (
+                      <p className="text-xs text-text-muted truncate">{v.original_filename}</p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between text-[11px] text-text-secondary font-mono pt-3 border-t border-border">

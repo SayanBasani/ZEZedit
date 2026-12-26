@@ -1,8 +1,7 @@
 """Persistent job and process management endpoints."""
 
 from datetime import datetime, timezone
-import json
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.config import Settings, get_settings
@@ -317,8 +316,16 @@ def retry_job(
     new_attempt: bool = Query(False),
     service: JobOrchestrator = Depends(get_job_orchestrator),
 ) -> JobResponse:
+    from app.services.jobs import DISPATCHABLE_JOB_TYPES
+
     rec = service.retry_job(job_id, create_new_attempt=new_attempt)
-    return _enrich_job_response(rec)
+    resp = _enrich_job_response(rec)
+    if rec.job_type in DISPATCHABLE_JOB_TYPES:
+        try:
+            service.dispatch_queued_jobs()
+        except Exception:
+            pass
+    return resp
 
 
 @router.get("/{job_id}/checkpoint")

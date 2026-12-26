@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  Music,
   Play,
   RefreshCw,
   Search,
@@ -23,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
-import { formatBinaryBytes } from '../../utils/formatters';
+import { formatBytes, formatClockPadded as formatDuration } from '../../utils/formatters';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import {
@@ -635,15 +636,6 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
     setPage(1);
   };
 
-  const formatDuration = (sec?: number | null) => {
-    if (!sec || isNaN(sec)) return '00:00';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
-
-  const formatBytes = (bytes?: number | null) => formatBinaryBytes(bytes, 1);
-
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     resolutionFilter !== 'all' ||
@@ -876,6 +868,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
               <option value="1080p">1080p (Full HD)</option>
               <option value="720p">720p (HD)</option>
               <option value="480p">480p (SD)</option>
+              <option value="360p">360p</option>
             </select>
           </div>
 
@@ -1041,7 +1034,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             return (
               <Card
                 key={video.id}
-                className="group overflow-hidden rounded-2xl border-border bg-surface/60 hover:bg-surface hover:border-border-focus transition-all duration-200 flex flex-col justify-between"
+                className="group overflow-hidden rounded-xl border-border bg-surface/75 hover:bg-surface hover:border-border-focus transition-colors duration-150 flex flex-col justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
               >
                 <div>
                   {/* Thumbnail / Video Header */}
@@ -1049,24 +1042,28 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                     className="relative aspect-video bg-canvas-subtle overflow-hidden cursor-pointer"
                     onClick={() => setSelectedAssetForDetail(video)}
                   >
+                    {/* Fallback placeholder revealed only if thumbnail fails/missing */}
+                    <div className="absolute inset-0 z-0 flex flex-col items-center justify-center bg-zinc-950/60 text-text-muted pointer-events-none">
+                      {video.media_type === 'audio' ? (
+                        <Music className="w-8 h-8 opacity-60 text-indigo-400" />
+                      ) : (
+                        <Film className="w-8 h-8 opacity-40" />
+                      )}
+                    </div>
+
                     <img
                       src={thumbUrl}
                       alt={video.original_filename}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="relative z-10 w-full h-full object-cover bg-canvas-subtle"
                       onError={(e) => {
                         (e.target as HTMLElement).style.display = 'none';
                       }}
                     />
 
-                    {/* Fallback film placeholder if thumbnail missing */}
-                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-950/40 text-text-muted pointer-events-none -z-0">
-                      <Film className="w-8 h-8 opacity-40" />
-                    </div>
-
                     {/* Missing file overlay on thumbnail */}
                     {video.availability_status === 'missing' && (
                       <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center p-3 text-center space-y-1.5 z-10">
-                        <AlertTriangle className="w-8 h-8 text-amber-400 animate-pulse" />
+                        <AlertTriangle className="w-8 h-8 text-amber-400" />
                         <span className="text-xs font-bold text-amber-300 font-mono tracking-wider">
                           FILE MISSING
                         </span>
@@ -1158,7 +1155,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                             video.analysis_status === 'completed'
                               ? 'bg-sky-500/10 text-sky-400 border border-sky-500/30'
                               : video.analysis_status === 'processing'
-                              ? 'bg-purple-500/10 text-purple-400 border border-purple-500/30'
+                              ? 'bg-indigo-500/10 text-indigo-300 border border-indigo-500/30'
                               : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
                           }`}
                         >

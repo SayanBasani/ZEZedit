@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime
 import json
 import logging
-import os
 import sqlite3
 import subprocess
 import threading
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError, MediaFileMissingError, NotFoundError, ProcessingError, StorageQuotaExceededError, ValidationError
+from app.core.errors import MediaFileMissingError, NotFoundError, ProcessingError, StorageQuotaExceededError, ValidationError
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
 from app.models.export import STANDARD_EXPORT_PRESETS, ExportPreset
@@ -26,7 +25,6 @@ from app.models.timeline import (
     TimelineClip,
     TimelineRecord,
     TimelineRenderRequest,
-    TrackType,
     TransformKeyframe,
 )
 from app.services.hardware_acceleration import (
@@ -198,6 +196,7 @@ class TimelineRenderer:
         job_rec = self.jobs.create_job(
             job_type="timeline_render",
             project_id=project_id,
+            media_asset_id=next(iter(referenced_media_ids), None),
             input_config={
                 "timeline_id": timeline_id,
                 "preset_id": preset.preset_id,
@@ -765,9 +764,22 @@ class TimelineRenderer:
                     src_w = meta.get("width") or canvas_w
                     src_h = meta.get("height") or canvas_h
 
-                    # Aspect ratio crop geometry
+                    # Aspect ratio crop geometry (or bounded layout box for Split-Screen / PiP)
+                    tp = getattr(clip_elem, "transform_props", None)
+                    crop_ref = getattr(tp, "crop_reference", None) if tp else None
+                    box_spec: Optional[Tuple[int, int, int, int]] = None
+                    if isinstance(crop_ref, str) and crop_ref.startswith("box:"):
+                        try:
+                            parts = [int(p) for p in crop_ref[4:].split(":")]
+                            if len(parts) == 4 and parts[0] >= 16 and parts[1] >= 16:
+                                box_spec = (parts[0], parts[1], parts[2], parts[3])
+                        except ValueError:
+                            box_spec = None
+
+                    target_box_w = box_spec[0] if box_spec else canvas_w
+                    target_box_h = box_spec[1] if box_spec else canvas_h
                     src_ratio = src_w / max(1, src_h)
-                    tgt_ratio = canvas_w / max(1, canvas_h)
+                    tgt_ratio = target_box_w / max(1, target_box_h)
                     if abs(src_ratio - tgt_ratio) < 0.01:
                         crop_str = ""
                     elif src_ratio > tgt_ratio:
@@ -798,23 +810,31 @@ class TimelineRenderer:
 
                     # Optional static scale from transform_props if no keyframes
                     scale_mult = 1.0
-                    tp = getattr(clip_elem, "transform_props", None)
-                    if tp and abs(tp.scale - 1.0) > 0.01 and not (mp and mp.keyframes):
+                    if tp and abs(tp.scale - 1.0) > 0.01 and not (mp and mp.keyframes) and not box_spec:
                         scale_mult = tp.scale
-
-                    tw = int(canvas_w * scale_mult)
-                    th = int(canvas_h * scale_mult)
 
                     fx_filters = self._compile_clip_fx_filters(clip_elem)
                     fx_str = ("," + ",".join(fx_filters)) if fx_filters else ""
 
                     prep_tag = f"[vprep_{clip_prep_counter}]"
                     clip_prep_counter += 1
+                    if box_spec:
+                        bw, bh, _bx, _by = box_spec
+                        scale_pad_chain = (
+                            f"scale={bw}:{bh}:force_original_aspect_ratio=increase,"
+                            f"crop={bw}:{bh},setsar=1,fps={fps},format=yuv420p"
+                        )
+                    else:
+                        tw = int(canvas_w * scale_mult)
+                        th = int(canvas_h * scale_mult)
+                        scale_pad_chain = (
+                            f"scale={tw}:{th}:force_original_aspect_ratio=decrease,"
+                            f"pad={canvas_w}:{canvas_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p"
+                        )
                     filter_chains.append(
                         f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
                         f"{speed_pts_filter},{crop_str}"
-                        f"scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={canvas_w}:{canvas_h}:(ow-iw)/2:(oh-ih)/2,"
-                        f"setsar=1,fps={fps},format=yuv420p{fx_str}{prep_tag}"
+                        f"{scale_pad_chain}{fx_str}{prep_tag}"
                     )
                     prepared_clip_tags.append(prep_tag)
 
@@ -830,8 +850,22 @@ class TimelineRenderer:
                     # Evaluate dynamic x and y overlay expressions if keyframes exist
                     fc_mp = getattr(first_clip, "motion_props", None)
                     fc_tp = getattr(first_clip, "transform_props", None)
-                    base_x = f"(W-w)/2+{fc_tp.x:.2f}" if (fc_tp and abs(fc_tp.x) > 0.01) else "(W-w)/2"
-                    base_y = f"(H-h)/2+{fc_tp.y:.2f}" if (fc_tp and abs(fc_tp.y) > 0.01) else "(H-h)/2"
+                    fc_ref = getattr(fc_tp, "crop_reference", None) if fc_tp else None
+                    fc_box = None
+                    if isinstance(fc_ref, str) and fc_ref.startswith("box:"):
+                        try:
+                            bparts = [int(p) for p in fc_ref[4:].split(":")]
+                            if len(bparts) == 4:
+                                fc_box = bparts
+                        except ValueError:
+                            fc_box = None
+
+                    if fc_box is not None:
+                        base_x = str(fc_box[2])
+                        base_y = str(fc_box[3])
+                    else:
+                        base_x = f"(W-w)/2+{fc_tp.x:.2f}" if (fc_tp and abs(fc_tp.x) > 0.01) else "(W-w)/2"
+                        base_y = f"(H-h)/2+{fc_tp.y:.2f}" if (fc_tp and abs(fc_tp.y) > 0.01) else "(H-h)/2"
 
                     if fc_mp and fc_mp.keyframes:
                         t_var = f"(t-{chain_start:.3f})"
@@ -937,33 +971,47 @@ class TimelineRenderer:
                 transitions = chain_info["transitions"]
                 chain_start = chain_info["chain_start"]
 
-                # Extract audio from participating clips
+                # Extract audio from participating clips (generate silent stem if one clip in xfade chain lacks audio)
+                def _clip_has_audio(m_info_dict: Dict[str, Any]) -> bool:
+                    if m_info_dict.get("has_audio") is False:
+                        return False
+                    if "audio_codec" in m_info_dict and not m_info_dict.get("audio_codec"):
+                        return False
+                    return True
+
+                any_chain_audio = any(
+                    cl.source_media_id in input_index_map and _clip_has_audio(media_info.get(cl.source_media_id, {}))
+                    for cl in chain_clips
+                )
                 valid_chain_audios = []
-                for cl in chain_clips:
-                    if not cl.source_media_id or cl.source_media_id not in input_index_map:
-                        continue
-                    m_info = media_info.get(cl.source_media_id, {})
-                    if m_info.get("audio_codec") is not None and not m_info.get("audio_codec"):
-                        continue
-                    in_idx = input_index_map[cl.source_media_id]
-                    a_stream_idx = getattr(cl, "audio_stream_index", 0) or 0
-                    tr = track_map.get(cl.track_id)
-                    tr_vol = float(tr.volume) if tr else 1.0
-                    clip_vol = float(cl.volume) * tr_vol
-                    c_dur = cl.duration
-                    src_dur = (cl.source_out - cl.source_in) if (cl.source_out > cl.source_in) else (c_dur * cl.speed)
-                    src_dur = max(0.05, src_dur)
+                if any_chain_audio:
+                    for cl in chain_clips:
+                        if not cl.source_media_id or cl.source_media_id not in input_index_map:
+                            continue
+                        m_info = media_info.get(cl.source_media_id, {})
+                        tr = track_map.get(cl.track_id)
+                        tr_vol = float(tr.volume) if tr else 1.0
+                        clip_vol = float(cl.volume) * tr_vol
+                        c_dur = cl.duration
+                        src_dur = (cl.source_out - cl.source_in) if (cl.source_out > cl.source_in) else (c_dur * cl.speed)
+                        src_dur = max(0.05, src_dur)
 
-                    eff_speed = src_dur / max(0.01, c_dur)
-                    atempo_f = _build_atempo_filter(eff_speed)
-                    atempo_str = ("," + atempo_f) if atempo_f else ""
-
-                    a_prep_tag = f"[achain_prep_{audio_chain_counter}_{len(valid_chain_audios)}]"
-                    filter_chains.append(
-                        f"[{in_idx}:a:{a_stream_idx}]atrim=start={cl.source_in:.3f}:duration={src_dur:.3f},"
-                        f"asetpts=PTS-STARTPTS{atempo_str},volume={clip_vol:.3f},aresample=48000,aformat=channel_layouts=stereo{a_prep_tag}"
-                    )
-                    valid_chain_audios.append((cl, a_prep_tag))
+                        a_prep_tag = f"[achain_prep_{audio_chain_counter}_{len(valid_chain_audios)}]"
+                        if not _clip_has_audio(m_info):
+                            filter_chains.append(
+                                f"anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={c_dur:.3f},asetpts=PTS-STARTPTS{a_prep_tag}"
+                            )
+                        else:
+                            in_idx = input_index_map[cl.source_media_id]
+                            a_stream_idx = getattr(cl, "audio_stream_index", 0) or 0
+                            eff_speed = src_dur / max(0.01, c_dur)
+                            atempo_f = _build_atempo_filter(eff_speed)
+                            atempo_str = ("," + atempo_f) if atempo_f else ""
+                            filter_chains.append(
+                                f"[{in_idx}:a:{a_stream_idx}]atrim=start={cl.source_in:.3f}:duration={src_dur:.3f},"
+                                f"asetpts=PTS-STARTPTS{atempo_str},volume={clip_vol:.3f},aresample=48000,aformat=channel_layouts=stereo{a_prep_tag}"
+                            )
+                        valid_chain_audios.append((cl, a_prep_tag))
 
                 if len(valid_chain_audios) >= 2:
                     current_a = valid_chain_audios[0][1]
@@ -1001,7 +1049,7 @@ class TimelineRenderer:
                     continue
 
                 m_info = media_info.get(cl.source_media_id, {})
-                if m_info.get("audio_codec") is not None and not m_info.get("audio_codec"):
+                if m_info.get("has_audio") is False or ("audio_codec" in m_info and not m_info.get("audio_codec")):
                     continue
 
                 in_idx = input_index_map[cl.source_media_id]

@@ -56,6 +56,36 @@ EMOTION_TAXONOMY: Dict[str, SignalSpec] = {
         description="Calm, steady, composed, or matter-of-fact delivery.",
         keywords=("calm", "neutral", "steady", "composed", "serene", "relaxed", "matter-of-fact", "quiet"),
     ),
+    "hope": SignalSpec(
+        key="hope",
+        description="Optimism, rising confidence, light after struggle, or hopeful resolution.",
+        keywords=("hope", "hopeful", "optimistic", "dawn", "sunrise", "bright future", "faith", "new beginning"),
+    ),
+    "nostalgia": SignalSpec(
+        key="nostalgia",
+        description="Warm memories, flashback mood, longing for the past, or sentimental tone.",
+        keywords=("nostalgia", "nostalgic", "memory", "memories", "flashback", "childhood", "remember", "throwback", "longing"),
+    ),
+    "loneliness": SignalSpec(
+        key="loneliness",
+        description="Isolation, solitude, standing alone, or quiet separation.",
+        keywords=("lonely", "loneliness", "alone", "isolated", "solitude", "abandoned", "empty room", "by himself", "by herself"),
+    ),
+    "romance": SignalSpec(
+        key="romance",
+        description="Affection, romantic tension, love, intimacy, or tender gaze.",
+        keywords=("love", "romance", "romantic", "kiss", "embrace", "affection", "couple", "heart", "tender", "crush"),
+    ),
+    "determination": SignalSpec(
+        key="determination",
+        description="Unwavering resolve, grit, clenched focus, or refusal to quit.",
+        keywords=("determined", "determination", "resolve", "grit", "focused", "never quit", "willpower", "ready", "stand up"),
+    ),
+    "triumph": SignalSpec(
+        key="triumph",
+        description="Breakthrough victory, glory, overcoming odds, or victorious stance.",
+        keywords=("triumph", "victory", "win", "won", "champion", "glory", "overcome", "conquer", "succeeded"),
+    ),
 }
 
 ACTION_TAXONOMY: Dict[str, SignalSpec] = {
@@ -93,6 +123,41 @@ ACTION_TAXONOMY: Dict[str, SignalSpec] = {
         key="quiet_contemplation",
         description="Silent reflection, walking alone, or still contemplative beat.",
         keywords=("contemplation", "reflect", "thinking", "staring", "alone", "silent", "pause", "stillness"),
+    ),
+    "dance_rhythm": SignalSpec(
+        key="dance_rhythm",
+        description="Dancing, choreography, rhythmic body movement, or stage performance.",
+        keywords=("dance", "dancing", "choreography", "groove", "spin", "stage", "rhythm", "music video", "perform"),
+    ),
+    "sports_play": SignalSpec(
+        key="sports_play",
+        description="Athletic play, goal, shot, save, dunk, tackle, or competitive sport action.",
+        keywords=("goal", "score", "scored", "dunk", "save", "tackle", "sprint", "ball", "court", "field", "pitch", "match", "race"),
+    ),
+    "gameplay_event": SignalSpec(
+        key="gameplay_event",
+        description="Video game combat, kill, clutch play, level-up, boss fight, or HUD action.",
+        keywords=("gameplay", "kill", "headshot", "clutch", "respawn", "boss fight", "level up", "combo", "hud", "scoreboard", "xp"),
+    ),
+    "vehicle_motion": SignalSpec(
+        key="vehicle_motion",
+        description="Car, bike, plane, drift, highway speed, or dynamic vehicle movement.",
+        keywords=("car", "drift", "motorcycle", "bike", "highway", "driving", "plane", "train", "speeding", "engine", "vehicle"),
+    ),
+    "explosion_impact": SignalSpec(
+        key="explosion_impact",
+        description="Explosions, blasts, shockwaves, shattering, sparks, or heavy collision impact.",
+        keywords=("explosion", "explode", "blast", "shockwave", "fireball", "sparks", "crash", "smash", "impact", "shatter", "boom"),
+    ),
+    "transformation_reveal": SignalSpec(
+        key="transformation_reveal",
+        description="Power-up, dramatic reveal, outfit/form change, glowing aura, or unveiling.",
+        keywords=("transform", "transformation", "power up", "aura", "glow", "reveal", "unveil", "awakening", "before and after"),
+    ),
+    "animal_nature": SignalSpec(
+        key="animal_nature",
+        description="Wildlife, pets, animals in motion, or striking natural landscape events.",
+        keywords=("animal", "dog", "cat", "bird", "wildlife", "lion", "forest", "ocean", "mountain", "waterfall", "sunset", "storm"),
     ),
 }
 
@@ -136,6 +201,26 @@ GENRE_TAXONOMY: Dict[str, SignalSpec] = {
         key="attention_hook",
         description="Strong opening question, bold claim, or arresting visual hook.",
         keywords=("attention", "hook", "wait", "watch this", "listen", "truth", "never", "secret", "why"),
+    ),
+    "sports": SignalSpec(
+        key="sports",
+        description="Athletic competition, highlights, races, matches, and training.",
+        keywords=("sports", "match", "tournament", "athlete", "team", "goal", "stadium", "championship", "race"),
+    ),
+    "gaming": SignalSpec(
+        key="gaming",
+        description="Recorded gameplay, esports moments, boss fights, and speedruns.",
+        keywords=("gaming", "game", "gameplay", "esports", "player", "clutch", "speedrun", "streamer"),
+    ),
+    "travel_aesthetic": SignalSpec(
+        key="travel_aesthetic",
+        description="Scenic travel footage, landscapes, cityscapes, and aesthetic lifestyle.",
+        keywords=("travel", "scenery", "landscape", "aesthetic", "cityscape", "beach", "mountain", "sunset", "vlog", "journey"),
+    ),
+    "documentary": SignalSpec(
+        key="documentary",
+        description="Observational storytelling, interviews, history, and real-world accounts.",
+        keywords=("documentary", "interview", "history", "archive", "report", "real life", "story of", "witness"),
     ),
 }
 

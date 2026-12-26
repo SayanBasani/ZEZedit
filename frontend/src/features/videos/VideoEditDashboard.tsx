@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatBinaryBytes } from '../../utils/formatters';
+import { formatBytes, formatClockPadded as formatSeconds } from '../../utils/formatters';
 import {
   Activity,
   AlertCircle,
@@ -125,13 +125,15 @@ export interface VideoEditDashboardProps {
   assetId: string;
   projectId?: string;
   socialPublishingEnabled?: boolean;
+  onOpenCreativeStudio?: (assetId: string, projectId?: string) => void;
   onBack: () => void;
 }
 
 export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   assetId,
-  projectId = 'default',
+  projectId = 'all',
   socialPublishingEnabled = false,
+  onOpenCreativeStudio,
   onBack,
 }) => {
   // Navigation & Tab State
@@ -303,7 +305,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   // Load Intelligence Data (Runs, Scenes, Transcript, Highlights, Rendered Videos)
   const loadIntelligenceData = useCallback(async () => {
     if (!assetId) return;
-    const effPid = asset?.project_id || projectId || 'default';
+    const effPid = asset?.project_id || (projectId && projectId !== 'all' ? projectId : '');
+    if (!effPid) return;
     try {
       const [runs, hls, genRuns, novHist, exportsRes] = await Promise.all([
         fetchAnalysisRuns(effPid, assetId).catch(() => []),
@@ -320,6 +323,10 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setRenderedVideos(exportsRes.items || []);
 
       const activeRun = runs.find((r) => r.status === 'completed') || runs[0];
+      if (runs.some((r: any) => r.status === 'running' || r.status === 'pending')) {
+        setHasActiveVideoWork(true);
+        hadActiveJobRef.current = true;
+      }
       if (activeRun) {
         const [sc, tr, cInfo, tele] = await Promise.all([
           Promise.resolve(fetchAnalysisScenes(effPid, assetId, activeRun.id)).catch(() => []),
@@ -341,13 +348,15 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const hadActiveJobRef = useRef(false);
   const [hasActiveVideoWork, setHasActiveVideoWork] = useState(false);
 
-  const pollJobs = useCallback(async () => {
+  const pollJobs = useCallback(async (includeDetails = true) => {
     try {
-      const effPid = asset?.project_id || projectId || 'default';
+      const effPid = asset?.project_id || (projectId && projectId !== 'all' ? projectId : '');
       const [jobsRes, runsRes, exportsRes] = await Promise.all([
         fetchJobs({ mediaAssetId: assetId }).catch(() => ({ items: [] })),
-        fetchAnalysisRuns(effPid, assetId).catch(() => []),
-        (fetchProjectExports ? fetchProjectExports(effPid, undefined, assetId) : Promise.resolve({ items: [], count: 0 })).catch(() => ({ items: [], count: 0 })),
+        includeDetails && effPid ? fetchAnalysisRuns(effPid, assetId).catch(() => []) : Promise.resolve(null),
+        includeDetails && effPid && fetchProjectExports
+          ? fetchProjectExports(effPid, undefined, assetId).catch(() => ({ items: [], count: 0 }))
+          : Promise.resolve(null),
       ]);
       const items = jobsRes.items || [];
       setVideoJobs(items);
@@ -368,7 +377,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       // Terminal state detection: trigger immediate reload upon job completion/failure
       if (hadActiveJobRef.current && !hasActiveJob) {
         void loadIntelligenceData();
-      } else if (runningJob || (runsRes[0] && runsRes[0].status === 'running')) {
+      } else if (includeDetails && (runningJob || (runsRes && runsRes[0] && runsRes[0].status === 'running'))) {
         void loadIntelligenceData();
       }
       hadActiveJobRef.current = hasActiveJob;
@@ -377,17 +386,18 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     }
   }, [assetId, asset?.project_id, projectId, loadIntelligenceData]);
 
-  // Initial fetch on mount / asset switch
+  // Initial jobs check once per asset switch (runs/exports loaded by loadIntelligenceData below)
   useEffect(() => {
-    void pollJobs();
-  }, [pollJobs]);
+    void pollJobs(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assetId]);
 
   // Poll only while active work exists and browser tab is visible
   useEffect(() => {
     if (!hasActiveVideoWork) return;
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void pollJobs();
+      void pollJobs(true);
     }, 2500);
     return () => clearInterval(timer);
   }, [hasActiveVideoWork, pollJobs]);
@@ -977,16 +987,6 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     }
   };
 
-  // Format Helpers
-  const formatSeconds = (sec?: number | null) => {
-    if (!sec || isNaN(sec)) return '00:00';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
-
-  const formatBytes = (bytes?: number | null) => formatBinaryBytes(bytes, 1);
-
   const videoTitle = (asset?.metadata?.title as string) || asset?.original_filename || 'Video';
 
   // Generated Scripts synthesized from transcript and candidates
@@ -1166,6 +1166,16 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {onOpenCreativeStudio && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenCreativeStudio(asset.id, asset.project_id)}
+                leftIcon={<Sliders className="w-3.5 h-3.5 text-text-muted" />}
+              >
+                Creative Studio
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -1249,7 +1259,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
           }
 
           return (
-            <nav className="flex items-center gap-1 overflow-x-auto pt-1 no-scrollbar border-t border-border">
+            <nav className="flex flex-wrap items-center gap-1 pt-1 border-t border-border">
               {[
                 { id: 'home', label: 'Home' },
                 { id: 'generated_shorts', label: `Generated Shorts (${candidates.length})` },
@@ -1328,7 +1338,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       )}
 
       {/* ==================== TAB CONTENT AREA ==================== */}
-      <main className="flex-1 overflow-y-auto p-5">
+      <section className="flex-1 overflow-y-auto p-5">
         {/* TAB 1: HOME (ONLY PLAYER + PURE TECHNICAL METADATA) */}
         {activeTab === 'home' && (
           <div className="max-w-6xl mx-auto space-y-6">
@@ -1394,7 +1404,11 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
                       <div className="flex items-center justify-between text-xs text-white">
                         <div className="flex items-center gap-3">
-                          <button onClick={togglePlay} className="p-1 hover:text-indigo-400">
+                          <button
+                            onClick={togglePlay}
+                            aria-label={isPlaying ? 'Pause video' : 'Play video'}
+                            className="p-1 hover:text-indigo-400"
+                          >
                             {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
                           </button>
                           <span className="font-mono text-[11px]">
@@ -1410,6 +1424,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                               setPlaybackRate(next);
                               if (videoRef.current) videoRef.current.playbackRate = next;
                             }}
+                            aria-label={`Playback speed ${playbackRate}x`}
                             className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20"
                           >
                             {playbackRate}x
@@ -1421,6 +1436,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                                 setIsMuted(!isMuted);
                               }
                             }}
+                            aria-label={isMuted ? 'Unmute video' : 'Mute video'}
                             className="p-1 hover:text-indigo-400"
                           >
                             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -1733,7 +1749,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 icon={<Scissors className="w-10 h-10 text-text-muted" />}
                 title="No Short Clips Generated Yet"
                 description="Click Generate Shorts to discover interesting moments from this video using saved intelligence."
-                actionText="Go to Short Video Generator"
+                actionText="Open Short Generator"
                 onAction={() => setActiveTab('short_generator')}
               />
             ) : (
@@ -2961,14 +2977,30 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   </div>
                   <div className="py-2 flex justify-between">
                     <span>Whisper Speech Transcription</span>
-                    <Badge variant={transcript ? 'success' : 'warning'}>
-                      {transcript ? `${transcript.segments.length} Segments` : 'Pending'}
+                    <Badge
+                      variant={
+                        transcript && transcript.segments.length > 0
+                          ? 'success'
+                          : isVideoAnalyzed
+                          ? 'default'
+                          : 'warning'
+                      }
+                    >
+                      {transcript && transcript.segments.length > 0
+                        ? `${transcript.segments.length} Segments`
+                        : isVideoAnalyzed
+                        ? 'No Speech Detected'
+                        : 'Pending'}
                     </Badge>
                   </div>
                   <div className="py-2 flex justify-between">
                     <span>FFmpeg Scene Cut Detection</span>
-                    <Badge variant={scenes.length > 0 ? 'success' : 'warning'}>
-                      {scenes.length > 0 ? `${scenes.length} Scenes` : 'Pending'}
+                    <Badge variant={scenes.length > 0 ? 'success' : isVideoAnalyzed ? 'default' : 'warning'}>
+                      {scenes.length > 0
+                        ? `${scenes.length} Scenes`
+                        : isVideoAnalyzed
+                        ? '0 Cuts (Continuous)'
+                        : 'Pending'}
                     </Badge>
                   </div>
                   <div className="py-2 flex justify-between">
@@ -3040,7 +3072,11 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                       <div className="py-2 flex justify-between items-center">
                         <span className="text-text-secondary">Scene Detection Coverage</span>
                         <span className="font-mono text-text-primary font-medium">
-                          {cov?.scene_detection_duration_seconds ? `${cov.scene_detection_duration_seconds}s (${cov.scene_detection_coverage_pct}%)` : (scenes.length > 0 ? '100.0%' : 'Pending')}
+                          {cov?.scene_detection_duration_seconds
+                            ? `${cov.scene_detection_duration_seconds}s (${cov.scene_detection_coverage_pct}%)`
+                            : scenes.length > 0 || isVideoAnalyzed
+                            ? '100.0%'
+                            : 'Pending'}
                         </span>
                       </div>
                       <div className="py-2 flex justify-between items-center">
@@ -3052,7 +3088,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                       <div className="py-2 flex justify-between items-center">
                         <span className="text-text-secondary">Sampled Frames Extracted</span>
                         <span className="font-mono text-text-primary font-medium">
-                          {cov?.sampled_frames_count ?? scenes.length} frames
+                          {cov?.sampled_frames_count != null ? `${cov.sampled_frames_count} frames` : scenes.length > 0 ? `${scenes.length} frames` : '0 frames'}
                         </span>
                       </div>
                       <div className="py-2 flex justify-between items-center">
@@ -3061,14 +3097,18 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                           <span className="font-mono text-amber-400 font-medium">0 frames (Heuristic Fallback Active)</span>
                         ) : (
                           <span className="font-mono text-emerald-400 font-medium">
-                            {cov?.vision_model_analyzed_frames_count ?? (scenes.length > 0 ? Math.min(15, scenes.length) : '—')} frames ({cov?.semantic_coverage_pct ?? '—'}% semantic)
+                            {cov?.vision_model_analyzed_frames_count != null
+                              ? `${cov.vision_model_analyzed_frames_count} frames (${cov?.semantic_coverage_pct ?? 0}% semantic)`
+                              : scenes.length > 0
+                              ? `${Math.min(15, scenes.length)} frames`
+                              : '—'}
                           </span>
                         )}
                       </div>
                       <div className="py-2 flex justify-between items-center">
                         <span className="text-text-secondary">Local CPU CV Frames</span>
                         <span className="font-mono text-text-primary font-medium">
-                          {cov?.local_cv_analyzed_frames_count ?? '—'} frames
+                          {cov?.local_cv_analyzed_frames_count != null ? `${cov.local_cv_analyzed_frames_count} frames` : '—'}
                         </span>
                       </div>
                       <div className="py-2 flex justify-between items-center">
@@ -3172,7 +3212,9 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                         <div className="flex items-center gap-3 text-[11px] font-mono text-text-muted">
                           <span>ID: {vj.id.slice(0, 12)}...</span>
                           <span>Stage: {vj.current_stage || '—'}</span>
-                          <span>{Math.round(vj.progress_pct)}%</span>
+                          <span className="tabular-nums">
+                            {vj.status === 'completed' ? 100 : Math.round(vj.progress_pct || 0)}%
+                          </span>
                         </div>
                       </div>
 
@@ -3213,7 +3255,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             </Card>
           </div>
         )}
-      </main>
+      </section>
 
       {/* ==================== CANDIDATE CLIP EDITOR MODAL ==================== */}
       {editingCandidate && (

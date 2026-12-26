@@ -76,15 +76,24 @@
   }
 
   .dark select option {
-    background-color: #0f172a;
-    color: #f8fafc;
+    background-color: #19191b;
+    color: #ededed;
     padding: 6px 10px;
   }
 
   .dark select option:hover,
   .dark select option:focus,
   .dark select option:checked {
-    background-color: #1e293b;
+    background-color: #232325;
     color: #818cf8;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(99, 102, 241, 0.7);
+    outline-offset: 2px;
   }
 }

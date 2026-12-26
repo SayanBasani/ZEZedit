@@ -22,29 +22,36 @@ router = APIRouter(prefix="/setup", tags=["setup-and-diagnostics"])
 
 
 @router.get("/diagnostics", response_model=SetupDiagnosticsResponse)
-def get_setup_diagnostics() -> SetupDiagnosticsResponse:
+def get_setup_diagnostics(
+    force_refresh: bool = Query(default=False, description="Bypass 60s diagnostics cache"),
+) -> SetupDiagnosticsResponse:
     """Return dynamic OS, CPU, RAM, disk, runtime, and GPU/CUDA capability diagnostics."""
-    return SetupService().get_diagnostics()
+    return SetupService().get_diagnostics(force_refresh=force_refresh)
 
 
 @router.get("/dependencies", response_model=List[DependencyCheckItem])
 def get_setup_dependencies(
     profile: Optional[str] = Query(default=None, description="Optional profile filter"),
+    force_refresh: bool = Query(default=False, description="Bypass 60s dependency cache"),
 ) -> List[DependencyCheckItem]:
     """Return pinned dependency checks for core and optional installation profiles."""
-    return SetupService().get_dependencies(profile=profile)
+    return SetupService().get_dependencies(profile=profile, force_refresh=force_refresh)
 
 
 @router.get("/environments", response_model=List[ManagedEnvironmentStatus])
-def get_managed_environments() -> List[ManagedEnvironmentStatus]:
+def get_managed_environments(
+    force_refresh: bool = Query(default=False, description="Bypass 60s environments cache"),
+) -> List[ManagedEnvironmentStatus]:
     """Return status of isolated optional AI virtual environments under envs/."""
-    return SetupService().get_environments()
+    return SetupService().get_environments(force_refresh=force_refresh)
 
 
 @router.get("/profiles", response_model=List[SetupProfileSummary])
-def get_setup_profiles() -> List[SetupProfileSummary]:
+def get_setup_profiles(
+    force_refresh: bool = Query(default=False, description="Bypass 60s profiles cache"),
+) -> List[SetupProfileSummary]:
     """Return all installation profiles and their dependency manifests."""
-    return SetupService().get_profiles()
+    return SetupService().get_profiles(force_refresh=force_refresh)
 
 
 @router.get("/capabilities", response_model=HardwareCapabilitiesResponse)

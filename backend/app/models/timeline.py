@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import math
 import uuid
 from enum import Enum
@@ -160,6 +159,12 @@ class TransitionType(str, Enum):
     HBLUR = "hblur"
     FADE_BLACK = "fadeblack"
     FADE_WHITE = "fadewhite"
+    ZOOM_IN = "zoomin"
+    SMOOTH_LEFT = "smoothleft"
+    SMOOTH_RIGHT = "smoothright"
+    SLIDE_LEFT = "slideleft"
+    SLIDE_RIGHT = "slideright"
+    RADIAL = "radial"
 
 
 class TransitionAlignment(str, Enum):
@@ -932,4 +937,10 @@ SUPPORTED_TRANSITIONS = [
     {"type": "hblur", "name": "Horizontal Blur", "description": "Motion blur transition horizontally", "default_duration": 0.5},
     {"type": "fadeblack", "name": "Dip to Black", "description": "Fades to black then fades into next clip", "default_duration": 0.6},
     {"type": "fadewhite", "name": "Flash to White", "description": "Flashes to white then into next clip", "default_duration": 0.4},
+    {"type": "zoomin", "name": "Zoom Punch", "description": "Dynamic zoom transition between scenes", "default_duration": 0.25},
+    {"type": "smoothleft", "name": "Whip Pan Left", "description": "Smooth directional whip transition left", "default_duration": 0.25},
+    {"type": "smoothright", "name": "Whip Pan Right", "description": "Smooth directional whip transition right", "default_duration": 0.25},
+    {"type": "slideleft", "name": "Slide Left", "description": "Incoming clip pushes in from right", "default_duration": 0.3},
+    {"type": "slideright", "name": "Slide Right", "description": "Incoming clip pushes in from left", "default_duration": 0.3},
+    {"type": "radial", "name": "Radial Wipe", "description": "Clockwise radial sweep transition", "default_duration": 0.35},
 ]
