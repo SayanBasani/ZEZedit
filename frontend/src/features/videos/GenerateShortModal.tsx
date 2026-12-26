@@ -1,26 +1,63 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Sparkles,
-  Scissors,
-  X,
+  AlertCircle,
+  Bookmark,
+  BookOpen,
+  Check,
   ChevronDown,
   ChevronUp,
-  Sliders,
-  Flame,
-  MessageSquare,
-  Heart,
-  BookOpen,
   Eye,
-  Smile,
-  Maximize2,
-  Square,
-  Smartphone,
-  Check,
+  Flame,
+  Heart,
+  Layers,
   Loader2,
+  Maximize2,
+  MessageSquare,
+  Mic,
+  Music,
+  Scissors,
+  Sliders,
+  Smartphone,
+  Smile,
+  Sparkles,
+  Square,
+  Star,
+  Wand2,
+  X,
 } from 'lucide-react';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import {
+  CATEGORY_DOT_COLORS,
+  CATEGORY_TABS,
+  CHARACTER_THEMES,
+  EMOTIONAL_THEMES,
+  HIGHLIGHT_CATEGORIES,
+  MOOD_PRESETS,
+  STORY_THEMES,
+} from '../../constants/creativeStyles';
+import {
+  createCreativePreset,
+  fetchCreativePresets,
+  fetchCreativeStyles,
+  fetchPresenterPresets,
+  fetchProjectMusicTracks,
+  previewCustomPrompt,
+} from '../../services/apiClient';
+import {
+  CreativePresetRecord,
+  MusicTrackRecord,
+  ParsedPromptPlan,
+  PresenterPreset,
+  StyleCategory,
+  StyleSpec,
+} from '../../types/creativeStudio';
+import { humanizeToken } from '../../utils/formatters';
+
+export type GenerateModalMode = 'discovery' | 'creative_style' | 'custom_prompt' | 'preset';
 
 export interface GenerateShortsModalConfig {
+  generationMode?: GenerateModalMode;
   targetClipCount: number | null; // null = AI recommended
   creativeDirection: string;
   aspectRatio: string;
@@ -32,6 +69,25 @@ export interface GenerateShortsModalConfig {
   editMode?: 'single' | 'montage' | 'auto';
   artisticStyle?: string;
   storyMode?: 'auto' | 'chronological' | 'storyline' | 'thematic' | 'teaser_hook';
+  // Unified Creative Studio fields
+  primaryStyleId?: string;
+  modifierIds?: string[];
+  subtitlesEnabled?: boolean;
+  theme?: string;
+  highlightCategory?: string;
+  moodPreset?: string;
+  layoutMode?: string;
+  cutDensity?: 'low' | 'medium' | 'high';
+  targetDurationSec?: number;
+  musicTrackId?: string;
+  scriptText?: string;
+  deliveryStyle?: string;
+  presenterId?: string;
+  presenterLayout?: string;
+  promptText?: string;
+  presetId?: string;
+  presetName?: string;
+  autoRender?: boolean;
 }
 
 export interface GenerateShortModalProps {
@@ -41,6 +97,10 @@ export interface GenerateShortModalProps {
   isGenerating: boolean;
   generationStage: string | null;
   isGenerateMore?: boolean;
+  projectId?: string;
+  assetId?: string;
+  isVideoAnalyzed?: boolean;
+  initialMode?: GenerateModalMode;
 }
 
 const CREATIVE_DIRECTIONS = [
@@ -104,24 +164,9 @@ const ARTISTIC_STYLES = [
 ];
 
 const ASPECT_RATIOS = [
-  {
-    id: '9:16',
-    label: '9:16 Vertical',
-    sub: 'Shorts, Reels, TikTok',
-    icon: Smartphone,
-  },
-  {
-    id: '1:1',
-    label: '1:1 Square',
-    sub: 'Feed posts & grid',
-    icon: Square,
-  },
-  {
-    id: '16:9',
-    label: '16:9 Landscape',
-    sub: 'Desktop & YouTube',
-    icon: Maximize2,
-  },
+  { id: '9:16', label: '9:16 Vertical', sub: 'Shorts, Reels, TikTok', icon: Smartphone },
+  { id: '1:1', label: '1:1 Square', sub: 'Feed posts & grid', icon: Square },
+  { id: '16:9', label: '16:9 Landscape', sub: 'Desktop & YouTube', icon: Maximize2 },
 ];
 
 const DURATION_PREFERENCES = [
@@ -133,6 +178,13 @@ const DURATION_PREFERENCES = [
   { id: 'custom', label: 'Custom Range', desc: 'User-specified min/max' },
 ];
 
+const MODE_TABS: Array<{ id: GenerateModalMode; label: string; sub: string; icon: React.FC<{ className?: string }> }> = [
+  { id: 'discovery', label: 'Discovery Batch', sub: '5–6+ ranked clips', icon: Scissors },
+  { id: 'creative_style', label: '25 Creative Styles', sub: 'Music, FX & avatar', icon: Wand2 },
+  { id: 'custom_prompt', label: 'Custom Prompt', sub: 'Describe any edit', icon: Sparkles },
+  { id: 'preset', label: 'Saved Presets', sub: 'Reuse recipes', icon: Bookmark },
+];
+
 export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   isOpen,
   onClose,
@@ -140,13 +192,26 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   isGenerating,
   generationStage,
   isGenerateMore = false,
+  projectId,
+  assetId,
+  isVideoAnalyzed = true,
+  initialMode = 'discovery',
 }) => {
-  // Quantity Selection (Default: explicit choice 3 or AI recommended)
+  const [modalMode, setModalMode] = useState<GenerateModalMode>(initialMode);
+
+  // Sync mode whenever modal opens with an explicit initialMode
+  useEffect(() => {
+    if (isOpen) {
+      setModalMode(isGenerateMore ? 'discovery' : initialMode);
+      setInlineError(null);
+      setInlineNotice(null);
+    }
+  }, [isOpen, initialMode, isGenerateMore]);
+
+  // Discovery Batch State
   const [quantityMode, setQuantityMode] = useState<'preset' | 'ai' | 'custom'>('preset');
   const [selectedPresetCount, setSelectedPresetCount] = useState<number>(3);
   const [customCount, setCustomCount] = useState<number>(5);
-
-  // Creative direction & framing
   const [creativeDirection, setCreativeDirection] = useState('best_overall');
   const [artisticStyle, setArtisticStyle] = useState('natural');
   const [editMode, setEditMode] = useState<'single' | 'montage'>('montage');
@@ -154,28 +219,231 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [durationPref, setDurationPref] = useState('flexible_90s');
   const [minDurationSec, setMinDurationSec] = useState<number>(15);
   const [maxDurationSec, setMaxDurationSec] = useState<number>(90);
-
-  // Advanced Options
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [noveltyMode, setNoveltyMode] = useState('strict');
   const [trackingMode, setTrackingMode] = useState('saliency');
   const [storyMode, setStoryMode] = useState<'auto' | 'chronological' | 'storyline' | 'thematic' | 'teaser_hook'>('auto');
 
+  // Creative Studio State (Lazy-loaded when user opens Creative modes)
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const catalogLoadedForProjectRef = useRef<string | null | undefined>(undefined);
+  const catalogInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [stylesCatalog, setStylesCatalog] = useState<StyleSpec[]>([]);
+  const [presets, setPresets] = useState<CreativePresetRecord[]>([]);
+  const [musicTracks, setMusicTracks] = useState<MusicTrackRecord[]>([]);
+  const [presenterPresets, setPresenterPresets] = useState<PresenterPreset[]>([]);
+
+  const [categoryFilter, setCategoryFilter] = useState<'all' | StyleCategory>('all');
+  const [selectedStyleId, setSelectedStyleId] = useState<string>('multi_clip_storytelling');
+  const [selectedModifiers, setSelectedModifiers] = useState<string[]>([]);
+  const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(false);
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(30);
+  const [theme, setTheme] = useState<string>('');
+  const [highlightCategory, setHighlightCategory] = useState<string>('best_overall');
+  const [moodPreset, setMoodPreset] = useState<string>('dark_cinematic');
+  const [layoutMode, setLayoutMode] = useState<string>('split_vertical');
+  const [cutDensity, setCutDensity] = useState<'low' | 'medium' | 'high'>('medium');
+  const [selectedMusicId, setSelectedMusicId] = useState<string>('');
+  const [scriptText, setScriptText] = useState<string>('');
+  const [deliveryStyle, setDeliveryStyle] = useState<string>('storytelling');
+  const [presenterId, setPresenterId] = useState<string>('alex_studio');
+  const [presenterLayout, setPresenterLayout] = useState<string>('pip_br');
+  const [showStudioExtras, setShowStudioExtras] = useState<boolean>(false);
+  const [autoRender, setAutoRender] = useState<boolean>(true);
+
+  // Prompt & Save Preset State
+  const [promptText, setPromptText] = useState<string>('');
+  const [promptPreview, setPromptPreview] = useState<ParsedPromptPlan | null>(null);
+  const [promptBusy, setPromptBusy] = useState<boolean>(false);
+  const [showSavePreset, setShowSavePreset] = useState<boolean>(false);
+  const [presetSaveName, setPresetSaveName] = useState<string>('');
+  const [savingPreset, setSavingPreset] = useState<boolean>(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+  const presetInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Lazy load Creative Studio metadata only when switching out of Discovery Batch.
+  // Use refs so switching between creative tabs never cancels an in-flight load,
+  // and update catalogLoading in the same handler to avoid cleanup skipping finally().
+  const shouldLoadCatalog = isOpen && modalMode !== 'discovery';
+  const normalizedProjectKey = projectId ?? null;
+  useEffect(() => {
+    if (!shouldLoadCatalog) return;
+    if (catalogInFlightRef.current) return;
+    if (catalogLoadedForProjectRef.current === normalizedProjectKey) return;
+
+    catalogInFlightRef.current = true;
+    setCatalogLoading(true);
+    Promise.all([
+      fetchCreativeStyles().catch(() => []),
+      fetchCreativePresets(projectId).catch(() => []),
+      projectId ? fetchProjectMusicTracks(projectId).catch(() => []) : Promise.resolve([]),
+      fetchPresenterPresets().catch(() => []),
+    ])
+      .then(([styles, presetList, tracks, presenters]) => {
+        catalogInFlightRef.current = false;
+        if (!mountedRef.current) return;
+        setStylesCatalog(styles);
+        setPresets(presetList);
+        setMusicTracks(tracks);
+        setPresenterPresets(presenters);
+        catalogLoadedForProjectRef.current = normalizedProjectKey;
+        setCatalogLoading(false);
+      })
+      .catch(() => {
+        catalogInFlightRef.current = false;
+        if (mountedRef.current) setCatalogLoading(false);
+      });
+  }, [shouldLoadCatalog, normalizedProjectKey, projectId]);
+
+  const currentStyleSpec = useMemo(
+    () => stylesCatalog.find((s) => s.id === selectedStyleId) || null,
+    [stylesCatalog, selectedStyleId]
+  );
+
+  const modifierSpecs = useMemo(() => {
+    if (!currentStyleSpec) return [];
+    const compat = new Set(currentStyleSpec.compatible_modifiers || []);
+    return stylesCatalog.filter((s) => s.can_be_modifier && compat.has(s.id));
+  }, [stylesCatalog, currentStyleSpec]);
+
+  const filteredStyles = useMemo(() => {
+    if (categoryFilter === 'all') return stylesCatalog;
+    return stylesCatalog.filter((s) => s.category === categoryFilter);
+  }, [stylesCatalog, categoryFilter]);
+
   if (!isOpen) return null;
 
   const getEffectiveClipCount = (): number | null => {
-    if (quantityMode === 'ai') return null; // Let backend AI recommend
+    if (quantityMode === 'ai') return null;
     if (quantityMode === 'custom') return Math.max(1, Math.min(20, customCount));
     return selectedPresetCount;
   };
 
   const effectiveCount = getEffectiveClipCount();
 
+  const handleToggleModifier = (modId: string) => {
+    setSelectedModifiers((prev) =>
+      prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId]
+    );
+  };
+
+  const handleInterpretPrompt = async () => {
+    if (!promptText.trim()) {
+      setInlineError('Describe the Short you want before interpreting.');
+      return;
+    }
+    setPromptBusy(true);
+    setInlineError(null);
+    try {
+      const parsed = await previewCustomPrompt({
+        prompt_text: promptText.trim(),
+        project_id: projectId,
+        media_asset_ids: assetId ? [assetId] : [],
+        has_music: Boolean(selectedMusicId),
+        target_duration_sec: targetDurationSec,
+      });
+      setPromptPreview(parsed);
+      setSubtitlesEnabled(parsed.subtitles_enabled);
+      setInlineNotice(`Interpreted as ${humanizeToken(parsed.resolved_delegate_style_id)}.`);
+    } catch (err: any) {
+      setInlineError(err?.message || 'Prompt interpretation failed.');
+    } finally {
+      setPromptBusy(false);
+    }
+  };
+
+  const openSavePreset = () => {
+    setShowSavePreset(true);
+    setInlineError(null);
+    setTimeout(() => presetInputRef.current?.focus?.(), 25);
+  };
+
+  const handleSavePreset = async () => {
+    if (!presetSaveName.trim()) {
+      setInlineError('Enter a name for the preset.');
+      return;
+    }
+    const effectiveStyleId = modalMode === 'custom_prompt' ? 'custom_prompt_edit' : selectedStyleId;
+    if (effectiveStyleId === 'custom_prompt_edit' && !promptText.trim()) {
+      setInlineError('Enter prompt text before saving a prompt preset.');
+      return;
+    }
+    setSavingPreset(true);
+    setInlineError(null);
+    try {
+      const created = await createCreativePreset({
+        project_id: projectId || null,
+        name: presetSaveName.trim(),
+        primary_style_id: effectiveStyleId,
+        modifier_ids: selectedModifiers,
+        prompt_text: promptText.trim() || undefined,
+        config: {
+          cut_density: cutDensity,
+          mood_preset: moodPreset,
+          theme: theme || undefined,
+          highlight_category: highlightCategory || undefined,
+          layout_mode: layoutMode,
+          target_duration_sec: targetDurationSec,
+          overrides: { subtitles_enabled: subtitlesEnabled },
+        },
+        is_favorite: false,
+      });
+      setPresets((prev) => [created, ...prev]);
+      setPresetSaveName('');
+      setShowSavePreset(false);
+      setInlineNotice(`Saved preset '${created.name}'.`);
+    } catch (err: any) {
+      setInlineError(err?.message || 'Failed to save preset.');
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleApplyPreset = (preset: CreativePresetRecord) => {
+    if (isGenerating) return;
+    onClose();
+    void onGenerate({
+      generationMode: 'preset',
+      presetId: preset.id,
+      presetName: preset.name,
+      targetClipCount: 1,
+      creativeDirection,
+      aspectRatio,
+      durationPreference: durationPref,
+      noveltyMode,
+      trackingMode,
+      targetDurationSec,
+      musicTrackId: selectedMusicId || undefined,
+      subtitlesEnabled,
+      autoRender,
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isGenerating) return;
+    setInlineError(null);
+
+    if (modalMode === 'custom_prompt' && !promptText.trim()) {
+      setInlineError('Describe the Short you want to create before generating.');
+      return;
+    }
+    if (modalMode === 'preset') {
+      setInlineError('Choose a saved preset below to apply and generate.');
+      return;
+    }
 
     const cfg: GenerateShortsModalConfig = {
+      generationMode: modalMode,
       targetClipCount: effectiveCount,
       creativeDirection,
       aspectRatio,
@@ -187,488 +455,1076 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       editMode,
       artisticStyle,
       storyMode,
+      primaryStyleId: modalMode === 'custom_prompt' ? 'custom_prompt_edit' : selectedStyleId,
+      modifierIds: selectedModifiers,
+      subtitlesEnabled,
+      theme: theme || undefined,
+      highlightCategory: highlightCategory || undefined,
+      moodPreset: moodPreset || undefined,
+      layoutMode,
+      cutDensity,
+      targetDurationSec,
+      musicTrackId: selectedMusicId || undefined,
+      scriptText: scriptText.trim() || undefined,
+      deliveryStyle,
+      presenterId,
+      presenterLayout,
+      promptText: modalMode === 'custom_prompt' ? promptText.trim() : undefined,
+      autoRender,
     };
-    // Close modal immediately so user is never blocked and can navigate tabs freely
+
     onClose();
     void onGenerate(cfg);
   };
 
+  const isWideMode = modalMode !== 'discovery';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
       <div
-        className="w-full max-w-2xl bg-surface border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className={`w-full ${
+          isWideMode ? 'max-w-4xl' : 'max-w-2xl'
+        } bg-surface border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-[max-width] duration-150`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-surface-subtle shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-              <Scissors className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-text-primary">
-                {isGenerateMore ? 'Generate More Unique Shorts' : 'Generate Short Videos'}
-              </h2>
-              <p className="text-[11px] text-text-muted mt-0.5">
-                AI analyzes narrative beats and discovers ready-to-render candidate clips.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover transition"
-            title="Close"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Modal Body / Scrollable Form */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Section 1: Explicit Quantity Selection */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
-              <span>Shorts to Generate</span>
-              <span className="text-[11px] font-normal text-text-muted">
-                {quantityMode === 'ai'
-                  ? 'AI Recommended Count'
-                  : `${effectiveCount} Short${effectiveCount === 1 ? '' : 's'} Selected`}
-              </span>
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {[1, 3, 5].map((cnt) => (
-                <button
-                  type="button"
-                  key={cnt}
-                  onClick={() => {
-                    setQuantityMode('preset');
-                    setSelectedPresetCount(cnt);
-                  }}
-                  className={`h-10 rounded-lg text-xs font-medium border transition flex items-center justify-center gap-1.5 ${
-                    quantityMode === 'preset' && selectedPresetCount === cnt
-                      ? 'bg-indigo-500/10 border-indigo-500/40 text-indigo-400 shadow-2xs'
-                      : 'bg-surface-subtle border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
-                  }`}
-                >
-                  {quantityMode === 'preset' && selectedPresetCount === cnt && (
-                    <Check className="w-3.5 h-3.5 text-indigo-400" />
-                  )}
-                  <span>{cnt} Short{cnt > 1 ? 's' : ''}</span>
-                </button>
-              ))}
-
-              {/* AI Recommended Choice */}
-              <button
-                type="button"
-                onClick={() => setQuantityMode('ai')}
-                className={`h-10 rounded-lg text-xs font-medium border transition flex items-center justify-center gap-1.5 ${
-                  quantityMode === 'ai'
-                    ? 'bg-indigo-500/10 border-indigo-500/40 text-indigo-400 shadow-2xs'
-                    : 'bg-surface-subtle border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
-                }`}
-              >
-                {quantityMode === 'ai' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>AI Auto</span>
-              </button>
-
-              {/* Custom Count Choice */}
-              <button
-                type="button"
-                onClick={() => setQuantityMode('custom')}
-                className={`h-10 rounded-lg text-xs font-medium border transition flex items-center justify-center gap-1.5 ${
-                  quantityMode === 'custom'
-                    ? 'bg-indigo-500/10 border-indigo-500/40 text-indigo-400 shadow-2xs'
-                    : 'bg-surface-subtle border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
-                }`}
-              >
-                {quantityMode === 'custom' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
-                <Sliders className="w-3.5 h-3.5 text-text-muted" />
-                <span>Custom</span>
-              </button>
-            </div>
-
-            {quantityMode === 'custom' && (
-              <div className="flex items-center gap-3 p-3 rounded-lg bg-surface-subtle border border-border mt-2">
-                <span className="text-xs text-text-secondary">Custom Clip Quantity:</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={customCount}
-                  onChange={(e) => setCustomCount(parseInt(e.target.value) || 1)}
-                  className="w-20 px-2.5 py-1 text-xs rounded-md bg-canvas border border-border text-text-primary focus:outline-hidden focus:border-indigo-500 font-mono"
-                />
-                <span className="text-[11px] text-text-muted">(1 to 20 clips)</span>
+        <div className="px-6 py-4 border-b border-border bg-canvas/80 shrink-0 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300 shrink-0">
+                {modalMode === 'discovery' ? (
+                  <Scissors className="w-4 h-4" />
+                ) : (
+                  <Wand2 className="w-4 h-4" />
+                )}
               </div>
-            )}
-          </div>
-
-          {/* Section 1.5: Master Edit vs Standard Cut Mode */}
-          <div className="space-y-2">
-            <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
-              <span>Editing Structure</span>
-              <span className="text-[11px] font-normal text-text-muted">
-                {editMode === 'montage' ? 'Gap Removal + Multi-Cut Arc' : 'Single Contiguous Window'}
-              </span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setEditMode('montage')}
-                className={`p-3 rounded-xl border text-left transition ${
-                  editMode === 'montage'
-                    ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
-                    : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-text-primary">Master Edit Montage</span>
-                  {editMode === 'montage' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
-                </div>
-                <p className="text-[11px] text-text-muted mt-0.5">
-                  Chronological chapter compression &amp; full fight bursts (removes dead gaps).
+              <div>
+                <h2 className="text-sm font-semibold text-text-primary">
+                  {isGenerateMore ? 'Generate More Unique Shorts' : 'Generate Short Videos'}
+                </h2>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Run batch AI discovery or craft a styled sequence using 25 styles, custom prompts, music sync &amp; avatars.
                 </p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditMode('single')}
-                className={`p-3 rounded-xl border text-left transition ${
-                  editMode === 'single'
-                    ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
-                    : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-text-primary">Standard Single Cut (Legacy)</span>
-                  {editMode === 'single' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
-                </div>
-                <p className="text-[11px] text-text-muted mt-0.5">
-                  Classic continuous cutter extracting one uninterrupted window per Short.
-                </p>
-              </button>
-            </div>
-          </div>
-
-          {/* Section 2: Creative Direction (8 Supported Options) */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
-              <span>Creative Direction</span>
-              <span className="text-[11px] font-normal text-text-muted">8 Styles Supported</span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {CREATIVE_DIRECTIONS.map((dir) => {
-                const IconComp = dir.icon;
-                const isSelected = creativeDirection === dir.id;
-                return (
-                  <button
-                    type="button"
-                    key={dir.id}
-                    onClick={() => {
-                      setCreativeDirection(dir.id);
-                      const autoStyle: Record<string, string> = {
-                        action: 'action_fight',
-                        attitude_edit: 'attitude_sigma',
-                        emotional: 'emotional_sad',
-                        dramatic: 'cinematic_teal',
-                        best_overall: 'natural',
-                      };
-                      if (autoStyle[dir.id]) setArtisticStyle(autoStyle[dir.id]);
-                    }}
-                    className={`p-3 rounded-xl border text-left transition flex items-start gap-3 ${
-                      isSelected
-                        ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary shadow-2xs'
-                        : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover hover:text-text-primary'
-                    }`}
-                  >
-                    <div
-                      className={`p-2 rounded-lg shrink-0 ${
-                        isSelected
-                          ? 'bg-indigo-500/20 text-indigo-400'
-                          : 'bg-surface border border-border text-text-muted'
-                      }`}
-                    >
-                      <IconComp className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-text-primary">{dir.label}</span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-indigo-400" />}
-                      </div>
-                      <p className="text-[11px] text-text-muted truncate mt-0.5">{dir.desc}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Section 2.5: Artistic Visual Style & Pacing */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
-              <span>Artistic Visual Look &amp; Pacing</span>
-              <span className="text-[11px] font-normal text-text-muted">Color, Contrast &amp; Cut Rhythm</span>
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {ARTISTIC_STYLES.map((st) => {
-                const isSelected = artisticStyle === st.id;
-                return (
-                  <button
-                    type="button"
-                    key={st.id}
-                    onClick={() => setArtisticStyle(st.id)}
-                    className={`p-2.5 rounded-lg border text-left transition ${
-                      isSelected
-                        ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
-                        : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-text-primary">{st.label}</span>
-                      {isSelected && <Check className="w-3 h-3 text-indigo-400" />}
-                    </div>
-                    <p className="text-[10px] text-text-muted mt-0.5 line-clamp-1">{st.sub}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Section 3: Target Aspect Ratio */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-semibold text-text-primary">Target Aspect Ratio</label>
-            <div className="grid grid-cols-3 gap-2.5">
-              {ASPECT_RATIOS.map((ar) => {
-                const IconComp = ar.icon;
-                const isSelected = aspectRatio === ar.id;
-                return (
-                  <button
-                    type="button"
-                    key={ar.id}
-                    onClick={() => setAspectRatio(ar.id)}
-                    className={`p-3 rounded-xl border text-center transition flex flex-col items-center gap-1.5 ${
-                      isSelected
-                        ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary shadow-2xs'
-                        : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover hover:text-text-primary'
-                    }`}
-                  >
-                    <IconComp
-                      className={`w-5 h-5 ${isSelected ? 'text-indigo-400' : 'text-text-muted'}`}
-                    />
-                    <span className="text-xs font-medium text-text-primary">{ar.label}</span>
-                    <span className="text-[10px] text-text-muted">{ar.sub}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Section 4: Duration Preference */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-semibold text-text-primary">Duration Preference</label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {DURATION_PREFERENCES.map((dp) => {
-                const isSelected = durationPref === dp.id;
-                return (
-                  <button
-                    type="button"
-                    key={dp.id}
-                    onClick={() => setDurationPref(dp.id)}
-                    className={`p-2.5 rounded-lg border text-left transition ${
-                      isSelected
-                        ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary shadow-2xs'
-                        : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover hover:text-text-primary'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-text-primary">{dp.label}</span>
-                      {isSelected && <Check className="w-3 h-3 text-indigo-400" />}
-                    </div>
-                    <p className="text-[10px] text-text-muted mt-0.5">{dp.desc}</p>
-                  </button>
-                );
-              })}
-            </div>
-
-            {durationPref === 'custom' && (
-              <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-surface-subtle border border-border mt-2">
-                <div>
-                  <span className="text-[11px] text-text-muted block mb-1">Min Duration (seconds)</span>
-                  <input
-                    type="number"
-                    min={5}
-                    max={120}
-                    value={minDurationSec}
-                    onChange={(e) => setMinDurationSec(parseFloat(e.target.value) || 10)}
-                    className="w-full px-2.5 py-1 text-xs rounded-md bg-canvas border border-border text-text-primary font-mono"
-                  />
-                </div>
-                <div>
-                  <span className="text-[11px] text-text-muted block mb-1">Max Duration (seconds)</span>
-                  <input
-                    type="number"
-                    min={10}
-                    max={180}
-                    value={maxDurationSec}
-                    onChange={(e) => setMaxDurationSec(parseFloat(e.target.value) || 60)}
-                    className="w-full px-2.5 py-1 text-xs rounded-md bg-canvas border border-border text-text-primary font-mono"
-                  />
-                </div>
               </div>
-            )}
-          </div>
-
-          {/* Section 5: Advanced Options (Collapsible) */}
-          <div className="border border-border rounded-xl overflow-hidden bg-surface-subtle">
+            </div>
             <button
               type="button"
-              onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full px-4 py-3 flex items-center justify-between text-xs font-medium text-text-secondary hover:text-text-primary transition"
+              onClick={onClose}
+              aria-label="Close generate modal"
+              className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover transition-colors"
+              title="Close"
             >
-              <div className="flex items-center gap-2">
-                <Sliders className="w-3.5 h-3.5 text-text-muted" />
-                <span>Advanced Subject Tracking & Novelty Settings</span>
-              </div>
-              {showAdvanced ? (
-                <ChevronUp className="w-4 h-4 text-text-muted" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-text-muted" />
-              )}
+              <X className="w-4 h-4" />
             </button>
+          </div>
 
-            {showAdvanced && (
-              <div className="p-4 pt-1 border-t border-border space-y-4 bg-surface text-xs">
-                {/* Novelty Mode */}
-                <div>
-                  <label className="text-[11px] font-semibold text-text-primary block mb-1.5">
-                    Non-Repeating Novelty Policy
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'strict', label: 'Strict', sub: 'Zero overlap' },
-                      { id: 'balanced', label: 'Balanced', sub: '<25% overlap' },
-                      { id: 'relaxed', label: 'Relaxed', sub: 'Highest score' },
-                    ].map((mode) => (
-                      <button
-                        type="button"
-                        key={mode.id}
-                        onClick={() => setNoveltyMode(mode.id)}
-                        className={`p-2 rounded-lg border text-left transition ${
-                          noveltyMode === mode.id
-                            ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
-                            : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
-                        }`}
-                      >
-                        <span className="font-medium text-text-primary block">{mode.label}</span>
-                        <span className="text-[10px] text-text-muted">{mode.sub}</span>
-                      </button>
-                    ))}
-                  </div>
+          {/* Unified Mode Switcher */}
+          {!isGenerateMore && (
+            <div
+              className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-canvas-subtle p-1 rounded-xl border border-border"
+              data-testid="generate-modal-mode-switcher"
+            >
+              {MODE_TABS.map((tab) => {
+                const IconComp = tab.icon;
+                const active = modalMode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setModalMode(tab.id);
+                      setInlineError(null);
+                      setInlineNotice(null);
+                    }}
+                    data-testid={`modal-mode-${tab.id}`}
+                    className={`px-3 py-2 rounded-lg text-left transition-colors flex items-center gap-2 ${
+                      active
+                        ? 'bg-indigo-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                        : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'
+                    }`}
+                  >
+                    <IconComp className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-text-muted'}`} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium leading-tight truncate">{tab.label}</div>
+                      <div className={`text-[10px] leading-tight truncate ${active ? 'text-indigo-100/85' : 'text-text-muted'}`}>
+                        {tab.sub}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Auto-Analysis Readiness Notice */}
+          {!isVideoAnalyzed && (
+            <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>
+                This video hasn&apos;t been analyzed yet — ZezEdit will automatically run Whisper &amp; Scene AI analysis first before generating.
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Modal Body */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
+          {inlineError && (
+            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+              <span>{inlineError}</span>
+            </div>
+          )}
+          {inlineNotice && (
+            <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+              <Check className="w-4 h-4 shrink-0 text-emerald-400" />
+              <span>{inlineNotice}</span>
+            </div>
+          )}
+
+          {/* ==================== MODE 1: DISCOVERY BATCH ==================== */}
+          {modalMode === 'discovery' && (
+            <>
+              <div className="space-y-2.5">
+                <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
+                  <span>Shorts to Generate</span>
+                  <span className="text-[11px] font-normal text-text-muted">
+                    {quantityMode === 'ai'
+                      ? 'AI Recommended Count'
+                      : `${effectiveCount} Short${effectiveCount === 1 ? '' : 's'} Selected`}
+                  </span>
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {[1, 3, 5].map((cnt) => (
+                    <button
+                      type="button"
+                      key={cnt}
+                      onClick={() => {
+                        setQuantityMode('preset');
+                        setSelectedPresetCount(cnt);
+                      }}
+                      className={`h-10 rounded-lg text-xs font-medium border transition-colors flex items-center justify-center gap-1.5 ${
+                        quantityMode === 'preset' && selectedPresetCount === cnt
+                          ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-300'
+                          : 'bg-canvas border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
+                      }`}
+                    >
+                      {quantityMode === 'preset' && selectedPresetCount === cnt && (
+                        <Check className="w-3.5 h-3.5 text-indigo-400" />
+                      )}
+                      <span>{cnt} Short{cnt > 1 ? 's' : ''}</span>
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setQuantityMode('ai')}
+                    className={`h-10 rounded-lg text-xs font-medium border transition-colors flex items-center justify-center gap-1.5 ${
+                      quantityMode === 'ai'
+                        ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-300'
+                        : 'bg-canvas border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
+                    }`}
+                  >
+                    {quantityMode === 'ai' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>AI Auto</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuantityMode('custom')}
+                    className={`h-10 rounded-lg text-xs font-medium border transition-colors flex items-center justify-center gap-1.5 ${
+                      quantityMode === 'custom'
+                        ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-300'
+                        : 'bg-canvas border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
+                    }`}
+                  >
+                    {quantityMode === 'custom' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                    <Sliders className="w-3.5 h-3.5 text-text-muted" />
+                    <span>Custom</span>
+                  </button>
                 </div>
 
-                {/* Story Sequencing Strategy (for Master Edit Montage) */}
-                {editMode === 'montage' && (
-                  <div>
-                    <label className="text-[11px] font-semibold text-text-primary block mb-1.5">
-                      Story &amp; Montage Sequencing
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        { id: 'auto', label: 'Chronological Chapter', desc: 'Forward-flowing local story (default)' },
-                        { id: 'storyline', label: 'Dialogue Storyline', desc: 'Character & dialogue continuity' },
-                        { id: 'thematic', label: 'Cross-Episode Theme', desc: 'Connects matching moments across episode' },
-                        { id: 'teaser_hook', label: 'Teaser Hook First', desc: 'Places climax hook at 0s before buildup' },
-                      ].map((sm) => (
-                        <button
-                          type="button"
-                          key={sm.id}
-                          onClick={() => setStoryMode(sm.id as any)}
-                          className={`p-2 rounded-lg border text-left transition ${
-                            storyMode === sm.id
-                              ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
-                              : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
+                {quantityMode === 'custom' && (
+                  <div className="flex items-center gap-3 p-3 rounded-lg bg-canvas border border-border mt-2">
+                    <span className="text-xs text-text-secondary">Custom Clip Quantity:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={customCount}
+                      onChange={(e) => setCustomCount(parseInt(e.target.value) || 1)}
+                      className="w-20 px-2.5 py-1 text-xs rounded-md bg-surface border border-border text-text-primary font-mono tabular-nums"
+                    />
+                    <span className="text-[11px] text-text-muted">(1 to 20 clips)</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
+                  <span>Editing Structure</span>
+                  <span className="text-[11px] font-normal text-text-muted">
+                    {editMode === 'montage' ? 'Gap Removal + Multi-Cut Arc' : 'Single Contiguous Window'}
+                  </span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditMode('montage')}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      editMode === 'montage'
+                        ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                        : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-text-primary">Master Edit Montage</span>
+                      {editMode === 'montage' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                    </div>
+                    <p className="text-[11px] text-text-muted mt-0.5">
+                      Chronological chapter compression &amp; full fight bursts (removes dead gaps).
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditMode('single')}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      editMode === 'single'
+                        ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                        : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-text-primary">Standard Single Cut (Legacy)</span>
+                      {editMode === 'single' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                    </div>
+                    <p className="text-[11px] text-text-muted mt-0.5">
+                      Classic continuous cutter extracting one uninterrupted window per Short.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
+                  <span>Creative Direction</span>
+                  <span className="text-[11px] font-normal text-text-muted">8 Styles Supported</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {CREATIVE_DIRECTIONS.map((dir) => {
+                    const IconComp = dir.icon;
+                    const isSelected = creativeDirection === dir.id;
+                    return (
+                      <button
+                        type="button"
+                        key={dir.id}
+                        onClick={() => {
+                          setCreativeDirection(dir.id);
+                          const autoStyle: Record<string, string> = {
+                            action: 'action_fight',
+                            attitude_edit: 'attitude_sigma',
+                            emotional: 'emotional_sad',
+                            dramatic: 'cinematic_teal',
+                            best_overall: 'natural',
+                          };
+                          if (autoStyle[dir.id]) setArtisticStyle(autoStyle[dir.id]);
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-colors flex items-start gap-3 ${
+                          isSelected
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                            : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                        }`}
+                      >
+                        <div
+                          className={`p-2 rounded-lg shrink-0 ${
+                            isSelected ? 'bg-indigo-500/20 text-indigo-300' : 'bg-surface border border-border text-text-muted'
                           }`}
                         >
-                          <span className="font-medium text-text-primary block">{sm.label}</span>
-                          <span className="text-[10px] text-text-muted">{sm.desc}</span>
-                        </button>
-                      ))}
+                          <IconComp className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium text-text-primary">{dir.label}</span>
+                            {isSelected && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                          </div>
+                          <p className="text-[11px] text-text-muted truncate mt-0.5">{dir.desc}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="text-xs font-semibold text-text-primary flex items-center justify-between">
+                  <span>Artistic Visual Look &amp; Pacing</span>
+                  <span className="text-[11px] font-normal text-text-muted">Color, Contrast &amp; Cut Rhythm</span>
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {ARTISTIC_STYLES.map((st) => {
+                    const isSelected = artisticStyle === st.id;
+                    return (
+                      <button
+                        type="button"
+                        key={st.id}
+                        onClick={() => setArtisticStyle(st.id)}
+                        className={`p-2.5 rounded-lg border text-left transition-colors ${
+                          isSelected
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                            : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-text-primary">{st.label}</span>
+                          {isSelected && <Check className="w-3 h-3 text-indigo-400" />}
+                        </div>
+                        <p className="text-[10px] text-text-muted mt-0.5 line-clamp-1">{st.sub}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="text-xs font-semibold text-text-primary">Target Aspect Ratio</label>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {ASPECT_RATIOS.map((ar) => {
+                    const IconComp = ar.icon;
+                    const isSelected = aspectRatio === ar.id;
+                    return (
+                      <button
+                        type="button"
+                        key={ar.id}
+                        onClick={() => setAspectRatio(ar.id)}
+                        className={`p-3 rounded-xl border text-center transition-colors flex flex-col items-center gap-1.5 ${
+                          isSelected
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                            : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                        }`}
+                      >
+                        <IconComp className={`w-5 h-5 ${isSelected ? 'text-indigo-400' : 'text-text-muted'}`} />
+                        <span className="text-xs font-medium text-text-primary">{ar.label}</span>
+                        <span className="text-[10px] text-text-muted">{ar.sub}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="text-xs font-semibold text-text-primary">Duration Preference</label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {DURATION_PREFERENCES.map((dp) => {
+                    const isSelected = durationPref === dp.id;
+                    return (
+                      <button
+                        type="button"
+                        key={dp.id}
+                        onClick={() => setDurationPref(dp.id)}
+                        className={`p-2.5 rounded-lg border text-left transition-colors ${
+                          isSelected
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                            : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium text-text-primary">{dp.label}</span>
+                          {isSelected && <Check className="w-3 h-3 text-indigo-400" />}
+                        </div>
+                        <p className="text-[10px] text-text-muted mt-0.5">{dp.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {durationPref === 'custom' && (
+                  <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-canvas border border-border mt-2">
+                    <div>
+                      <span className="text-[11px] text-text-muted block mb-1">Min Duration (seconds)</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={120}
+                        value={minDurationSec}
+                        onChange={(e) => setMinDurationSec(parseFloat(e.target.value) || 10)}
+                        className="w-full px-2.5 py-1 text-xs rounded-md bg-surface border border-border text-text-primary font-mono"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-text-muted block mb-1">Max Duration (seconds)</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={180}
+                        value={maxDurationSec}
+                        onChange={(e) => setMaxDurationSec(parseFloat(e.target.value) || 60)}
+                        className="w-full px-2.5 py-1 text-xs rounded-md bg-surface border border-border text-text-primary font-mono"
+                      />
                     </div>
                   </div>
                 )}
+              </div>
 
-                {/* Subject Tracking Mode */}
-                <div>
-                  <label className="text-[11px] font-semibold text-text-primary block mb-1.5">
-                    Subject Tracking Mode
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { id: 'saliency', label: 'Intelligent Saliency', desc: 'Visual attention weights' },
-                      { id: 'center', label: 'Fixed Center Crop', desc: 'Standard geometric crop' },
-                      { id: 'multi_subject', label: 'Multi-Subject Union', desc: 'Keep all subjects in frame' },
-                      { id: 'speaker', label: 'Speaker Focused (Experimental)', desc: 'Speech-presence heuristic fallback' },
-                    ].map((trk) => (
+              <div className="border border-border rounded-xl overflow-hidden bg-canvas">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced(!showAdvanced)}
+                  className="w-full px-4 py-3 flex items-center justify-between text-xs font-medium text-text-secondary hover:text-text-primary transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-3.5 h-3.5 text-text-muted" />
+                    <span>Advanced Subject Tracking &amp; Novelty Settings</span>
+                  </div>
+                  {showAdvanced ? (
+                    <ChevronUp className="w-4 h-4 text-text-muted" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-text-muted" />
+                  )}
+                </button>
+
+                {showAdvanced && (
+                  <div className="p-4 pt-3 border-t border-border space-y-4 bg-surface text-xs">
+                    <div>
+                      <label className="text-[11px] font-semibold text-text-primary block mb-1.5">
+                        Non-Repeating Novelty Policy
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { id: 'strict', label: 'Strict', sub: 'Zero overlap' },
+                          { id: 'balanced', label: 'Balanced', sub: '<25% overlap' },
+                          { id: 'relaxed', label: 'Relaxed', sub: 'Highest score' },
+                        ].map((mode) => (
+                          <button
+                            type="button"
+                            key={mode.id}
+                            onClick={() => setNoveltyMode(mode.id)}
+                            className={`p-2 rounded-lg border text-left transition-colors ${
+                              noveltyMode === mode.id
+                                ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                                : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover'
+                            }`}
+                          >
+                            <span className="font-medium text-text-primary block">{mode.label}</span>
+                            <span className="text-[10px] text-text-muted">{mode.sub}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {editMode === 'montage' && (
+                      <div>
+                        <label className="text-[11px] font-semibold text-text-primary block mb-1.5">
+                          Story &amp; Montage Sequencing
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {[
+                            { id: 'auto', label: 'Chronological Chapter', desc: 'Forward-flowing local story (default)' },
+                            { id: 'storyline', label: 'Dialogue Storyline', desc: 'Character & dialogue continuity' },
+                            { id: 'thematic', label: 'Cross-Episode Theme', desc: 'Connects matching moments across episode' },
+                            { id: 'teaser_hook', label: 'Teaser Hook First', desc: 'Places climax hook at 0s before buildup' },
+                          ].map((sm) => (
+                            <button
+                              type="button"
+                              key={sm.id}
+                              onClick={() => setStoryMode(sm.id as any)}
+                              className={`p-2 rounded-lg border text-left transition-colors ${
+                                storyMode === sm.id
+                                  ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                                  : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover'
+                              }`}
+                            >
+                              <span className="font-medium text-text-primary block">{sm.label}</span>
+                              <span className="text-[10px] text-text-muted">{sm.desc}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="text-[11px] font-semibold text-text-primary block mb-1.5">
+                        Subject Tracking Mode
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { id: 'saliency', label: 'Intelligent Saliency', desc: 'Visual attention weights' },
+                          { id: 'center', label: 'Fixed Center Crop', desc: 'Standard geometric crop' },
+                          { id: 'multi_subject', label: 'Multi-Subject Union', desc: 'Keep all subjects in frame' },
+                          { id: 'speaker', label: 'Speaker Focused (Experimental)', desc: 'Speech-presence heuristic fallback' },
+                        ].map((trk) => (
+                          <button
+                            type="button"
+                            key={trk.id}
+                            onClick={() => setTrackingMode(trk.id)}
+                            className={`p-2 rounded-lg border text-left transition-colors ${
+                              trackingMode === trk.id
+                                ? 'bg-indigo-500/15 border-indigo-500/50 text-text-primary'
+                                : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover'
+                            }`}
+                          >
+                            <span className="font-medium text-text-primary block">{trk.label}</span>
+                            <span className="text-[10px] text-text-muted">{trk.desc}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ==================== MODE 2: 25 CREATIVE STYLES ==================== */}
+          {modalMode === 'creative_style' && (
+            <div className="space-y-4">
+              {catalogLoading ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-text-secondary">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                  <span>Loading 25 creative styles...</span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-3">
+                    {CATEGORY_TABS.map((cat) => (
                       <button
+                        key={cat.id}
                         type="button"
-                        key={trk.id}
-                        onClick={() => setTrackingMode(trk.id)}
-                        className={`p-2 rounded-lg border text-left transition ${
-                          trackingMode === trk.id
-                            ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
-                            : 'bg-surface-subtle border-border text-text-secondary hover:bg-surface-hover'
+                        onClick={() => setCategoryFilter(cat.id)}
+                        className={`h-7 px-2.5 rounded-lg text-xs border transition-colors ${
+                          categoryFilter === cat.id
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
+                            : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
                         }`}
                       >
-                        <span className="font-medium text-text-primary block">{trk.label}</span>
-                        <span className="text-[10px] text-text-muted">{trk.desc}</span>
+                        {cat.label}
                       </button>
                     ))}
                   </div>
-                </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                    {filteredStyles.map((spec) => {
+                      const active = spec.id === selectedStyleId;
+                      return (
+                        <button
+                          key={spec.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedStyleId(spec.id);
+                            setSelectedModifiers([]);
+                          }}
+                          className={`p-3 rounded-xl border text-left transition-colors space-y-1.5 ${
+                            active
+                              ? 'bg-indigo-500/15 border-indigo-500/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                              : 'bg-canvas border-border hover:bg-surface-hover hover:border-border-focus/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-semibold text-text-primary truncate">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${CATEGORY_DOT_COLORS[spec.category] || 'bg-indigo-400'}`} />
+                              <span className="truncate">{spec.name}</span>
+                            </span>
+                            <span className="text-[10px] font-mono text-text-muted shrink-0">#{spec.number}</span>
+                          </div>
+                          <p className="text-[11px] text-text-secondary line-clamp-2">{spec.description}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {modifierSpecs.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-border">
+                      <span className="text-xs font-medium text-text-secondary flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                        Compatible stackable modifiers
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {modifierSpecs.map((m) => {
+                          const on = selectedModifiers.includes(m.id);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleToggleModifier(m.id)}
+                              className={`h-7 px-2.5 rounded-lg border text-xs transition-colors ${
+                                on
+                                  ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200'
+                                  : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                              }`}
+                            >
+                              + {m.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Contextual Style Controls */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-border">
+                    {(selectedStyleId === 'multi_clip_storytelling' ||
+                      selectedStyleId === 'character_edit' ||
+                      selectedStyleId === 'emotional_montage') && (
+                      <label className="space-y-1">
+                        <span className="text-text-secondary block">Theme</span>
+                        <select
+                          value={theme}
+                          onChange={(e) => setTheme(e.target.value)}
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                        >
+                          <option value="">Auto</option>
+                          {(selectedStyleId === 'multi_clip_storytelling'
+                            ? STORY_THEMES
+                            : selectedStyleId === 'character_edit'
+                            ? CHARACTER_THEMES
+                            : EMOTIONAL_THEMES
+                          ).map((t) => (
+                            <option key={t} value={t}>
+                              {humanizeToken(t)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    {selectedStyleId === 'moment_highlight' && (
+                      <label className="space-y-1">
+                        <span className="text-text-secondary block">Highlight category</span>
+                        <select
+                          value={highlightCategory}
+                          onChange={(e) => setHighlightCategory(e.target.value)}
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                        >
+                          {HIGHLIGHT_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {humanizeToken(c)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    {(selectedStyleId === 'cinematic_mood' ||
+                      selectedStyleId === 'travel_aesthetic' ||
+                      selectedModifiers.includes('cinematic_mood')) && (
+                      <label className="space-y-1">
+                        <span className="text-text-secondary block">Mood color grade</span>
+                        <select
+                          value={moodPreset}
+                          onChange={(e) => setMoodPreset(e.target.value)}
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                        >
+                          {MOOD_PRESETS.map((mp) => (
+                            <option key={mp} value={mp}>
+                              {humanizeToken(mp)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    {selectedStyleId === 'parallel_comparison' && (
+                      <label className="space-y-1">
+                        <span className="text-text-secondary block">Split layout</span>
+                        <select
+                          value={layoutMode}
+                          onChange={(e) => setLayoutMode(e.target.value)}
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                        >
+                          <option value="split_vertical">Top / bottom split</option>
+                          <option value="side_by_side">Side by side</option>
+                          <option value="pip">Picture in picture</option>
+                          <option value="sequential">Before / after sequential</option>
+                        </select>
+                      </label>
+                    )}
+
+                    <label className="space-y-1">
+                      <span className="text-text-secondary block">Cut density</span>
+                      <select
+                        value={cutDensity}
+                        onChange={(e) => setCutDensity(e.target.value as 'low' | 'medium' | 'high')}
+                        className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                      >
+                        <option value="low">Slow / breathing</option>
+                        <option value="medium">Balanced</option>
+                        <option value="high">Fast cuts</option>
+                      </select>
+                    </label>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* ==================== MODE 3: CUSTOM PROMPT ==================== */}
+          {modalMode === 'custom_prompt' && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-text-primary">Describe Your Short Video</label>
+                <textarea
+                  rows={4}
+                  value={promptText}
+                  onChange={(e) => setPromptText(e.target.value)}
+                  placeholder="Example: 25s dramatic action montage with fast beat cuts, dark cinematic grade, and no subtitles"
+                  className="w-full rounded-xl bg-canvas border border-border p-3 text-xs text-text-primary placeholder:text-text-muted focus:border-indigo-500 resize-none"
+                  data-testid="modal-prompt-textarea"
+                />
               </div>
-            )}
-          </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleInterpretPrompt}
+                  isLoading={promptBusy}
+                  leftIcon={<Sliders className="w-3.5 h-3.5 text-indigo-400" />}
+                >
+                  Interpret Prompt
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={openSavePreset}
+                  leftIcon={<Bookmark className="w-3.5 h-3.5" />}
+                >
+                  Save as Preset
+                </Button>
+              </div>
+              {promptPreview && (
+                <div className="p-3 rounded-xl bg-canvas border border-border text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-text-muted">Routed style:</span>
+                    <span className="font-mono text-indigo-300 font-medium">
+                      {humanizeToken(promptPreview.resolved_delegate_style_id)}
+                    </span>
+                    {promptPreview.mood_preset && (
+                      <Badge variant="default">{humanizeToken(promptPreview.mood_preset)}</Badge>
+                    )}
+                    <Badge variant={promptPreview.subtitles_enabled ? 'info' : 'default'}>
+                      {promptPreview.subtitles_enabled ? 'Captions ON' : 'Captions OFF'}
+                    </Badge>
+                    <span className="font-mono tabular-nums text-text-muted">
+                      {promptPreview.target_duration_sec}s
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-text-secondary">{promptPreview.explanation}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ==================== MODE 4: SAVED PRESETS ==================== */}
+          {modalMode === 'preset' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-text-secondary">
+                  Apply a saved recipe or custom prompt directly to this video.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={openSavePreset}
+                  leftIcon={<Bookmark className="w-3.5 h-3.5" />}
+                >
+                  Save Current
+                </Button>
+              </div>
+              {catalogLoading ? (
+                <div className="py-8 flex items-center justify-center gap-2 text-xs text-text-secondary">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                  <span>Loading presets...</span>
+                </div>
+              ) : presets.length === 0 ? (
+                <p className="text-xs text-text-muted py-6 text-center bg-canvas rounded-xl border border-border">
+                  No saved presets yet. Pick a style or write a Custom Prompt and click Save as Preset.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {presets.map((p) => (
+                    <div
+                      key={p.id}
+                      className="p-3 rounded-xl bg-canvas border border-border flex items-center justify-between gap-3 hover:border-indigo-500/40 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Star className={`w-3.5 h-3.5 shrink-0 ${p.is_favorite ? 'fill-amber-400 text-amber-400' : 'text-text-muted'}`} />
+                          <span className="text-xs font-semibold text-text-primary truncate">{p.name}</span>
+                          <span className="text-[11px] font-mono text-text-muted shrink-0">
+                            {humanizeToken(p.primary_style_id)} · {p.use_count} {p.use_count === 1 ? 'use' : 'uses'}
+                          </span>
+                        </div>
+                        {p.prompt_text && (
+                          <p className="text-[11px] text-text-secondary truncate">{p.prompt_text}</p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        onClick={() => handleApplyPreset(p)}
+                        leftIcon={<Wand2 className="w-3.5 h-3.5" />}
+                      >
+                        Apply &amp; Generate
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Shared Controls for Creative Modes (Styles / Prompt / Presets) */}
+          {modalMode !== 'discovery' && (
+            <div className="space-y-3 pt-3 border-t border-border">
+              {showSavePreset && (
+                <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-canvas border border-indigo-500/35">
+                  <input
+                    ref={presetInputRef}
+                    value={presetSaveName}
+                    onChange={(e) => setPresetSaveName(e.target.value)}
+                    placeholder="Preset name (e.g., High-Energy Anime Edit)"
+                    className="flex-1 min-w-[180px] h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    onClick={handleSavePreset}
+                    isLoading={savingPreset}
+                  >
+                    Save
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setShowSavePreset(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-1.5">
+                  {(['9:16', '1:1', '16:9'] as const).map((ar) => (
+                    <button
+                      key={ar}
+                      type="button"
+                      onClick={() => setAspectRatio(ar)}
+                      className={`h-7 px-2.5 rounded-lg border font-mono text-[11px] transition-colors ${
+                        aspectRatio === ar
+                          ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
+                          : 'bg-canvas border-border text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      {ar}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-text-secondary">Target</span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={90}
+                    step={1}
+                    value={targetDurationSec}
+                    onChange={(e) => setTargetDurationSec(Number(e.target.value))}
+                    className="w-24 accent-indigo-500"
+                  />
+                  <span className="font-mono tabular-nums text-text-primary w-8">{targetDurationSec}s</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSubtitlesEnabled((v) => !v)}
+                  className={`h-7 px-2.5 rounded-lg border transition-colors ${
+                    subtitlesEnabled
+                      ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200'
+                      : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  Subtitles: {subtitlesEnabled ? 'ON' : 'OFF (default)'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAutoRender((v) => !v)}
+                  className={`h-7 px-2.5 rounded-lg border transition-colors ${
+                    autoRender
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {autoRender ? 'Auto-Render MP4: ON' : 'Compile Timeline Only'}
+                </button>
+              </div>
+
+              {/* Optional Collapsible Music, Narration & Presenter */}
+              {modalMode !== 'preset' && (
+                <div className="border border-border rounded-xl overflow-hidden bg-canvas">
+                  <button
+                    type="button"
+                    onClick={() => setShowStudioExtras((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs text-text-secondary hover:text-text-primary transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Music className="w-3.5 h-3.5 text-emerald-400" />
+                      <Mic className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Optional Music Track, Narration &amp; Avatar Presenter</span>
+                    </span>
+                    {showStudioExtras ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </button>
+                  {showStudioExtras && (
+                    <div className="p-3.5 border-t border-border bg-surface space-y-3 text-xs">
+                      <label className="space-y-1 block">
+                        <span className="text-text-secondary block">Background music track</span>
+                        <select
+                          value={selectedMusicId}
+                          onChange={(e) => setSelectedMusicId(e.target.value)}
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                        >
+                          <option value="">None (use video audio)</option>
+                          {musicTracks.map((tr) => (
+                            <option key={tr.id} value={tr.id}>
+                              {tr.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="space-y-1 block">
+                        <span className="text-text-secondary block">Optional narration script</span>
+                        <textarea
+                          rows={2}
+                          value={scriptText}
+                          onChange={(e) => setScriptText(e.target.value)}
+                          placeholder="Leave blank to auto-generate script from analyzed scenes..."
+                          className="w-full rounded-lg bg-canvas border border-border p-2 text-xs text-text-primary resize-none"
+                        />
+                      </label>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Delivery</span>
+                          <select
+                            value={deliveryStyle}
+                            onChange={(e) => setDeliveryStyle(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-canvas border border-border px-2 text-xs text-text-primary"
+                          >
+                            <option value="storytelling">Storytelling</option>
+                            <option value="dramatic">Dramatic</option>
+                            <option value="conversational">Conversational</option>
+                            <option value="explanatory">Explanatory</option>
+                            <option value="hype">Energetic</option>
+                          </select>
+                        </label>
+                        {currentStyleSpec?.requires_avatar && (
+                          <>
+                            <label className="space-y-1">
+                              <span className="text-text-secondary block">Presenter preset</span>
+                              <select
+                                value={presenterId}
+                                onChange={(e) => setPresenterId(e.target.value)}
+                                className="w-full h-8 rounded-lg bg-canvas border border-border px-2 text-xs text-text-primary"
+                              >
+                                {presenterPresets.map((ap) => (
+                                  <option key={ap.presenter_id} value={ap.presenter_id}>
+                                    {ap.role ? `${ap.name} (${ap.role})` : ap.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="space-y-1">
+                              <span className="text-text-secondary block">Presenter layout</span>
+                              <select
+                                value={presenterLayout}
+                                onChange={(e) => setPresenterLayout(e.target.value)}
+                                className="w-full h-8 rounded-lg bg-canvas border border-border px-2 text-xs text-text-primary"
+                              >
+                                <option value="pip_br">PiP bottom-right</option>
+                                <option value="pip_bl">PiP bottom-left</option>
+                                <option value="side_by_side">Side by side</option>
+                                <option value="fullscreen_intro">Fullscreen intro</option>
+                                <option value="fullscreen">Fullscreen presenter</option>
+                              </select>
+                            </label>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </form>
 
-        {/* Modal Footer / Actions */}
-        <div className="px-6 py-4 border-t border-border bg-surface-subtle flex items-center justify-between shrink-0">
+        {/* Modal Footer */}
+        <div className="px-6 py-4 border-t border-border bg-canvas/80 flex items-center justify-between gap-3 shrink-0">
           <div className="text-xs text-text-muted">
             {isGenerating ? (
               <span className="flex items-center gap-2 text-indigo-400">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>{generationStage || 'Discovering highlights...'}</span>
+                <span>{generationStage || 'Working...'}</span>
               </span>
-            ) : (
+            ) : modalMode === 'discovery' ? (
               <span>Ready to discover short clips</span>
+            ) : modalMode === 'preset' ? (
+              <span>Pick a saved preset above</span>
+            ) : (
+              <span>
+                {autoRender ? 'Will compile & auto-render MP4 to Generated Videos' : 'Will compile editable sequence onto Timeline'}
+              </span>
             )}
           </div>
-          <div className="flex items-center gap-2.5">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onClose}
-              className="text-xs"
-            >
+          <div className="flex items-center gap-2">
+            {modalMode === 'creative_style' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={openSavePreset}
+                leftIcon={<Bookmark className="w-3.5 h-3.5" />}
+              >
+                Save Recipe
+              </Button>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
               Cancel
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleSubmit}
-              disabled={isGenerating}
-              className="text-xs px-4"
-              leftIcon={
-                isGenerating ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Scissors className="w-3.5 h-3.5" />
-                )
-              }
-            >
-              {isGenerating
-                ? 'Generating...'
-                : `Generate ${effectiveCount ? `${effectiveCount} ` : ''}Short${effectiveCount === 1 ? '' : 's'}`}
-            </Button>
+            {modalMode !== 'preset' && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={handleSubmit}
+                disabled={isGenerating}
+                className="px-4"
+                leftIcon={
+                  isGenerating ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : modalMode === 'discovery' ? (
+                    <Scissors className="w-3.5 h-3.5" />
+                  ) : (
+                    <Wand2 className="w-3.5 h-3.5" />
+                  )
+                }
+              >
+                {isGenerating
+                  ? 'Generating...'
+                  : modalMode === 'discovery'
+                  ? `Generate ${effectiveCount ? `${effectiveCount} ` : ''}Short${effectiveCount === 1 ? '' : 's'}`
+                  : modalMode === 'custom_prompt'
+                  ? 'Generate from Prompt'
+                  : 'Generate Styled Short'}
+              </Button>
+            )}
           </div>
         </div>
       </div>

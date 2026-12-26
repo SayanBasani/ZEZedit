@@ -41,12 +41,15 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
-import { GenerateShortModal, GenerateShortsModalConfig } from './GenerateShortModal';
+import { GenerateModalMode, GenerateShortModal, GenerateShortsModalConfig } from './GenerateShortModal';
+import { CANVAS_PRESETS } from '../../constants/creativeStyles';
 import { BulkArchivePublishModal, SocialPublishModal } from '../social';
 import { TimelineEditor } from '../timeline/TimelineEditor';
+import { CreativeStudioView } from '../creativeStudio/CreativeStudioView';
 import {
   addCandidateToTimeline,
   addCandidatesBatchToTimeline,
+  applyCreativePreset,
   bulkDeleteExports,
   cancelJob,
   deleteCandidate,
@@ -67,6 +70,7 @@ import {
   fetchMediaHighlights,
   fetchProjectExports,
   fetchTimeline,
+  generateCreativeStyle,
   generateMoreHighlights,
   getBulkDownloadInfo,
   getCrossProjectBulkDownloadInfo,
@@ -77,6 +81,7 @@ import {
   getStreamMediaUrl,
   previewBulkDeleteExports,
   reconcileMissingMedia,
+  renderTimeline,
   retryJob,
   startMediaAnalysis,
   submitBatchExport,
@@ -112,6 +117,7 @@ export type VideoDashboardTab =
   | 'home'
   | 'short_generator'
   | 'generated_shorts'
+  | 'creative_studio'
   | 'timeline'
   | 'characters'
   | 'rendered_videos'
@@ -199,6 +205,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   // Generate Short Modal State
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState<boolean>(false);
   const [isGenerateMoreModal, setIsGenerateMoreModal] = useState<boolean>(false);
+  const [generateModalInitialMode, setGenerateModalInitialMode] = useState<GenerateModalMode>('discovery');
 
   // Script Editing State
   const [editingScript, setEditingScript] = useState<{
@@ -230,6 +237,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     updated_at: asset?.updated_at || new Date().toISOString(),
   }), [asset?.project_id, asset?.original_filename, asset?.created_at, asset?.updated_at, projectId]);
   const [videoStatusFilter, setVideoStatusFilter] = useState<'all' | 'completed' | 'rendering' | 'failed'>('all');
+  const [videoSourceFilter, setVideoSourceFilter] = useState<'all' | 'creative_studio' | 'batch_shorts'>('all');
   const [videoSortBy, setVideoSortBy] = useState<'newest' | 'oldest' | 'duration_desc' | 'duration_asc' | 'title'>('newest');
   const [videoPage, setVideoPage] = useState<number>(1);
   const VIDEOS_PER_PAGE = 12;
@@ -539,8 +547,17 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     // Dismiss modal immediately so user can navigate dashboard tabs while work runs in background
     setIsGenerateModalOpen(false);
     setGeneratingShorts(true);
+    const mode: GenerateModalMode = config.generationMode || 'discovery';
     setGenerationStage(
-      isGenerateMoreModal ? 'Discovering Additional Unique Highlights...' : 'Discovering Highlights with AI...'
+      mode === 'preset'
+        ? `Applying preset '${config.presetName || 'Recipe'}'...`
+        : mode === 'custom_prompt'
+        ? 'Interpreting custom prompt & compiling sequence...'
+        : mode === 'creative_style'
+        ? 'Compiling creative style sequence...'
+        : isGenerateMoreModal
+        ? 'Discovering Additional Unique Highlights...'
+        : 'Discovering Highlights with AI...'
     );
     const effPid = asset.project_id || projectId || 'default';
     try {
@@ -571,6 +588,83 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         }
         currentRunId = pollRun.id;
         await loadIntelligenceData();
+      }
+
+      // Creative Style / Custom Prompt / Saved Preset Modes
+      if (mode === 'creative_style' || mode === 'custom_prompt' || mode === 'preset') {
+        const aspectKey: '9:16' | '1:1' | '16:9' =
+          config.aspectRatio === '1:1' || config.aspectRatio === '16:9' ? config.aspectRatio : '9:16';
+        const canvas = CANVAS_PRESETS[aspectKey];
+
+        setGenerationStage(
+          mode === 'preset'
+            ? `Step 2/3: Applying Preset '${config.presetName || 'Recipe'}'...`
+            : mode === 'custom_prompt'
+            ? 'Step 2/3: Compiling Sequence from Custom Prompt...'
+            : 'Step 2/3: Compiling 25-Style Creative Sequence...'
+        );
+
+        const res =
+          mode === 'preset' && config.presetId
+            ? await applyCreativePreset(config.presetId, {
+                project_id: effPid,
+                media_asset_ids: [asset.id],
+                music_track_id: config.musicTrackId || undefined,
+                target_duration_sec: config.targetDurationSec || 30,
+                overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
+                canvas_width: canvas.w,
+                canvas_height: canvas.h,
+                compile_timeline: true,
+                save_to_db: true,
+              })
+            : await generateCreativeStyle({
+                project_id: effPid,
+                media_asset_ids: [asset.id],
+                primary_style_id:
+                  mode === 'custom_prompt' ? 'custom_prompt_edit' : config.primaryStyleId || 'multi_clip_storytelling',
+                modifier_ids: config.modifierIds || [],
+                overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
+                theme: config.theme || undefined,
+                highlight_category: config.highlightCategory || undefined,
+                mood_preset: config.moodPreset || undefined,
+                layout_mode: config.layoutMode,
+                cut_density: config.cutDensity,
+                script_text: config.scriptText || undefined,
+                delivery_style: config.deliveryStyle,
+                presenter_id: config.presenterId,
+                presenter_layout: config.presenterLayout,
+                music_track_id: config.musicTrackId || undefined,
+                prompt_text: mode === 'custom_prompt' ? config.promptText : undefined,
+                target_duration_sec: config.targetDurationSec || 30,
+                canvas_width: canvas.w,
+                canvas_height: canvas.h,
+                compile_timeline: true,
+                save_to_db: true,
+              });
+
+        if (config.autoRender !== false && res.plan.timeline_id) {
+          setGenerationStage('Step 3/3: Queueing MP4 render into Generated Videos...');
+          await renderTimeline(effPid, res.plan.timeline_id, {
+            preset_id: canvas.preset,
+            title: res.plan.title,
+            include_audio: true,
+            target_aspect_ratio: aspectKey,
+          });
+          await loadIntelligenceData();
+          setExportSuccessToast(
+            `Compiled '${res.plan.title}' (${res.plan.segments.length} segs) and queued MP4 render in Generated Videos.`
+          );
+          setTimeout(() => setExportSuccessToast(null), 6000);
+          setActiveTab('rendered_videos');
+        } else {
+          await loadIntelligenceData();
+          setExportSuccessToast(
+            `Compiled '${res.plan.title}' (${res.plan.segments.length} segs) onto Timeline Editor.`
+          );
+          setTimeout(() => setExportSuccessToast(null), 6000);
+          setActiveTab('timeline');
+        }
+        return;
       }
 
       setGenerationStage(
@@ -1079,6 +1173,13 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       }
     }
 
+    // 3b. Source Origin Filter (Batch Shorts vs Creative Studio / Timeline Sequences)
+    if (videoSourceFilter === 'creative_studio') {
+      list = list.filter((v) => !v.candidate_id && Boolean(v.timeline_id));
+    } else if (videoSourceFilter === 'batch_shorts') {
+      list = list.filter((v) => Boolean(v.candidate_id));
+    }
+
     // 4. Sorting
     list.sort((a, b) => {
       if (videoSortBy === 'newest') {
@@ -1100,7 +1201,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     });
 
     return list;
-  }, [renderedVideos, videoSearch, videoAspectRatioFilter, videoStatusFilter, videoSortBy]);
+  }, [renderedVideos, videoSearch, videoAspectRatioFilter, videoStatusFilter, videoSourceFilter, videoSortBy]);
 
   const totalVideoPages = Math.max(1, Math.ceil(filteredAndSortedRenderedVideos.length / VIDEOS_PER_PAGE));
   const paginatedRenderedVideos = useMemo(() => {
@@ -1173,7 +1274,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 onClick={() => onOpenCreativeStudio(asset.id, asset.project_id)}
                 leftIcon={<Sliders className="w-3.5 h-3.5 text-text-muted" />}
               >
-                Creative Studio
+                Multi-Video Studio
               </Button>
             )}
             <Button
@@ -1190,6 +1291,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               size="sm"
               onClick={() => {
                 setIsGenerateMoreModal(false);
+                setGenerateModalInitialMode('creative_style');
                 setIsGenerateModalOpen(true);
               }}
               leftIcon={<Film className="w-3.5 h-3.5" />}
@@ -1201,6 +1303,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               size="sm"
               onClick={() => {
                 setIsGenerateMoreModal(false);
+                setGenerateModalInitialMode('discovery');
                 setIsGenerateModalOpen(true);
               }}
               leftIcon={<Scissors className="w-3.5 h-3.5" />}
@@ -1263,6 +1366,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               {[
                 { id: 'home', label: 'Home' },
                 { id: 'generated_shorts', label: `Generated Shorts (${candidates.length})` },
+                { id: 'creative_studio', label: 'Creative Studio' },
                 { id: 'timeline', label: 'Timeline Editor' },
                 { id: 'characters', label: 'Character Studio' },
                 { id: 'rendered_videos', label: renderedVideosLabel },
@@ -1939,6 +2043,37 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
           </div>
         )}
 
+        {/* TAB: EMBEDDED CREATIVE STUDIO & PRE-RENDER STAGE (ZE-12.3) */}
+        {activeTab === 'creative_studio' && (
+          <div className="rounded-2xl overflow-hidden border border-border bg-surface">
+            <CreativeStudioView
+              projects={[timelineProject]}
+              selectedProjectId={timelineProject.id}
+              initialAssetId={asset.id}
+              embedded
+              fallbackMediaAssets={[asset]}
+              isVideoAnalyzed={isVideoAnalyzed}
+              onAnalyzeVideo={() => handleStartAnalysis(false)}
+              onSelectProject={() => {}}
+              onOpenTimeline={() => setActiveTab('timeline')}
+              onOpenFullStudio={
+                onOpenCreativeStudio
+                  ? () => onOpenCreativeStudio(asset.id, asset.project_id)
+                  : undefined
+              }
+              onOpenGeneratedVideos={() => setActiveTab('rendered_videos')}
+              onRenderQueued={() => {
+                void loadIntelligenceData();
+              }}
+              onRenderComplete={() => {
+                void loadIntelligenceData();
+                setExportSuccessToast('Creative Studio MP4 render completed and saved to Generated Videos.');
+                setTimeout(() => setExportSuccessToast(null), 6000);
+              }}
+            />
+          </div>
+        )}
+
         {/* TAB: INTERACTIVE TIMELINE & CLIP SEQUENCING EDITOR (P2.4) */}
         {activeTab === 'timeline' && (
           <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
@@ -2065,6 +2200,31 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                       }`}
                     >
                       {ratio === 'all' ? 'All Ratios' : ratio}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Source Origin Filter Pills */}
+                <div className="flex items-center gap-1 bg-surface-subtle p-1 rounded-lg border border-border text-xs">
+                  {([
+                    { id: 'all', label: 'All Sources' },
+                    { id: 'creative_studio', label: 'Studio Sequences' },
+                    { id: 'batch_shorts', label: 'Batch Shorts' },
+                  ] as const).map((src) => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => {
+                        setVideoSourceFilter(src.id);
+                        setVideoPage(1);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                        videoSourceFilter === src.id
+                          ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-semibold'
+                          : 'text-text-muted hover:text-text-primary border border-transparent'
+                      }`}
+                    >
+                      {src.label}
                     </button>
                   ))}
                 </div>
@@ -2199,17 +2359,18 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 title={renderedVideos.length === 0 ? 'No Rendered Short Videos Yet' : 'No Videos Match Filter'}
                 description={
                   renderedVideos.length === 0
-                    ? "Select candidates in Discovered Candidates and click 'Render Video' to generate actual MP4 files."
-                    : 'Try resetting the search query or status filters.'
+                    ? "Use 'Generate Shorts' for ranked batch clips or open the 'Creative Studio' tab to compile and render a styled MP4 sequence."
+                    : 'Try resetting the search query, source, or status filters.'
                 }
-                actionText={renderedVideos.length === 0 ? 'View Discovered Candidates' : 'Reset Filters'}
+                actionText={renderedVideos.length === 0 ? 'Open Creative Studio' : 'Reset Filters'}
                 onAction={() => {
                   if (renderedVideos.length === 0) {
-                    setActiveTab('generated_shorts');
+                    setActiveTab('creative_studio');
                   } else {
                     setVideoSearch('');
                     setVideoAspectRatioFilter('all');
                     setVideoStatusFilter('all');
+                    setVideoSourceFilter('all');
                   }
                 }}
               />
@@ -2354,9 +2515,20 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                         {/* Video Metadata */}
                         <div className="p-4 space-y-2">
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-xs font-bold text-text-primary line-clamp-1" title={video.title}>
-                              {video.title || video.output_filename}
-                            </h3>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <h3 className="text-xs font-bold text-text-primary line-clamp-1" title={video.title}>
+                                {video.title || video.output_filename}
+                              </h3>
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                                  !video.candidate_id && video.timeline_id
+                                    ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
+                                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                }`}
+                              >
+                                {!video.candidate_id && video.timeline_id ? 'Studio Sequence' : 'Batch Short'}
+                              </span>
+                            </div>
                             <Badge
                               variant={
                                 isCompleted
@@ -2452,6 +2624,19 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                                 leftIcon={<Share2 className="w-3.5 h-3.5" />}
                               >
                                 Publish
+                              </Button>
+                            )}
+
+                            {video.timeline_id && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-xs text-indigo-300 hover:text-indigo-200 px-2"
+                                onClick={() => setActiveTab('timeline')}
+                                title="Edit sequence in Timeline Editor"
+                                aria-label="Edit sequence in Timeline Editor"
+                              >
+                                <Layers className="w-3.5 h-3.5" />
                               </Button>
                             )}
 
@@ -3373,6 +3558,10 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         isGenerating={generatingShorts}
         generationStage={generationStage}
         isGenerateMore={isGenerateMoreModal}
+        projectId={asset?.project_id || (projectId && projectId !== 'all' ? projectId : undefined)}
+        assetId={asset?.id}
+        isVideoAnalyzed={isVideoAnalyzed}
+        initialMode={generateModalInitialMode}
       />
 
       {/* ==================== EXPANDED PREVIEW MODAL ==================== */}

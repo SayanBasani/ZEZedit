@@ -1,14 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  AudioLines,
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   Film,
   HardDrive,
   Info,
+  Layers,
   LayoutGrid,
   List,
   Loader2,
@@ -21,10 +24,15 @@ import {
   Trash2,
   Upload,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
-import { formatBytes, formatClockPadded as formatDuration } from '../../utils/formatters';
+import {
+  formatBytes,
+  formatClockPadded as formatDuration,
+  formatCompactDuration,
+} from '../../utils/formatters';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import {
@@ -46,14 +54,17 @@ import { MediaRelinkModal } from '../media/MediaRelinkModal';
 export interface ShortVideoGeneratorLibraryProps {
   onOpenDashboard: (asset: MediaAssetItem) => void;
   onSelectVideo?: (asset: MediaAssetItem) => void;
+  onOpenMultiVideoStudio?: (assetIds: string[]) => void;
 }
 
 const SUPPORTED_VIDEO_EXTENSIONS = ['.mp4', '.mov', '.mkv', '.avi', '.webm', '.flv', '.wmv'];
 
 export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProps> = ({
   onOpenDashboard,
+  onOpenMultiVideoStudio,
 }) => {
   const [videos, setVideos] = useState<MediaAssetItem[]>([]);
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -646,23 +657,73 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
     sortBy !== 'created_at' ||
     sortOrder !== 'desc';
 
+  const libraryMetrics = useMemo(() => {
+    const analyzedCount = videos.filter((v) => v.analysis_status === 'completed').length;
+    const totalDur = videos.reduce((acc, v) => acc + (v.duration_seconds || 0), 0);
+    return {
+      analyzedCount,
+      totalDurLabel: formatCompactDuration(totalDur),
+    };
+  }, [videos]);
+
+  const toggleAssetSelection = (assetId: string) => {
+    setSelectedAssetIds((prev) =>
+      prev.includes(assetId) ? prev.filter((id) => id !== assetId) : [...prev, assetId]
+    );
+  };
+
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-border">
-        <div>
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-text-muted" />
-            <h1 className="text-lg font-semibold text-text-primary tracking-tight">
+      {/* Studio Hub Hero Header Banner */}
+      <div className="rounded-2xl bg-surface border border-border p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/35 text-indigo-400 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <h1 className="text-xl font-semibold text-text-primary tracking-tight">
               Short Video Generator
             </h1>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              25 Styles &amp; Batch AI Ready
+            </span>
           </div>
-          <p className="text-xs text-text-secondary mt-1">
+          <p className="text-xs text-text-secondary max-w-2xl">
             Central video library. Discover, inspect, organize, and manage source videos with verified technical metadata and playback seeking.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-canvas border border-border text-xs">
+            <div className="flex items-center gap-1.5">
+              <Film className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="font-mono tabular-nums font-semibold text-text-primary">{totalCount}</span>
+              <span className="text-text-muted">clips</span>
+            </div>
+            <span className="w-px h-3.5 bg-border" />
+            <div className="flex items-center gap-1.5">
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.analyzedCount}</span>
+              <span className="text-text-muted">analyzed</span>
+            </div>
+            <span className="w-px h-3.5 bg-border" />
+            <div className="flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-sky-400" />
+              <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.totalDurLabel}</span>
+            </div>
+          </div>
+
+          {onOpenMultiVideoStudio && selectedAssetIds.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onOpenMultiVideoStudio(selectedAssetIds)}
+              leftIcon={<Layers className="w-3.5 h-3.5 text-indigo-400" />}
+            >
+              Combine Selected ({selectedAssetIds.length})
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -718,10 +779,10 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`relative border-2 border-dashed rounded-xl p-6 transition-all duration-200 text-center ${
+        className={`relative border rounded-2xl p-6 transition-[border-color,background-color,box-shadow] duration-150 text-center overflow-hidden ${
           isDragging
-            ? 'border-text-primary bg-surface-active'
-            : 'border-border bg-surface hover:bg-surface-hover'
+            ? 'border-indigo-400 bg-indigo-500/15 shadow-[0_0_0_1px_rgba(99,102,241,0.4)]'
+            : 'border-indigo-500/25 bg-gradient-to-b from-indigo-500/[0.06] via-surface to-surface hover:border-indigo-500/45'
         }`}
       >
         {uploading ? (
@@ -738,11 +799,11 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                   <>
                     <div className="w-full h-2.5 rounded-full bg-surface-hover overflow-hidden border border-border">
                       <div
-                        className="h-full bg-indigo-500 transition-all duration-150 rounded-full"
+                        className="h-full bg-indigo-500 transition-[width] duration-150 rounded-full"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <p className="text-xs font-mono text-text-secondary">
+                    <p className="text-xs font-mono tabular-nums text-text-secondary">
                       {pct.toFixed(1)}% completed • {remMb.toFixed(1)} MB left
                     </p>
                   </>
@@ -754,24 +815,37 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             </div>
           </div>
         ) : (
-          <div className="py-4 flex flex-col items-center justify-center space-y-3">
-            <div className="w-10 h-10 rounded-lg bg-surface-hover border border-border flex items-center justify-center text-text-muted">
+          <div className="py-3 flex flex-col items-center justify-center space-y-3">
+            <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
               <Upload className="w-5 h-5" />
             </div>
-            <div>
+            <div className="space-y-1">
               <p className="text-sm font-medium text-text-primary">
                 Drag and drop your video file here, or{' '}
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="text-text-primary underline underline-offset-2 hover:text-text-secondary font-medium"
+                  className="text-indigo-400 underline underline-offset-2 hover:text-indigo-300 font-semibold"
                 >
                   browse files
                 </button>
               </p>
-              <p className="text-xs text-text-muted mt-1">
-                Supports MP4, MOV, MKV, and WebM videos up to multiple GBs.
+              <p className="text-xs text-text-secondary">
+                Instant ingest into your Short Video Studio — supports multi-GB MP4, MOV, MKV, and WebM files.
               </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px] font-mono text-text-secondary">
+              <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border flex items-center gap-1">
+                <AudioLines className="w-3 h-3 text-emerald-400" />
+                Whisper + Scene AI
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border flex items-center gap-1">
+                <Wand2 className="w-3 h-3 text-indigo-400" />
+                25 Creative Styles
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border">
+                9:16 · 1:1 · 16:9
+              </span>
             </div>
           </div>
         )}
@@ -850,7 +924,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         </div>
 
         {/* Filter Controls Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 text-xs">
           {/* Resolution Filter */}
           <div>
             <label className="block text-[10px] text-text-muted font-medium mb-1">Resolution</label>
@@ -1030,11 +1104,14 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             const title = (video.metadata?.title as string) || video.original_filename;
             const resLabel = video.resolution_label || (video.width && video.height ? `${video.width}x${video.height}` : null);
             const containerFmt = video.container_format?.toUpperCase() || video.file_extension?.replace('.', '').toUpperCase();
+            const isChecked = selectedAssetIds.includes(video.id);
 
             return (
               <Card
                 key={video.id}
-                className="group overflow-hidden rounded-xl border-border bg-surface/75 hover:bg-surface hover:border-border-focus transition-colors duration-150 flex flex-col justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+                className={`group overflow-hidden rounded-xl bg-surface hover:bg-surface-hover/50 transition-colors duration-150 flex flex-col justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${
+                  isChecked ? 'border-indigo-500 ring-1 ring-indigo-500/40' : 'border-border hover:border-indigo-500/50'
+                }`}
               >
                 <div>
                   {/* Thumbnail / Video Header */}
@@ -1042,12 +1119,31 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                     className="relative aspect-video bg-canvas-subtle overflow-hidden cursor-pointer"
                     onClick={() => setSelectedAssetForDetail(video)}
                   >
+                    {/* Multi-select checkbox when multi-video studio available */}
+                    {onOpenMultiVideoStudio && video.media_type === 'video' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleAssetSelection(video.id);
+                        }}
+                        aria-label={`Select ${title} for multi-video studio`}
+                        className={`absolute bottom-2 left-2 z-20 w-5 h-5 rounded border flex items-center justify-center transition-colors ${
+                          isChecked
+                            ? 'bg-indigo-600 border-indigo-400 text-white'
+                            : 'bg-black/75 border-white/50 text-transparent opacity-80 group-hover:opacity-100 hover:border-indigo-400'
+                        }`}
+                      >
+                        <Check className="w-3 h-3" />
+                      </button>
+                    )}
+
                     {/* Fallback placeholder revealed only if thumbnail fails/missing */}
-                    <div className="absolute inset-0 z-0 flex flex-col items-center justify-center bg-zinc-950/60 text-text-muted pointer-events-none">
+                    <div className="absolute inset-0 z-0 flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950/40 via-surface to-canvas-subtle text-text-muted pointer-events-none">
                       {video.media_type === 'audio' ? (
-                        <Music className="w-8 h-8 opacity-60 text-indigo-400" />
+                        <Music className="w-8 h-8 opacity-75 text-indigo-400" />
                       ) : (
-                        <Film className="w-8 h-8 opacity-40" />
+                        <Film className="w-8 h-8 opacity-50" />
                       )}
                     </div>
 
@@ -1067,32 +1163,32 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                         <span className="text-xs font-bold text-amber-300 font-mono tracking-wider">
                           FILE MISSING
                         </span>
-                        <span className="text-[10px] text-zinc-400">Click to inspect or relink</span>
+                        <span className="text-[10px] text-zinc-300">Click to inspect or relink</span>
                       </div>
                     )}
 
                     {/* Hover Play / Inspect overlay */}
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-surface-active/90 border border-border text-text-primary flex items-center justify-center shadow-lg">
+                    <div className="absolute inset-0 z-10 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3 pointer-events-none">
+                      <div className="w-11 h-11 rounded-full bg-indigo-600/90 border border-indigo-400/50 text-white flex items-center justify-center shadow-lg">
                         <Play className="w-5 h-5 ml-0.5 fill-current" />
                       </div>
                     </div>
 
                     {/* Duration badge */}
-                    <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 font-mono text-[11px] text-white">
+                    <div className="absolute bottom-2 right-2 z-20 px-2 py-0.5 rounded bg-black/85 border border-white/10 font-mono tabular-nums text-[11px] text-white">
                       {formatDuration(video.duration_seconds)}
                     </div>
 
                     {/* Resolution badge */}
                     {resLabel && (
-                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 text-[10px] font-mono text-zinc-200 font-medium">
+                      <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono tabular-nums text-slate-100 font-medium">
                         {resLabel}
                       </div>
                     )}
 
                     {/* Container badge */}
                     {containerFmt && (
-                      <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-zinc-300">
+                      <div className="absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono text-slate-200">
                         {containerFmt}
                       </div>
                     )}

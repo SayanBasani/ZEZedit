@@ -14,7 +14,6 @@ import {
   Settings as SettingsIcon,
   Share2,
   Shield,
-  Sliders,
   Sparkles,
   Sun,
   Wrench,
@@ -419,15 +418,6 @@ export const App: React.FC = () => {
           />
 
           <SidebarNavButton
-            active={activeTab === 'creative-studio'}
-            collapsed={sidebarCollapsed}
-            icon={<Sliders className="w-4 h-4" />}
-            label="Creative Studio"
-            badge="25"
-            onClick={() => navigateTo('creative-studio')}
-          />
-
-          <SidebarNavButton
             active={activeTab === 'timeline'}
             collapsed={sidebarCollapsed}
             icon={<Film className="w-4 h-4" />}
@@ -653,6 +643,14 @@ export const App: React.FC = () => {
                 setActiveTab('video-dashboard');
                 window.history.pushState(null, '', `/videos/${asset.id}`);
               }}
+              onOpenMultiVideoStudio={(assetIds) => {
+                if (assetIds[0]) {
+                  setStudioAssetId(assetIds[0]);
+                  const matched = projectMedia.find((m) => m.id === assetIds[0]);
+                  if (matched?.project_id) setSelectedProjectId(matched.project_id);
+                }
+                navigateTo('creative-studio');
+              }}
             />
           )}
 
@@ -683,6 +681,14 @@ export const App: React.FC = () => {
                   setStudioAssetId(asset.id);
                   setActiveTab('video-dashboard');
                   window.history.pushState(null, '', `/videos/${asset.id}`);
+                }}
+                onOpenMultiVideoStudio={(assetIds) => {
+                  if (assetIds[0]) {
+                    setStudioAssetId(assetIds[0]);
+                    const matched = projectMedia.find((m) => m.id === assetIds[0]);
+                    if (matched?.project_id) setSelectedProjectId(matched.project_id);
+                  }
+                  navigateTo('creative-studio');
                 }}
               />
             )

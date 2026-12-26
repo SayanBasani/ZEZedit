@@ -50,6 +50,17 @@ import {
   generateCreativeStyle,
 } from '../../services/apiClient';
 import {
+  CATEGORY_TABS,
+  STORY_THEMES,
+  CHARACTER_THEMES,
+  EMOTIONAL_THEMES,
+  HIGHLIGHT_CATEGORIES,
+  MOOD_PRESETS,
+  CANVAS_PRESETS,
+  fmtSecondsTenths as fmtTime,
+  buildCssColorFilter,
+} from '../../constants/creativeStyles';
+import {
   CreativeEditingPlan,
   CreativeGenerateResponse,
   CreativePresetRecord,
@@ -70,131 +81,36 @@ export interface CreativeStudioViewProps {
   projects: ProjectItem[];
   selectedProjectId: string;
   initialAssetId?: string | null;
+  embedded?: boolean;
+  fallbackMediaAssets?: MediaAssetItem[];
+  isVideoAnalyzed?: boolean;
+  onAnalyzeVideo?: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenTimeline?: (projectId: string) => void;
   onOpenProcessQueue?: () => void;
+  onOpenFullStudio?: () => void;
+  onOpenGeneratedVideos?: () => void;
+  onRenderQueued?: (job: JobItem) => void;
+  onRenderComplete?: (exportId: string, job: JobItem) => void;
 }
 
 type StudioTab = 'styles' | 'prompt' | 'presets' | 'plans';
-
-const CATEGORY_TABS: Array<{ id: 'all' | StyleCategory; label: string }> = [
-  { id: 'all', label: 'All (25)' },
-  { id: 'narrative', label: 'Narrative' },
-  { id: 'highlight', label: 'Highlight' },
-  { id: 'action', label: 'Action' },
-  { id: 'character', label: 'Character' },
-  { id: 'visual', label: 'Visual' },
-  { id: 'music', label: 'Music' },
-  { id: 'dialogue', label: 'Dialogue' },
-  { id: 'voice_ai', label: 'Voice & Avatar' },
-  { id: 'content', label: 'Content' },
-  { id: 'custom', label: 'Prompt' },
-];
-
-const STORY_THEMES = [
-  'character_journey',
-  'friendship',
-  'betrayal',
-  'revenge',
-  'sacrifice',
-  'victory',
-  'failure',
-  'dramatic_decision',
-  'mystery',
-  'transformation',
-];
-
-const CHARACTER_THEMES = [
-  'powerful',
-  'hero',
-  'villain',
-  'transformation',
-  'emotional_journey',
-  'best_action',
-  'introduction',
-  'vs_opponent',
-  'personality',
-];
-
-const EMOTIONAL_THEMES = [
-  'sadness',
-  'friendship',
-  'love',
-  'loss',
-  'hope',
-  'revenge',
-  'loneliness',
-  'sacrifice',
-  'determination',
-  'triumph',
-  'memories',
-  'nostalgia',
-  'fear',
-  'suspense',
-];
-
-const HIGHLIGHT_CATEGORIES = [
-  'best_overall',
-  'exciting',
-  'funny',
-  'emotional',
-  'dramatic',
-  'surprising',
-  'informative',
-  'dialogue',
-  'visually_impressive',
-];
-
-const MOOD_PRESETS = [
-  'dark_cinematic',
-  'warm_cinematic',
-  'cool_cinematic',
-  'moody',
-  'dreamy',
-  'dramatic',
-  'suspenseful',
-  'nostalgic',
-  'romantic',
-  'epic',
-  'minimal',
-  'vintage',
-  'futuristic',
-  'documentary',
-  'atmospheric',
-];
-
-const CANVAS_PRESETS: Record<'9:16' | '1:1' | '16:9', { w: number; h: number; preset: string; label: string }> = {
-  '9:16': { w: 720, h: 1280, preset: 'shorts_reels_9_16', label: '9:16 Portrait' },
-  '1:1': { w: 1080, h: 1080, preset: 'square_1_1', label: '1:1 Square' },
-  '16:9': { w: 1280, h: 720, preset: 'landscape_16_9', label: '16:9 Landscape' },
-};
-
-function fmtTime(sec: number): string {
-  const s = Math.max(0, sec);
-  const mins = Math.floor(s / 60);
-  const rem = (s % 60).toFixed(1).padStart(4, '0');
-  return mins > 0 ? `${mins}:${rem}` : `${rem}s`;
-}
-
-function buildCssColorFilter(plan?: CreativeEditingPlan | null): string | undefined {
-  const c = plan?.style?.color;
-  if (!c) return undefined;
-  const parts: string[] = [];
-  if (Math.abs(c.brightness) > 0.01) parts.push(`brightness(${(1 + c.brightness).toFixed(2)})`);
-  if (Math.abs(c.contrast - 1.0) > 0.01) parts.push(`contrast(${c.contrast.toFixed(2)})`);
-  if (c.is_grayscale) parts.push('grayscale(1)');
-  else if (Math.abs(c.saturation - 1.0) > 0.01) parts.push(`saturate(${c.saturation.toFixed(2)})`);
-  if (c.blur > 0.1) parts.push(`blur(${Math.min(4, c.blur).toFixed(1)}px)`);
-  return parts.length > 0 ? parts.join(' ') : undefined;
-}
 
 export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   projects,
   selectedProjectId,
   initialAssetId,
+  embedded = false,
+  fallbackMediaAssets,
+  isVideoAnalyzed = true,
+  onAnalyzeVideo,
   onSelectProject,
   onOpenTimeline,
   onOpenProcessQueue,
+  onOpenFullStudio,
+  onOpenGeneratedVideos,
+  onRenderQueued,
+  onRenderComplete,
 }) => {
   const activeProjectId = useMemo(() => {
     if (selectedProjectId && selectedProjectId !== 'all' && projects.some((p) => p.id === selectedProjectId)) {
@@ -257,6 +173,16 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   const presetInputRef = useRef<HTMLInputElement | null>(null);
   const initialAssetIdRef = useRef<string | null | undefined>(initialAssetId);
   initialAssetIdRef.current = initialAssetId;
+  const fallbackMediaRef = useRef<MediaAssetItem[] | undefined>(fallbackMediaAssets);
+  fallbackMediaRef.current = fallbackMediaAssets;
+  const onRenderQueuedRef = useRef(onRenderQueued);
+  onRenderQueuedRef.current = onRenderQueued;
+  const onRenderCompleteRef = useRef(onRenderComplete);
+  onRenderCompleteRef.current = onRenderComplete;
+  const storageScope = useMemo(
+    () => (embedded && initialAssetId ? `${activeProjectId}.${initialAssetId}` : activeProjectId),
+    [embedded, initialAssetId, activeProjectId]
+  );
 
   const openSavePresetBox = useCallback(() => {
     setShowSavePresetBox(true);
@@ -322,43 +248,73 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         fetchCreativePresets(activeProjectId).catch(() => []),
         listProjectCreativePlans(activeProjectId).catch(() => []),
       ]);
-      const vids = (mediaRes.items || []).filter((m) => m.media_type === 'video');
+      const fetchedVids = (mediaRes.items || []).filter((m) => m.media_type === 'video');
+      const fallbackVids = fallbackMediaRef.current || [];
+      const vids =
+        fetchedVids.length > 0
+          ? embedded && initialAssetId
+            ? [
+                ...fetchedVids.filter((v) => v.id === initialAssetId),
+                ...fetchedVids.filter((v) => v.id !== initialAssetId),
+              ]
+            : fetchedVids
+          : fallbackVids;
+      const scopedPlans =
+        embedded && initialAssetId
+          ? savedPlans.filter(
+              (pl) =>
+                pl.media_asset_id === initialAssetId ||
+                pl.segments?.some((seg) => seg.source_media_id === initialAssetId)
+            )
+          : savedPlans;
+
       setProjectMedia(vids);
       setMusicTracks(tracks);
       setPresets(presetList);
-      setProjectPlans(savedPlans);
+      setProjectPlans(scopedPlans);
 
       const initAid = initialAssetIdRef.current;
       setSelectedMediaIds((prev) => {
+        if (embedded && initAid) {
+          const valid = prev.filter((id) => vids.some((v) => v.id === id));
+          if (valid.includes(initAid)) return valid;
+          return [initAid, ...valid.filter((id) => id !== initAid)];
+        }
         const valid = prev.filter((id) => vids.some((v) => v.id === id));
         if (valid.length > 0) return valid;
         if (initAid && vids.some((v) => v.id === initAid)) return [initAid];
         return vids[0] ? [vids[0].id] : [];
       });
 
-      // Restore persisted Studio state & recoverable render job
+      // Restore persisted Studio state & recoverable render job (per-video when embedded)
       try {
-        const savedRaw = window.localStorage.getItem(`zezedit.creativeStudio.lastPlan.${activeProjectId}`);
+        const savedRaw = window.localStorage.getItem(`zezedit.creativeStudio.lastPlan.${storageScope}`);
         if (savedRaw) {
           const parsed = JSON.parse(savedRaw) as CreativeGenerateResponse;
           if (parsed?.plan?.id) {
             setActiveResponse(parsed);
+          } else {
+            setActiveResponse(scopedPlans.length > 0 ? { plan: scopedPlans[0], warnings: [] } : null);
           }
-        } else if (savedPlans.length > 0) {
-          setActiveResponse({ plan: savedPlans[0], warnings: [] });
+        } else if (scopedPlans.length > 0) {
+          setActiveResponse({ plan: scopedPlans[0], warnings: [] });
+        } else if (embedded) {
+          setActiveResponse(null);
         }
-        const savedJobId = window.localStorage.getItem(`zezedit.creativeStudio.renderJob.${activeProjectId}`);
+        const savedJobId = window.localStorage.getItem(`zezedit.creativeStudio.renderJob.${storageScope}`);
         if (savedJobId) {
           const j = await fetchJob(savedJobId).catch(() => null);
-          if (j) setRenderJob(j);
+          setRenderJob(j || null);
+        } else if (embedded) {
+          setRenderJob(null);
         }
       } catch {
-        if (savedPlans.length > 0) setActiveResponse({ plan: savedPlans[0], warnings: [] });
+        setActiveResponse(scopedPlans.length > 0 ? { plan: scopedPlans[0], warnings: [] } : null);
       }
     } catch {
       // handled per-call
     }
-  }, [activeProjectId]);
+  }, [activeProjectId, embedded, initialAssetId, storageScope]);
 
   useEffect(() => {
     void loadProjectContext();
@@ -384,32 +340,37 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
     };
   }, [primaryMediaId]);
 
-  // Persist active plan snapshot per project across refreshes
+  // Persist active plan snapshot per project (or per video when embedded) across refreshes
   useEffect(() => {
-    if (!activeProjectId || !activeResponse?.plan) return;
+    if (!storageScope || !activeResponse?.plan) return;
     try {
       window.localStorage.setItem(
-        `zezedit.creativeStudio.lastPlan.${activeProjectId}`,
+        `zezedit.creativeStudio.lastPlan.${storageScope}`,
         JSON.stringify(activeResponse)
       );
     } catch {
       // ignore quota errors
     }
-  }, [activeProjectId, activeResponse]);
+  }, [storageScope, activeResponse]);
 
   // Poll active render job with clean recovery if interrupted/failed
   useEffect(() => {
     if (!renderJob || (renderJob.status !== 'queued' && renderJob.status !== 'running')) return;
+    const jobId = renderJob.id;
     const timer = window.setInterval(async () => {
       try {
-        const updated = await fetchJob(renderJob.id);
+        const updated = await fetchJob(jobId);
         setRenderJob(updated);
+        if (updated.status === 'completed') {
+          const expId = (updated as any)?.result_metadata?.export_id;
+          onRenderCompleteRef.current?.(expId ? String(expId) : '', updated);
+        }
       } catch {
         // retry on next tick
       }
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [renderJob]);
+  }, [renderJob?.id, renderJob?.status]);
 
   const currentStyleSpec = useMemo(
     () => stylesCatalog.find((s) => s.id === selectedStyleId) || null,
@@ -747,10 +708,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
       const initialJob = await fetchJob(submitted.job_id);
       setRenderJob(initialJob);
       try {
-        window.localStorage.setItem(`zezedit.creativeStudio.renderJob.${activeProjectId}`, submitted.job_id);
+        window.localStorage.setItem(`zezedit.creativeStudio.renderJob.${storageScope}`, submitted.job_id);
       } catch {
         // ignore
       }
+      onRenderQueuedRef.current?.(initialJob);
       setStatusNotice(`Final MP4 render queued (${submitted.job_id}).`);
     } catch (err: any) {
       setStatusError(err?.message || 'Failed to start render job.');
@@ -767,10 +729,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
       const newJob = await retryJob(renderJob.id, true);
       setRenderJob(newJob);
       try {
-        window.localStorage.setItem(`zezedit.creativeStudio.renderJob.${activeProjectId}`, newJob.id);
+        window.localStorage.setItem(`zezedit.creativeStudio.renderJob.${storageScope}`, newJob.id);
       } catch {
         // ignore
       }
+      onRenderQueuedRef.current?.(newJob);
       setStatusNotice(`Recovered render attempt (${newJob.id}) resumed in background.`);
     } catch (err: any) {
       setStatusError(err?.message || 'Job recovery failed.');
@@ -785,29 +748,51 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   }, [renderJob]);
 
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5" data-testid="creative-studio-view">
+    <div
+      className={embedded ? 'p-4 space-y-4' : 'max-w-7xl mx-auto p-4 sm:p-6 space-y-5'}
+      data-testid="creative-studio-view"
+    >
       {/* Top Studio Context Bar */}
-      <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+      <Card className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <label className="text-xs text-text-muted">Project</label>
-            <select
-              value={activeProjectId}
-              onChange={(e) => onSelectProject(e.target.value)}
-              className="h-8 rounded-md bg-canvas border border-border px-2.5 text-xs text-text-primary"
-              data-testid="studio-project-select"
-            >
-              {projects.length === 0 ? (
-                <option value="">No projects yet</option>
-              ) : (
-                projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))
+          {!embedded ? (
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-text-muted">Project</label>
+              <select
+                value={activeProjectId}
+                onChange={(e) => onSelectProject(e.target.value)}
+                className="h-8 rounded-md bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                data-testid="studio-project-select"
+              >
+                {projects.length === 0 ? (
+                  <option value="">No projects yet</option>
+                ) : (
+                  projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-text-primary">
+                <Wand2 className="w-3.5 h-3.5 text-indigo-400" />
+                Creative Studio
+              </span>
+              {onOpenFullStudio && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onOpenFullStudio}
+                  className="text-[11px] h-7 px-2"
+                >
+                  Multi-Video Studio
+                </Button>
               )}
-            </select>
-          </div>
+            </div>
+          )}
 
           <div className="flex items-center gap-1 bg-canvas-subtle p-1 rounded-md border border-border">
             {([
@@ -876,6 +861,20 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         </div>
       </Card>
 
+      {embedded && !isVideoAnalyzed && (
+        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>Analyze this video first to unlock AI scene picking, emotions, and character cluster overrides.</span>
+          </span>
+          {onAnalyzeVideo && (
+            <Button size="sm" variant="outline" onClick={onAnalyzeVideo}>
+              Analyze Full Video
+            </Button>
+          )}
+        </div>
+      )}
+
       {statusError && (
         <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-400 flex items-center justify-between">
           <span>{statusError}</span>
@@ -916,7 +915,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 No videos found in this project. Upload or import a video in Short Video Generator first.
               </p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-44 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-44 overflow-y-auto pr-1">
                 {projectMedia.map((m) => {
                   const selected = selectedMediaIds.includes(m.id);
                   return (
@@ -938,8 +937,13 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                         }}
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-medium text-text-primary truncate">
-                          {m.original_filename}
+                        <p className="text-xs font-medium text-text-primary truncate flex items-center gap-1.5">
+                          <span className="truncate">{m.original_filename}</span>
+                          {embedded && m.id === initialAssetId && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[9px] font-mono shrink-0">
+                              Active
+                            </span>
+                          )}
                         </p>
                         <p className="text-[11px] font-mono text-text-muted">
                           {fmtTime(m.duration_seconds || 0)} · {m.width || 0}x{m.height || 0}
@@ -955,9 +959,9 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
             {/* Music & Entity Quick Strip */}
             <div className="pt-3 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-text-secondary flex items-center gap-1.5">
-                    <Music className="w-3.5 h-3.5 text-text-muted" />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-text-secondary flex items-center gap-1.5 whitespace-nowrap">
+                    <Music className="w-3.5 h-3.5 text-text-muted shrink-0" />
                     Music track
                   </span>
                   <div className="flex items-center gap-1">
@@ -1615,7 +1619,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         </div>
 
         {/* Right Column: Live Pre-Render Sequence Preview & Recoverable Render */}
-        <div className="lg:col-span-5 space-y-5">
+        <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-4">
           <Card className="p-4 space-y-4">
             <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
               <div>
@@ -1813,14 +1817,25 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                             className="w-full max-h-56 rounded bg-black border border-border"
                             data-testid="rendered-mp4-player"
                           />
-                          <div className="flex items-center justify-between text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                             <span className="text-emerald-400">Rendered export verified and ready</span>
-                            <a
-                              href={getExportDownloadUrl(activeProjectId, renderedExportId)}
-                              className="text-indigo-400 hover:underline font-mono"
-                            >
-                              Download MP4
-                            </a>
+                            <div className="flex items-center gap-3">
+                              {onOpenGeneratedVideos && (
+                                <button
+                                  type="button"
+                                  onClick={onOpenGeneratedVideos}
+                                  className="text-indigo-300 hover:text-indigo-200 hover:underline font-medium"
+                                >
+                                  Open Generated Videos
+                                </button>
+                              )}
+                              <a
+                                href={getExportDownloadUrl(activeProjectId, renderedExportId)}
+                                className="text-indigo-400 hover:underline font-mono"
+                              >
+                                Download MP4
+                              </a>
+                            </div>
                           </div>
                         </div>
                       )}

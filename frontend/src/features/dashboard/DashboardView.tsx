@@ -290,8 +290,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Film className="w-4 h-4 text-text-muted" />
               Indexed source videos
             </h2>
-            <p className="text-xs text-text-muted">
-              Select any ingested media to open its dedicated 10-tab studio dashboard.
+            <p className="text-xs text-text-secondary">
+              Select any ingested media to open its dedicated 11-tab studio dashboard.
             </p>
           </div>
 
