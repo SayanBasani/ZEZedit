@@ -5,6 +5,7 @@
 param(
     [switch]$NoBrowser,
     [switch]$ValidateOnly,
+    [switch]$Restart,
     [int]$Port = 8000,
     [string]$HostAddress = "127.0.0.1",
     [int]$TimeoutSeconds = 30
@@ -91,27 +92,53 @@ if ($ffmpegCmd -and $ffprobeCmd) {
     Write-Warning "[4/6] FFmpeg or FFprobe was not found on PATH. Video export and analysis require FFmpeg."
 }
 
-# 5. Check Frontend Production Distribution
+# 5. Check Frontend Production Distribution (rebuild if missing or stale)
 $distIndex = Join-Path $root "frontend\dist\index.html"
-if (-not (Test-Path $distIndex)) {
-    Write-Host "[5/6] Frontend production build missing. Attempting build via npm..." -ForegroundColor Yellow
+$needsBuild = -not (Test-Path $distIndex)
+$distRebuilt = $false
+if (-not $needsBuild) {
+    $distTime = (Get-Item $distIndex).LastWriteTimeUtc
+    $watchPaths = @(
+        (Join-Path $root "frontend\src"),
+        (Join-Path $root "frontend\index.html"),
+        (Join-Path $root "frontend\package.json")
+    )
+    foreach ($wp in $watchPaths) {
+        if (Test-Path $wp) {
+            $newer = Get-ChildItem -Path $wp -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -gt $distTime } | Select-Object -First 1
+            if ($newer) {
+                $needsBuild = $true
+                break
+            }
+        }
+    }
+}
+
+if ($needsBuild) {
+    Write-Host "[5/6] Frontend production build missing or out of date. Building via npm..." -ForegroundColor Yellow
     $npmCmd = Get-Command npm -ErrorAction SilentlyContinue
     if (-not $npmCmd) {
-        Write-Host "[ERROR] Frontend production build is missing and 'npm' was not found on PATH." -ForegroundColor Red
-        Write-Host "        Please install Node.js/npm and run 'npm run build' inside frontend\." -ForegroundColor Yellow
-        exit 1
+        if (-not (Test-Path $distIndex)) {
+            Write-Host "[ERROR] Frontend production build is missing and 'npm' was not found on PATH." -ForegroundColor Red
+            Write-Host "        Please install Node.js/npm and run 'npm run build' inside frontend\." -ForegroundColor Yellow
+            exit 1
+        } else {
+            Write-Warning "[5/6] 'npm' was not found on PATH; using existing frontend\dist build."
+        }
+    } else {
+        Push-Location (Join-Path $root "frontend")
+        try {
+            & npm run build
+        } finally {
+            Pop-Location
+        }
+        if (-not (Test-Path $distIndex)) {
+            Write-Host "[ERROR] Frontend build failed; dist\index.html was not generated." -ForegroundColor Red
+            exit 1
+        }
+        $distRebuilt = $true
+        Write-Host "[5/6] Frontend production distribution built successfully."
     }
-    Push-Location (Join-Path $root "frontend")
-    try {
-        & npm run build
-    } finally {
-        Pop-Location
-    }
-    if (-not (Test-Path $distIndex)) {
-        Write-Host "[ERROR] Frontend build failed; dist\index.html was not generated." -ForegroundColor Red
-        exit 1
-    }
-    Write-Host "[5/6] Frontend production distribution successfully built."
 } else {
     Write-Host "[5/6] Frontend production distribution verified in frontend\dist"
 }
@@ -182,16 +209,28 @@ if ($conn.Count -gt 0) {
     $isHealthy = ($probe -ne $null -and ($probe.status -in @("ready", "ready_with_optional_unavailable", "degraded")))
 
     if ($isZezEdit -and $isHealthy) {
-        Write-Host ""
-        Write-Host "=====================================================================" -ForegroundColor Green
-        Write-Host "  ZEZEdit is already running and healthy on http://${HostAddress}:${Port}" -ForegroundColor Green
-        Write-Host "  PID: $owningPid (No duplicate instance started)" -ForegroundColor Green
-        Write-Host "=====================================================================" -ForegroundColor Green
-        Write-Host ""
-        if (-not $NoBrowser) {
-            Start-Process "http://${HostAddress}:${Port}"
+        if ($Restart -or $distRebuilt) {
+            Write-Host "[6/6] Restarting running ZEZEdit instance (PID: $owningPid) to apply updated build..." -ForegroundColor Yellow
+            $stopScript = Join-Path $root "Stop-ZEZEdit.ps1"
+            if (Test-Path $stopScript) {
+                & powershell -NoProfile -ExecutionPolicy Bypass -File $stopScript -Port $Port
+                Start-Sleep -Seconds 1
+            } else {
+                & taskkill /PID $owningPid /T /F >$null 2>&1
+                Start-Sleep -Seconds 1
+            }
+        } else {
+            Write-Host ""
+            Write-Host "=====================================================================" -ForegroundColor Green
+            Write-Host "  ZEZEdit is already running and healthy on http://${HostAddress}:${Port}" -ForegroundColor Green
+            Write-Host "  PID: $owningPid (No duplicate instance started)" -ForegroundColor Green
+            Write-Host "=====================================================================" -ForegroundColor Green
+            Write-Host ""
+            if (-not $NoBrowser) {
+                Start-Process "http://${HostAddress}:${Port}"
+            }
+            exit 0
         }
-        exit 0
     } elseif (-not $portExplicit) {
         $freePort = $null
         for ($candidate = ($Port + 1); $candidate -le ($Port + 99); $candidate++) {
