@@ -205,7 +205,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   // Generate Short Modal State
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState<boolean>(false);
   const [isGenerateMoreModal, setIsGenerateMoreModal] = useState<boolean>(false);
-  const [generateModalInitialMode, setGenerateModalInitialMode] = useState<GenerateModalMode>('discovery');
+  const [generateModalInitialMode, setGenerateModalInitialMode] = useState<GenerateModalMode>('creative_style');
 
   // Script Editing State
   const [editingScript, setEditingScript] = useState<{
@@ -632,6 +632,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 script_text: config.scriptText || undefined,
                 delivery_style: config.deliveryStyle,
                 presenter_id: config.presenterId,
+                presenter_profile_id: config.presenterProfileId || undefined,
+                voice_profile_id: config.voiceProfileId || undefined,
                 presenter_layout: config.presenterLayout,
                 music_track_id: config.musicTrackId || undefined,
                 prompt_text: mode === 'custom_prompt' ? config.promptText : undefined,
@@ -1303,7 +1305,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               size="sm"
               onClick={() => {
                 setIsGenerateMoreModal(false);
-                setGenerateModalInitialMode('discovery');
+                setGenerateModalInitialMode('creative_style');
                 setIsGenerateModalOpen(true);
               }}
               leftIcon={<Scissors className="w-3.5 h-3.5" />}

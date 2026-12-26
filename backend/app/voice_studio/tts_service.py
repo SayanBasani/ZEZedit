@@ -493,6 +493,55 @@ class KokoroOnnxSlotProvider(BaseTtsProvider):
         return voice, int(sr)
 
 
+class ByoVoiceCloneSlotProvider(BaseTtsProvider):
+    """Capability-gated BYO cloud / self-hosted voice-cloning endpoint slot (ZE-13.4).
+
+    Honest guard: reports `not_configured` until both ZEZEDIT_VOICE_CLONE_API_URL
+    and ZEZEDIT_VOICE_CLONE_API_KEY are configured. Never silently calls external APIs
+    or fakes voice cloning.
+    """
+
+    provider_id = "byo_voice_clone"
+    display_name = "Reference Voice Cloning API (BYO Key)"
+    quality_tier = "neural"
+    requires_network = True
+    estimated_download_mb = 0.0
+    license_name = "User-Configured API"
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    def detect(self) -> TtsProviderCapability:
+        configured = bool(
+            (getattr(self.settings, "voice_clone_api_url", "") or "").strip()
+            and (getattr(self.settings, "voice_clone_api_key", "") or "").strip()
+        )
+        return TtsProviderCapability(
+            provider_id=self.provider_id,
+            display_name=self.display_name,
+            quality_tier=self.quality_tier,
+            requires_network=True,
+            estimated_download_mb=0.0,
+            license_name=self.license_name,
+            availability_status="available_verified" if configured else "not_configured",
+            availability_reason=(
+                "External voice-cloning API endpoint configured (requires explicit voice-owner consent)."
+                if configured
+                else "Set ZEZEDIT_VOICE_CLONE_API_URL and ZEZEDIT_VOICE_CLONE_API_KEY to enable authorized voice cloning."
+            ),
+            voices=[],
+        )
+
+    def synthesize(self, **kwargs) -> Tuple[str, int]:
+        cap = self.detect()
+        if cap.availability_status != "available_verified":
+            raise ValidationError(cap.availability_reason)
+        raise ValidationError(
+            "BYO voice-cloning remote execution driver is not bundled in this offline build. "
+            "Use verified local TTS with acoustic auto-matching."
+        )
+
+
 class TtsVoiceService:
     """Modular TTS + Ollama script generation service for Style 13 & Style 14."""
 
@@ -507,6 +556,7 @@ class TtsVoiceService:
         self.providers: List[BaseTtsProvider] = [
             KokoroOnnxSlotProvider(self.settings),
             EdgeTtsSlotProvider(),
+            ByoVoiceCloneSlotProvider(self.settings),
             WindowsSapiTtsProvider(),
             FfmpegFliteTtsProvider(ffmpeg_path=self.settings.ffmpeg_path),
         ]

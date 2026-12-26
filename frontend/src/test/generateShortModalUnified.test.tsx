@@ -70,7 +70,7 @@ describe('ZE-12.2 Unified GenerateShortModal Mode Switcher', () => {
     vi.mocked(apiClient.fetchPresenterPresets).mockResolvedValue([]);
   });
 
-  it('switches between Discovery Batch, 25 Creative Styles, Custom Prompt, and Saved Presets without extra requests on discovery', async () => {
+  it('puts 25 Creative Styles first and selected by default, followed by Discovery Batch, Custom Prompt, and Saved Presets', async () => {
     const onGenerate = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
 
@@ -87,13 +87,20 @@ describe('ZE-12.2 Unified GenerateShortModal Mode Switcher', () => {
       />
     );
 
-    // Auto-analysis banner shown for unanalyzed videos
-    expect(screen.getByText(/automatically run Whisper/i)).toBeInTheDocument();
-    // Discovery Batch lazy-loads nothing from Creative Studio APIs
-    expect(apiClient.fetchCreativeStyles).not.toHaveBeenCalled();
+    // Exact requested tab order
+    const switcher = screen.getByTestId('generate-modal-mode-switcher');
+    const modeButtons = Array.from(switcher.querySelectorAll('button')).map((b) =>
+      b.getAttribute('data-testid')
+    );
+    expect(modeButtons).toEqual([
+      'modal-mode-creative_style',
+      'modal-mode-discovery',
+      'modal-mode-custom_prompt',
+      'modal-mode-preset',
+    ]);
 
-    // Switch to 25 Creative Styles
-    fireEvent.click(screen.getByTestId('modal-mode-creative_style'));
+    // Auto-analysis banner shown for unanalyzed videos & default loads 25 Creative Styles
+    expect(screen.getByText(/automatically run Whisper/i)).toBeInTheDocument();
     expect(await screen.findByText('Multi-Clip Storytelling')).toBeInTheDocument();
     fireEvent.click(screen.getByText('+ Cinematic Mood Edit'));
     fireEvent.click(screen.getByRole('button', { name: 'Generate Styled Short' }));
@@ -109,6 +116,154 @@ describe('ZE-12.2 Unified GenerateShortModal Mode Switcher', () => {
         })
       );
     });
+  });
+
+  it('does not fetch Creative Studio metadata when opened directly in Discovery Batch mode', () => {
+    render(
+      <GenerateShortModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onGenerate={vi.fn().mockResolvedValue(undefined)}
+        isGenerating={false}
+        generationStage={null}
+        projectId="proj_1"
+        assetId="med_1"
+        initialMode="discovery"
+      />
+    );
+    expect(apiClient.fetchCreativeStyles).not.toHaveBeenCalled();
+    expect(screen.getByText('Creative Direction')).toBeInTheDocument();
+  });
+
+  it('filters Montage styles, searches creator keywords, and opens the style info guide with sample prompt', async () => {
+    render(
+      <GenerateShortModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onGenerate={vi.fn().mockResolvedValue(undefined)}
+        isGenerating={false}
+        generationStage={null}
+        projectId="proj_1"
+        assetId="med_1"
+      />
+    );
+
+    expect(await screen.findByText('Multi-Clip Storytelling')).toBeInTheDocument();
+
+    // Montage tab shows non-contiguous montage styles
+    fireEvent.click(screen.getByRole('button', { name: 'Montage' }));
+    expect(screen.getByText('Multi-Clip Storytelling')).toBeInTheDocument();
+
+    // Creator keyword search matches style aliases
+    fireEvent.change(screen.getByTestId('modal-style-search'), { target: { value: 'moody' } });
+    expect(screen.getByText('Cinematic Mood Edit')).toBeInTheDocument();
+    expect(screen.queryByText('Multi-Clip Storytelling')).not.toBeInTheDocument();
+
+    // Info button opens details drawer with keywords and Try Sample Prompt action
+    fireEvent.click(screen.getByTestId('style-info-btn-cinematic_mood'));
+    expect(screen.getByTestId('style-info-drawer')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try Sample Prompt' }));
+    expect((screen.getByTestId('modal-prompt-textarea') as HTMLTextAreaElement).value).toContain(
+      'dark cinematic mood montage'
+    );
+  });
+
+  it('auto-shows conditional Avatar and Voice setup cards only when #14 or #13 is selected (ZE-13.1)', async () => {
+    vi.mocked(apiClient.fetchCreativeStyles).mockResolvedValue([
+      {
+        id: 'multi_clip_storytelling',
+        number: 1,
+        name: 'Multi-Clip Storytelling',
+        category: 'narrative',
+        description: 'Story arc.',
+        can_be_primary: true,
+        can_be_modifier: false,
+        requires_music: false,
+        requires_tts: false,
+        requires_avatar: false,
+        required_capabilities: [],
+        optional_capabilities: [],
+        required_analysis: [],
+        incompatible_styles: [],
+        user_options: [],
+        compatible_modifiers: [],
+        implementation_phase: 'ZE-4.1',
+        defaults: {} as any,
+      },
+      {
+        id: 'ai_voice_commentary',
+        number: 13,
+        name: 'AI Voice Commentary',
+        category: 'voice_ai',
+        description: 'Narration voiceover.',
+        can_be_primary: true,
+        can_be_modifier: false,
+        requires_music: false,
+        requires_tts: true,
+        requires_avatar: false,
+        required_capabilities: [],
+        optional_capabilities: [],
+        required_analysis: [],
+        incompatible_styles: [],
+        user_options: [],
+        compatible_modifiers: [],
+        implementation_phase: 'ZE-7.1',
+        defaults: {} as any,
+      },
+      {
+        id: 'ai_avatar_presenter',
+        number: 14,
+        name: 'AI Avatar Presenter / Face Commentary',
+        category: 'voice_ai',
+        description: 'Corner presenter.',
+        can_be_primary: true,
+        can_be_modifier: false,
+        requires_music: false,
+        requires_tts: true,
+        requires_avatar: true,
+        required_capabilities: [],
+        optional_capabilities: [],
+        required_analysis: [],
+        incompatible_styles: [],
+        user_options: [],
+        compatible_modifiers: [],
+        implementation_phase: 'ZE-7.2',
+        defaults: {} as any,
+      },
+    ]);
+
+    render(
+      <GenerateShortModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onGenerate={vi.fn().mockResolvedValue(undefined)}
+        isGenerating={false}
+        generationStage={null}
+        projectId="proj_1"
+        assetId="med_1"
+      />
+    );
+
+    expect(await screen.findByText('Multi-Clip Storytelling')).toBeInTheDocument();
+    expect(screen.queryByTestId('conditional-avatar-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('conditional-voice-card')).not.toBeInTheDocument();
+
+    // Selecting #14 auto-shows the Avatar Presenter card
+    fireEvent.click(screen.getByText('AI Avatar Presenter / Face Commentary'));
+    expect(screen.getByTestId('conditional-avatar-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('conditional-voice-card')).not.toBeInTheDocument();
+    expect(screen.getByTestId('conditional-presenter-select')).toBeInTheDocument();
+    expect(screen.getByTestId('conditional-layout-select')).toBeInTheDocument();
+
+    // Selecting #13 hides Avatar card and auto-shows Voice Commentary card
+    fireEvent.click(screen.getByText('AI Voice Commentary'));
+    expect(screen.queryByTestId('conditional-avatar-card')).not.toBeInTheDocument();
+    expect(screen.getByTestId('conditional-voice-card')).toBeInTheDocument();
+
+    // Selecting #1 hides both conditional cards again
+    fireEvent.click(screen.getByText('Multi-Clip Storytelling'));
+    expect(screen.queryByTestId('conditional-avatar-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('conditional-voice-card')).not.toBeInTheDocument();
   });
 
   it('validates custom prompt and allows applying a saved preset directly', async () => {

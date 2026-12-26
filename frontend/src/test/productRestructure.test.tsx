@@ -144,6 +144,10 @@ describe('Product Restructure — Video-Centric Workflows', () => {
     expect(genBtns.length).toBeGreaterThanOrEqual(1);
     fireEvent.click(genBtns[0]);
 
+    // 25 Creative Styles is now first & selected by default; switch to Discovery Batch
+    expect(screen.getByTestId('modal-mode-creative_style')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('modal-mode-discovery'));
+
     expect(screen.getByText('Creative Direction')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Generate 3 Shorts' })).toBeDefined();
   });

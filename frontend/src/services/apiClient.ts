@@ -4239,6 +4239,100 @@ export function fetchPresenterPresets(): Promise<import('../types/creativeStudio
   );
 }
 
+export function fetchAvatarProviders(): Promise<import('../types/creativeStudio').AvatarProviderCapability[]> {
+  return request<import('../types/creativeStudio').AvatarProviderCapability[]>(
+    '/voice-studio/presenter/providers'
+  );
+}
+
+export function fetchPresenterProfiles(
+  projectId?: string
+): Promise<import('../types/creativeStudio').PresenterProfileRecord[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  return request<import('../types/creativeStudio').PresenterProfileRecord[]>(
+    `/voice-studio/presenters${qs}`
+  );
+}
+
+export function createPresenterProfile(payload: {
+  project_id?: string | null;
+  name: string;
+  source_type?: 'synthetic_2d' | 'reference_photo' | 'prompt_generated';
+  provider_id?: 'synthetic_2d' | 'cpu_photo_rig' | 'local_gpu_portrait' | 'byo_api';
+  preset_id?: string | null;
+  identity_prompt?: string | null;
+  default_layout?: string;
+  linked_voice_profile_id?: string | null;
+  consent_confirmed?: boolean;
+}): Promise<import('../types/creativeStudio').PresenterProfileRecord> {
+  return request<import('../types/creativeStudio').PresenterProfileRecord>(
+    '/voice-studio/presenters',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function uploadPresenterReferenceImage(
+  profileId: string,
+  file: File,
+  consentConfirmed: boolean
+): Promise<import('../types/creativeStudio').PresenterProfileUploadResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('consent_confirmed', consentConfirmed ? 'true' : 'false');
+  const res = await fetch(`${API_BASE}/voice-studio/presenters/${profileId}/reference-image`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new ApiClientError(errText || `Reference photo upload failed (${res.status})`, `HTTP_${res.status}`);
+  }
+  return (await res.json()) as import('../types/creativeStudio').PresenterProfileUploadResponse;
+}
+
+export async function analyzeReferenceVoice(payload: {
+  projectId: string;
+  file: File;
+  saveProfile: boolean;
+  name?: string;
+  ownerAuthorized: boolean;
+  authorizationNote: string;
+}): Promise<import('../types/creativeStudio').ReferenceVoiceAnalysisResult> {
+  const form = new FormData();
+  form.append('project_id', payload.projectId);
+  form.append('file', payload.file);
+  form.append('save_profile', payload.saveProfile ? 'true' : 'false');
+  if (payload.name) form.append('name', payload.name);
+  form.append('owner_authorized', payload.ownerAuthorized ? 'true' : 'false');
+  form.append('authorization_note', payload.authorizationNote);
+  const res = await fetch(`${API_BASE}/voice-studio/profiles/analyze-reference`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new ApiClientError(errText || `Reference voice analysis failed (${res.status})`, `HTTP_${res.status}`);
+  }
+  return (await res.json()) as import('../types/creativeStudio').ReferenceVoiceAnalysisResult;
+}
+
+export function autoMatchTtsVoice(payload: {
+  project_id: string;
+  presenter_profile_id?: string;
+  voice_profile_id?: string;
+}): Promise<import('../types/creativeStudio').AutoMatchVoiceResponse> {
+  return request<import('../types/creativeStudio').AutoMatchVoiceResponse>(
+    '/voice-studio/tts/auto-match',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
 
 
 

@@ -191,8 +191,10 @@ export interface CreativeGenerateRequest {
   delivery_style?: string;
   voice_provider_id?: string;
   voice_id?: string;
+  voice_profile_id?: string;
   speaking_rate?: number;
   presenter_id?: string;
+  presenter_profile_id?: string;
   presenter_layout?: string;
   presenter_mood?: string;
   music_track_id?: string;
@@ -347,4 +349,78 @@ export interface PresenterPreset {
   role: string;
   shirt_color_hex: string;
   bg_color_hex: string;
+}
+
+export interface AvatarProviderCapability {
+  provider_id: string;
+  display_name: string;
+  description: string;
+  preserves_real_face: boolean;
+  requires_gpu: boolean;
+  requires_network: boolean;
+  min_vram_gb: number;
+  availability_status: string;
+  availability_reason: string;
+}
+
+export interface PresenterProfileRecord {
+  id: string;
+  project_id?: string | null;
+  name: string;
+  source_type: 'synthetic_2d' | 'reference_photo' | 'prompt_generated' | string;
+  provider_id: string;
+  preset_id?: string | null;
+  identity_prompt?: string | null;
+  has_reference_image: boolean;
+  reference_image_url?: string | null;
+  reference_image_sha256?: string | null;
+  expression_pack: Record<string, string>;
+  default_layout: string;
+  linked_voice_profile_id?: string | null;
+  consent_confirmed: boolean;
+  consent_timestamp?: string | null;
+  is_locked: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PresenterProfileUploadResponse {
+  profile: PresenterProfileRecord;
+  validation: {
+    width: number;
+    height: number;
+    sha256: string;
+    face_count: number;
+    primary_face_box?: { x: number; y: number; w: number; h: number } | null;
+    warnings: string[];
+  };
+}
+
+export interface ReferenceVoiceAnalysisResult {
+  voice_profile_id?: string | null;
+  media_asset_id?: string | null;
+  duration_seconds: number;
+  sample_rate: number;
+  mean_rms_db: number;
+  peak_db: number;
+  dynamic_range_db: number;
+  estimated_pitch_hz?: number | null;
+  pitch_band: 'low' | 'medium' | 'high' | 'unknown';
+  estimated_pace_tier: 'slow' | 'moderate' | 'fast';
+  onset_rate_per_sec: number;
+  recommended_delivery_style: string;
+  recommended_speaking_rate: number;
+  recommended_gender_hint: 'male' | 'female' | 'neutral';
+  reference_sha256: string;
+  warnings: string[];
+}
+
+export interface AutoMatchVoiceResponse {
+  provider_id: string;
+  voice_id: string;
+  delivery_style: string;
+  speaking_rate: number;
+  match_reason: string;
+  used_reference_voice: boolean;
+  acoustic_profile?: ReferenceVoiceAnalysisResult | null;
 }

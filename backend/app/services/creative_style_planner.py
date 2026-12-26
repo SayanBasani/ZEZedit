@@ -7,8 +7,11 @@ and EditingPlanCompiler -> TimelineRecord. Zero duplicate FFmpeg rendering engin
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -63,6 +66,10 @@ from app.services.universal_moment_index import (
     MomentSearchRequest,
     UniversalMomentIndexService,
 )
+from app.services.media_probe import probe_media_file
+from app.voice_studio.avatar_generator import AvatarGeneratorService
+from app.voice_studio.presenter_profiles import PresenterProfileService
+from app.voice_studio.reference_voice import AutoMatchVoiceRequest, ReferenceVoiceService
 from app.voice_studio.avatar_presenter import (
     AvatarPresenterService,
     PresenterRenderRequest,
@@ -153,10 +160,12 @@ class CreativeGenerateRequest(BaseModel):
     delivery_style: str = "storytelling"
     voice_provider_id: Optional[str] = None
     voice_id: Optional[str] = None
+    voice_profile_id: Optional[str] = None  # ZE-13.4/13.5 linked reference voice profile
     speaking_rate: float = Field(default=1.0, ge=0.5, le=1.8)
     pronunciation_map: Dict[str, str] = Field(default_factory=dict)
     voice_volume: float = Field(default=1.1, ge=0.1, le=2.5)
     presenter_id: str = "alex_studio"
+    presenter_profile_id: Optional[str] = None  # ZE-13.2/13.5 locked custom presenter identity
     presenter_layout: str = "pip_br"  # "pip_br" | "pip_bl" | "side_by_side" | "fullscreen_intro" | "fullscreen"
     presenter_mood: str = "neutral"
     bg_color_hex: Optional[str] = None
@@ -213,6 +222,9 @@ class CoreStylePlannerService:
         self.compiler = EditingPlanCompiler(self.settings, self.db_path)
         self.tts_service = TtsVoiceService(self.settings, self.db_path)
         self.presenter_service = AvatarPresenterService(self.settings, self.db_path)
+        self.presenter_profiles = PresenterProfileService(self.settings, self.db_path)
+        self.avatar_generator = AvatarGeneratorService(self.settings, self.db_path)
+        self.reference_voice = ReferenceVoiceService(self.settings, self.db_path)
         self.prompt_interpreter = PromptEditInterpreter(self.registry)
 
     # ------------------------------------------------------------------
@@ -955,6 +967,38 @@ class CoreStylePlannerService:
                 music_end_time=req.music_end_time,
             )
         elif pid in {"ai_voice_commentary", "ai_avatar_presenter"}:
+            # Resolve optional locked custom presenter identity & linked reference voice (ZE-13.5)
+            locked_profile = None
+            if req.presenter_profile_id:
+                locked_profile = self.presenter_profiles.get_profile(req.presenter_profile_id)
+            effective_voice_profile_id = req.voice_profile_id or (
+                locked_profile.linked_voice_profile_id if locked_profile else None
+            )
+            eff_voice_provider = req.voice_provider_id
+            eff_voice_id = req.voice_id
+            eff_delivery = req.delivery_style
+            eff_rate = req.speaking_rate
+
+            if effective_voice_profile_id and not eff_voice_id:
+                try:
+                    matched = self.reference_voice.auto_match_tts_voice(
+                        AutoMatchVoiceRequest(
+                            project_id=req.project_id,
+                            presenter_profile_id=req.presenter_profile_id,
+                            voice_profile_id=effective_voice_profile_id,
+                        ),
+                        tts_service=self.tts_service,
+                    )
+                    if not eff_voice_provider:
+                        eff_voice_provider = matched.provider_id
+                    eff_voice_id = matched.voice_id
+                    if matched.used_reference_voice:
+                        eff_delivery = matched.delivery_style
+                        eff_rate = matched.speaking_rate
+                        warnings.append(matched.match_reason)
+                except Exception as exc:
+                    warnings.append(f"Reference voice auto-match skipped: {exc}")
+
             # Synthesize or generate script -> natural speech -> optional presenter layout
             base_segs = self._plan_storytelling(pool, req, style_cfg)
             if req.script_text and req.script_text.strip():
@@ -966,7 +1010,7 @@ class CoreStylePlannerService:
                         media_asset_id=req.media_asset_ids[0],
                         topic=req.topic,
                         scene_summaries=[m.summary_text for m in pool[:6] if m.summary_text],
-                        delivery_style=req.delivery_style,
+                        delivery_style=eff_delivery,
                         target_duration_sec=max(5.0, req.target_duration_sec),
                     )
                 )
@@ -976,10 +1020,10 @@ class CoreStylePlannerService:
                 TtsSynthesizeRequest(
                     project_id=req.project_id,
                     text=generated_script,
-                    provider_id=req.voice_provider_id,
-                    voice_id=req.voice_id,
-                    delivery_style=req.delivery_style,
-                    speaking_rate=req.speaking_rate,
+                    provider_id=eff_voice_provider,
+                    voice_id=eff_voice_id,
+                    delivery_style=eff_delivery,
+                    speaking_rate=eff_rate,
                     pronunciation_map=req.pronunciation_map,
                     title=f"{style_cfg.primary_style_name} Narration",
                 )
@@ -998,7 +1042,10 @@ class CoreStylePlannerService:
                 )
 
             if pid == "ai_avatar_presenter":
-                layout = (req.presenter_layout or "pip_br").strip().lower()
+                layout = (
+                    (req.presenter_layout or "").strip().lower()
+                    or (locked_profile.default_layout if locked_profile else "pip_br")
+                )
                 cw = (req.canvas_width // 2) * 2
                 ch = (req.canvas_height // 2) * 2
                 if layout == "side_by_side":
@@ -1009,20 +1056,71 @@ class CoreStylePlannerService:
                     pw = max(160, (int(cw * 0.34) // 2) * 2)
                     ph = max(200, (int(ch * 0.30) // 2) * 2)
 
-                av_res = self.presenter_service.render_presenter(
-                    PresenterRenderRequest(
-                        project_id=req.project_id,
-                        audio_path=tts_res.file_path,
-                        presenter_id=req.presenter_id,
+                if locked_profile is not None:
+                    out_dir = self.layout.media / req.project_id / "_presenter"
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    out_mp4 = out_dir / f"presenter_{uuid.uuid4().hex[:10]}.mp4"
+                    rendered_dur = self.avatar_generator.render_profile_presenter(
+                        profile_id=locked_profile.id,
+                        wav_path=Path(tts_res.file_path),
+                        output_mp4=out_mp4,
                         mood=req.presenter_mood,
                         width=pw,
                         height=ph,
                         fps=float(req.fps),
-                        bg_color_hex=req.bg_color_hex,
-                        shirt_color_hex=req.shirt_color_hex,
                     )
-                )
-                presenter_asset_id = av_res.media_asset_id
+                    probe = probe_media_file(out_mp4, ffprobe_path=self.settings.ffprobe_path)
+                    presenter_asset_id = f"avt_{uuid.uuid4().hex[:10]}"
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    with sqlite_session(self.db_path) as conn:
+                        conn.execute(
+                            """
+                            INSERT INTO media_assets (
+                                id, project_id, original_filename, storage_path, is_external, media_type,
+                                file_size_bytes, duration_seconds, width, height, fps, video_codec, audio_codec,
+                                availability_status, metadata_status, metadata_json, proxy_status, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, 0, 'video', ?, ?, ?, ?, ?, ?, ?, 'available', 'extracted', ?, 'none', ?, ?)
+                            """,
+                            (
+                                presenter_asset_id,
+                                req.project_id,
+                                out_mp4.name,
+                                str(out_mp4),
+                                out_mp4.stat().st_size,
+                                round(float(probe.duration_seconds or rendered_dur), 3),
+                                int(probe.width or pw),
+                                int(probe.height or ph),
+                                float(probe.fps or req.fps),
+                                probe.video_codec or "h264",
+                                probe.audio_codec or "aac",
+                                json.dumps(
+                                    {
+                                        "presenter_profile_id": locked_profile.id,
+                                        "provider_id": locked_profile.provider_id,
+                                        "identity_sha256": locked_profile.reference_image_sha256,
+                                        "is_locked": True,
+                                    }
+                                ),
+                                now_iso,
+                                now_iso,
+                            ),
+                        )
+                        conn.commit()
+                else:
+                    av_res = self.presenter_service.render_presenter(
+                        PresenterRenderRequest(
+                            project_id=req.project_id,
+                            audio_path=tts_res.file_path,
+                            presenter_id=req.presenter_id,
+                            mood=req.presenter_mood,
+                            width=pw,
+                            height=ph,
+                            fps=float(req.fps),
+                            bg_color_hex=req.bg_color_hex,
+                            shirt_color_hex=req.shirt_color_hex,
+                        )
+                    )
+                    presenter_asset_id = av_res.media_asset_id
                 if presenter_asset_id:
                     if layout == "fullscreen":
                         segments = [

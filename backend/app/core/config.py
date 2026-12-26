@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     social_instagram_app_id: str = ""
     social_instagram_app_secret: str = ""
 
+    # Optional BYO external avatar & voice-clone API configuration (Phase 13, disabled by default)
+    avatar_api_url: str = ""
+    avatar_api_key: str = ""
+    voice_clone_api_url: str = ""
+    voice_clone_api_key: str = ""
+
     @property
     def cors_origin_list(self) -> List[str]:
         """Return trimmed list of permitted CORS origins."""

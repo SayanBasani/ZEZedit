@@ -9,6 +9,7 @@ import {
   Eye,
   Flame,
   Heart,
+  Info,
   Layers,
   Loader2,
   Maximize2,
@@ -16,12 +17,14 @@ import {
   Mic,
   Music,
   Scissors,
+  Search,
   Sliders,
   Smartphone,
   Smile,
   Sparkles,
   Square,
   Star,
+  User,
   Wand2,
   X,
 } from 'lucide-react';
@@ -35,21 +38,29 @@ import {
   HIGHLIGHT_CATEGORIES,
   MOOD_PRESETS,
   STORY_THEMES,
+  STYLE_CREATOR_GUIDE,
+  StyleFilterId,
+  matchesStyleFilterAndQuery,
 } from '../../constants/creativeStyles';
 import {
+  analyzeReferenceVoice,
   createCreativePreset,
+  createPresenterProfile,
   fetchCreativePresets,
   fetchCreativeStyles,
   fetchPresenterPresets,
+  fetchPresenterProfiles,
   fetchProjectMusicTracks,
   previewCustomPrompt,
+  uploadPresenterReferenceImage,
 } from '../../services/apiClient';
 import {
   CreativePresetRecord,
   MusicTrackRecord,
   ParsedPromptPlan,
   PresenterPreset,
-  StyleCategory,
+  PresenterProfileRecord,
+  ReferenceVoiceAnalysisResult,
   StyleSpec,
 } from '../../types/creativeStudio';
 import { humanizeToken } from '../../utils/formatters';
@@ -83,6 +94,8 @@ export interface GenerateShortsModalConfig {
   scriptText?: string;
   deliveryStyle?: string;
   presenterId?: string;
+  presenterProfileId?: string;
+  voiceProfileId?: string;
   presenterLayout?: string;
   promptText?: string;
   presetId?: string;
@@ -179,8 +192,8 @@ const DURATION_PREFERENCES = [
 ];
 
 const MODE_TABS: Array<{ id: GenerateModalMode; label: string; sub: string; icon: React.FC<{ className?: string }> }> = [
-  { id: 'discovery', label: 'Discovery Batch', sub: '5–6+ ranked clips', icon: Scissors },
   { id: 'creative_style', label: '25 Creative Styles', sub: 'Music, FX & avatar', icon: Wand2 },
+  { id: 'discovery', label: 'Discovery Batch', sub: '5–6+ ranked clips', icon: Scissors },
   { id: 'custom_prompt', label: 'Custom Prompt', sub: 'Describe any edit', icon: Sparkles },
   { id: 'preset', label: 'Saved Presets', sub: 'Reuse recipes', icon: Bookmark },
 ];
@@ -195,7 +208,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   projectId,
   assetId,
   isVideoAnalyzed = true,
-  initialMode = 'discovery',
+  initialMode = 'creative_style',
 }) => {
   const [modalMode, setModalMode] = useState<GenerateModalMode>(initialMode);
 
@@ -233,8 +246,21 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [presets, setPresets] = useState<CreativePresetRecord[]>([]);
   const [musicTracks, setMusicTracks] = useState<MusicTrackRecord[]>([]);
   const [presenterPresets, setPresenterPresets] = useState<PresenterPreset[]>([]);
+  const [presenterProfiles, setPresenterProfiles] = useState<PresenterProfileRecord[]>([]);
+  const [selectedPresenterProfileId, setSelectedPresenterProfileId] = useState<string>('');
+  const [selectedVoiceProfileId, setSelectedVoiceProfileId] = useState<string>('');
+  const [photoConsent, setPhotoConsent] = useState<boolean>(false);
+  const [photoBusy, setPhotoBusy] = useState<boolean>(false);
+  const [voiceConsent, setVoiceConsent] = useState<boolean>(false);
+  const [voiceAuthNote, setVoiceAuthNote] = useState<string>('');
+  const [voiceBusy, setVoiceBusy] = useState<boolean>(false);
+  const [voiceAnalysis, setVoiceAnalysis] = useState<ReferenceVoiceAnalysisResult | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [categoryFilter, setCategoryFilter] = useState<'all' | StyleCategory>('all');
+  const [categoryFilter, setCategoryFilter] = useState<StyleFilterId>('all');
+  const [styleSearch, setStyleSearch] = useState<string>('');
+  const [infoStyleId, setInfoStyleId] = useState<string | null>(null);
   const [selectedStyleId, setSelectedStyleId] = useState<string>('multi_clip_storytelling');
   const [selectedModifiers, setSelectedModifiers] = useState<string[]>([]);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(false);
@@ -283,18 +309,20 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
     catalogInFlightRef.current = true;
     setCatalogLoading(true);
     Promise.all([
-      fetchCreativeStyles().catch(() => []),
-      fetchCreativePresets(projectId).catch(() => []),
-      projectId ? fetchProjectMusicTracks(projectId).catch(() => []) : Promise.resolve([]),
-      fetchPresenterPresets().catch(() => []),
+      Promise.resolve(fetchCreativeStyles()).catch(() => []),
+      Promise.resolve(fetchCreativePresets(projectId)).catch(() => []),
+      projectId ? Promise.resolve(fetchProjectMusicTracks(projectId)).catch(() => []) : Promise.resolve([]),
+      Promise.resolve(fetchPresenterPresets()).catch(() => []),
+      Promise.resolve(fetchPresenterProfiles(projectId)).catch(() => []),
     ])
-      .then(([styles, presetList, tracks, presenters]) => {
+      .then(([styles, presetList, tracks, presenters, savedProfiles]) => {
         catalogInFlightRef.current = false;
         if (!mountedRef.current) return;
-        setStylesCatalog(styles);
-        setPresets(presetList);
-        setMusicTracks(tracks);
-        setPresenterPresets(presenters);
+        setStylesCatalog(Array.isArray(styles) ? styles : []);
+        setPresets(Array.isArray(presetList) ? presetList : []);
+        setMusicTracks(Array.isArray(tracks) ? tracks : []);
+        setPresenterPresets(Array.isArray(presenters) ? presenters : []);
+        setPresenterProfiles(Array.isArray(savedProfiles) ? savedProfiles : []);
         catalogLoadedForProjectRef.current = normalizedProjectKey;
         setCatalogLoading(false);
       })
@@ -316,9 +344,13 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   }, [stylesCatalog, currentStyleSpec]);
 
   const filteredStyles = useMemo(() => {
-    if (categoryFilter === 'all') return stylesCatalog;
-    return stylesCatalog.filter((s) => s.category === categoryFilter);
-  }, [stylesCatalog, categoryFilter]);
+    return stylesCatalog.filter((s) => matchesStyleFilterAndQuery(s, categoryFilter, styleSearch));
+  }, [stylesCatalog, categoryFilter, styleSearch]);
+
+  const inspectedStyle = useMemo(
+    () => (infoStyleId ? stylesCatalog.find((s) => s.id === infoStyleId) || null : null),
+    [infoStyleId, stylesCatalog]
+  );
 
   if (!isOpen) return null;
 
@@ -468,6 +500,8 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       scriptText: scriptText.trim() || undefined,
       deliveryStyle,
       presenterId,
+      presenterProfileId: selectedPresenterProfileId || undefined,
+      voiceProfileId: selectedVoiceProfileId || undefined,
       presenterLayout,
       promptText: modalMode === 'custom_prompt' ? promptText.trim() : undefined,
       autoRender,
@@ -985,6 +1019,29 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                 </div>
               ) : (
                 <>
+                  {/* Search Styles & Keywords */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={styleSearch}
+                      onChange={(e) => setStyleSearch(e.target.value)}
+                      placeholder="Search styles or keywords: montage, phonk, AMV, velocity, fight, sad, love, avatar..."
+                      className="w-full h-9 pl-9 pr-8 rounded-lg bg-canvas border border-border text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-indigo-500"
+                      data-testid="modal-style-search"
+                    />
+                    {styleSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setStyleSearch('')}
+                        aria-label="Clear style search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-3">
                     {CATEGORY_TABS.map((cat) => (
                       <button
@@ -993,7 +1050,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                         onClick={() => setCategoryFilter(cat.id)}
                         className={`h-7 px-2.5 rounded-lg text-xs border transition-colors ${
                           categoryFilter === cat.id
-                            ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200 font-medium'
                             : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
                         }`}
                       >
@@ -1002,35 +1059,149 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                    {filteredStyles.map((spec) => {
-                      const active = spec.id === selectedStyleId;
-                      return (
-                        <button
-                          key={spec.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedStyleId(spec.id);
-                            setSelectedModifiers([]);
-                          }}
-                          className={`p-3 rounded-xl border text-left transition-colors space-y-1.5 ${
-                            active
-                              ? 'bg-indigo-500/15 border-indigo-500/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                              : 'bg-canvas border-border hover:bg-surface-hover hover:border-border-focus/60'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5 text-xs font-semibold text-text-primary truncate">
-                              <span className={`w-2 h-2 rounded-full shrink-0 ${CATEGORY_DOT_COLORS[spec.category] || 'bg-indigo-400'}`} />
-                              <span className="truncate">{spec.name}</span>
-                            </span>
-                            <span className="text-[10px] font-mono text-text-muted shrink-0">#{spec.number}</span>
+                  {filteredStyles.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-text-muted bg-canvas rounded-xl border border-border space-y-2">
+                      <p>No styles matched "{styleSearch}".</p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setPromptText(styleSearch.trim());
+                          setModalMode('custom_prompt');
+                        }}
+                      >
+                        Use as Custom Prompt
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                      {filteredStyles.map((spec) => {
+                        const active = spec.id === selectedStyleId;
+                        const info = STYLE_CREATOR_GUIDE[spec.id];
+                        return (
+                          <div
+                            key={spec.id}
+                            className={`relative p-3 rounded-xl border text-left transition-colors space-y-1.5 ${
+                              active
+                                ? 'bg-indigo-500/15 border-indigo-500/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                                : 'bg-canvas border-border hover:bg-surface-hover hover:border-border-focus/60'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedStyleId(spec.id);
+                                setSelectedModifiers([]);
+                              }}
+                              className="w-full text-left space-y-1.5 pr-6"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex items-center gap-1.5 text-xs font-semibold text-text-primary truncate">
+                                  <span className={`w-2 h-2 rounded-full shrink-0 ${CATEGORY_DOT_COLORS[spec.category] || 'bg-indigo-400'}`} />
+                                  <span className="truncate">{spec.name}</span>
+                                </span>
+                              </div>
+                              {info?.shortTag && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-hover border border-border text-[10px] font-mono text-indigo-300">
+                                  {info.shortTag}
+                                </span>
+                              )}
+                              <p className="text-[11px] text-text-secondary line-clamp-2">{spec.description}</p>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInfoStyleId((prev) => (prev === spec.id ? null : spec.id));
+                              }}
+                              aria-label={`Details for ${spec.name}`}
+                              title={`View details, keywords & prompt for ${spec.name}`}
+                              data-testid={`style-info-btn-${spec.id}`}
+                              className={`absolute top-2.5 right-2.5 p-1 rounded-md border transition-colors ${
+                                infoStyleId === spec.id
+                                  ? 'bg-indigo-500/25 border-indigo-400/60 text-indigo-200'
+                                  : 'bg-surface border-border text-text-muted hover:text-text-primary hover:border-indigo-500/50'
+                              }`}
+                            >
+                              <Info className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          <p className="text-[11px] text-text-secondary line-clamp-2">{spec.description}</p>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {inspectedStyle && (() => {
+                    const info = STYLE_CREATOR_GUIDE[inspectedStyle.id];
+                    return (
+                      <div
+                        className="p-3.5 rounded-xl bg-canvas border border-indigo-500/40 space-y-2 text-xs"
+                        data-testid="style-info-drawer"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-text-primary">
+                                #{inspectedStyle.number} {inspectedStyle.name}
+                              </span>
+                              <Badge variant="info">{info?.editType || 'Multi-clip edit'}</Badge>
+                              {inspectedStyle.requires_music && <Badge variant="default">Uses Music</Badge>}
+                              {inspectedStyle.requires_tts && <Badge variant="default">AI Voiceover</Badge>}
+                              {inspectedStyle.requires_avatar && <Badge variant="default">Corner Avatar</Badge>}
+                            </div>
+                            <p className="text-[11px] text-text-secondary">{inspectedStyle.description}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setInfoStyleId(null)}
+                            aria-label="Close style details"
+                            className="p-1 rounded text-text-muted hover:text-text-primary"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {info && (
+                          <>
+                            <p className="text-[11px] text-text-secondary">
+                              <span className="font-medium text-text-primary">Best for:</span> {info.bestFor}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] text-text-muted">Prompt keywords:</span>
+                              {info.keywords.map((kw) => (
+                                <button
+                                  key={kw}
+                                  type="button"
+                                  onClick={() => setStyleSearch(kw)}
+                                  className="px-2 py-0.5 rounded-md bg-surface border border-border text-[10px] font-mono text-indigo-300 hover:border-indigo-400"
+                                >
+                                  {kw}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border">
+                              <span className="text-[11px] text-text-muted truncate flex-1">
+                                Sample: <span className="text-text-secondary">"{info.samplePrompt}"</span>
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                  setPromptText(info.samplePrompt);
+                                  setModalMode('custom_prompt');
+                                  setInfoStyleId(null);
+                                }}
+                              >
+                                Try Sample Prompt
+                              </Button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {modifierSpecs.length > 0 && (
                     <div className="space-y-1.5 pt-2 border-t border-border">
@@ -1056,6 +1227,368 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                             </button>
                           );
                         })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Conditional Auto-Show Card: #14 AI Avatar Presenter / Face Commentary */}
+                  {currentStyleSpec?.requires_avatar && (
+                    <div
+                      className="p-4 rounded-xl bg-canvas border border-indigo-500/45 space-y-3 text-xs"
+                      data-testid="conditional-avatar-card"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="w-7 h-7 rounded-lg bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300 shrink-0">
+                            <User className="w-3.5 h-3.5" />
+                          </div>
+                          <div>
+                            <h4 className="font-semibold text-text-primary">
+                              Avatar Presenter &amp; Face Commentary Setup
+                            </h4>
+                            <p className="text-[11px] text-text-secondary">
+                              Locked corner presenter identity &amp; commentary controls (shown only for this style).
+                            </p>
+                          </div>
+                        </div>
+                        <Badge variant="info">Identity Locked</Badge>
+                      </div>
+
+                      {/* Presenter Source Tiers (Live CPU Photo Rig & Locked Profile Selector) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="p-2.5 rounded-lg bg-indigo-500/15 border border-indigo-500/50 space-y-0.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-medium text-text-primary">Built-in 2D Host</span>
+                            <span className="text-[10px] font-mono text-emerald-300">Ready</span>
+                          </div>
+                          <p className="text-[10px] text-text-secondary">Local CPU lip-sync (Alex / Maya / Nova)</p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/35 space-y-0.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-medium text-text-primary">My Face Photo</span>
+                            <span className="text-[10px] font-mono text-emerald-300">CPU Ready</span>
+                          </div>
+                          <p className="text-[10px] text-text-secondary">Exact SHA-256 locked photo rig</p>
+                        </div>
+                        <div
+                          className="p-2.5 rounded-lg bg-surface border border-border opacity-75 space-y-0.5"
+                          title="Requires NVIDIA GPU (>=8 GB VRAM) or BYO Cloud API"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-medium text-text-secondary">AI Motion / Clone</span>
+                            <span className="text-[10px] font-mono text-text-muted">GPU / API</span>
+                          </div>
+                          <p className="text-[10px] text-text-muted">Optional slot — off by default</p>
+                        </div>
+                      </div>
+
+                      {/* Locked Custom Presenter Profile Picker + Upload Exact Photo */}
+                      <div className="p-2.5 rounded-lg bg-surface border border-border space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-[11px] text-text-secondary cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={photoConsent}
+                              onChange={(e) => setPhotoConsent(e.target.checked)}
+                              className="accent-indigo-500"
+                            />
+                            <span>I confirm permission to use this face photo</span>
+                          </label>
+                          <input
+                            ref={photoInputRef}
+                            type="file"
+                            accept=".png,.jpg,.jpeg,.webp"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              if (!photoConsent) {
+                                setInlineError('Confirm photo permission before uploading a face photo.');
+                                return;
+                              }
+                              setPhotoBusy(true);
+                              setInlineError(null);
+                              try {
+                                const created = await createPresenterProfile({
+                                  project_id: projectId || null,
+                                  name: file.name.replace(/\.[^.]+$/, '') || 'Custom Presenter',
+                                  source_type: 'reference_photo',
+                                  provider_id: 'cpu_photo_rig',
+                                  default_layout: presenterLayout,
+                                  linked_voice_profile_id: selectedVoiceProfileId || null,
+                                  consent_confirmed: true,
+                                });
+                                const uploaded = await uploadPresenterReferenceImage(created.id, file, true);
+                                setPresenterProfiles((prev) => [uploaded.profile, ...prev]);
+                                setSelectedPresenterProfileId(uploaded.profile.id);
+                                setInlineNotice(
+                                  `Locked exact face photo '${uploaded.profile.name}' (SHA-256 ${uploaded.profile.reference_image_sha256?.slice(0, 8)}).`
+                                );
+                              } catch (err: any) {
+                                setInlineError(err?.message || 'Face photo upload failed.');
+                              } finally {
+                                setPhotoBusy(false);
+                              }
+                            }}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={photoBusy}
+                            onClick={() => photoInputRef.current?.click()}
+                          >
+                            {photoBusy ? 'Locking photo...' : 'Upload Face Photo'}
+                          </Button>
+                        </div>
+
+                        {presenterProfiles.length > 0 && (
+                          <label className="space-y-1 block">
+                            <span className="text-text-secondary block">Locked presenter profile</span>
+                            <select
+                              value={selectedPresenterProfileId}
+                              onChange={(e) => setSelectedPresenterProfileId(e.target.value)}
+                              className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                              data-testid="conditional-profile-select"
+                            >
+                              <option value="">Use Built-in 2D Host below</option>
+                              {presenterProfiles.map((pr) => (
+                                <option key={pr.id} value={pr.id}>
+                                  {pr.name} ({pr.provider_id === 'cpu_photo_rig' ? 'Exact Photo' : '2D Host'})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Presenter host</span>
+                          <select
+                            value={presenterId}
+                            onChange={(e) => setPresenterId(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                            data-testid="conditional-presenter-select"
+                          >
+                            {presenterPresets.length > 0 ? (
+                              presenterPresets.map((ap) => (
+                                <option key={ap.presenter_id} value={ap.presenter_id}>
+                                  {ap.role ? `${ap.name} (${ap.role})` : ap.name}
+                                </option>
+                              ))
+                            ) : (
+                              <>
+                                <option value="alex_studio">Alex (Studio Host)</option>
+                                <option value="maya_creator">Maya (Tech &amp; Explainer)</option>
+                                <option value="nova_cyber">Nova (Synthetic Stylized)</option>
+                              </>
+                            )}
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Corner / frame layout</span>
+                          <select
+                            value={presenterLayout}
+                            onChange={(e) => setPresenterLayout(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                            data-testid="conditional-layout-select"
+                          >
+                            <option value="pip_br">PiP bottom-right</option>
+                            <option value="pip_bl">PiP bottom-left</option>
+                            <option value="side_by_side">Side by side</option>
+                            <option value="fullscreen_intro">Fullscreen intro</option>
+                            <option value="fullscreen">Fullscreen presenter</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Voice delivery</span>
+                          <select
+                            value={deliveryStyle}
+                            onChange={(e) => setDeliveryStyle(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="storytelling">Storytelling</option>
+                            <option value="dramatic">Dramatic</option>
+                            <option value="conversational">Conversational</option>
+                            <option value="explanatory">Explanatory</option>
+                            <option value="hype">Energetic</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <label className="space-y-1 sm:col-span-2">
+                          <span className="text-text-secondary block">Commentary script</span>
+                          <textarea
+                            rows={2}
+                            value={scriptText}
+                            onChange={(e) => setScriptText(e.target.value)}
+                            placeholder="Leave blank to auto-generate commentary script from analyzed scenes..."
+                            className="w-full rounded-lg bg-surface border border-border p-2 text-xs text-text-primary resize-none"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Background music</span>
+                          <select
+                            value={selectedMusicId}
+                            onChange={(e) => setSelectedMusicId(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="">None (use video audio)</option>
+                            {musicTracks.map((tr) => (
+                              <option key={tr.id} value={tr.id}>
+                                {tr.title}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Conditional Auto-Show Card: #13 AI Voice Commentary */}
+                  {currentStyleSpec?.requires_tts && !currentStyleSpec?.requires_avatar && (
+                    <div
+                      className="p-4 rounded-xl bg-canvas border border-sky-500/40 space-y-3 text-xs"
+                      data-testid="conditional-voice-card"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-500/35 flex items-center justify-center text-sky-300 shrink-0">
+                            <Mic className="w-3.5 h-3.5" />
+                          </div>
+                          <div>
+                            <h4 className="font-semibold text-text-primary">
+                              AI Voice &amp; Script Commentary Setup
+                            </h4>
+                            <p className="text-[11px] text-text-secondary">
+                              Local offline narration with automatic music ducking (shown only for voice styles).
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-mono text-emerald-300 px-2 py-0.5 rounded bg-surface border border-emerald-500/30">
+                          Acoustic Auto-Match Ready
+                        </span>
+                      </div>
+
+                      {/* Optional Reference Voice Upload & Acoustic Auto-Match */}
+                      <div className="p-2.5 rounded-lg bg-surface border border-border space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-[11px] text-text-secondary cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={voiceConsent}
+                              onChange={(e) => setVoiceConsent(e.target.checked)}
+                              className="accent-sky-500"
+                            />
+                            <span>Authorized reference voice clip (5–30s)</span>
+                          </label>
+                          <input
+                            ref={voiceInputRef}
+                            type="file"
+                            accept=".wav,.mp3,.m4a,.flac,.ogg,.aac"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file || !projectId) return;
+                              if (!voiceConsent) {
+                                setInlineError('Confirm voice authorization before uploading a reference voice.');
+                                return;
+                              }
+                              setVoiceBusy(true);
+                              setInlineError(null);
+                              try {
+                                const res = await analyzeReferenceVoice({
+                                  projectId,
+                                  file,
+                                  saveProfile: true,
+                                  name: file.name.replace(/\.[^.]+$/, '') || 'Reference Voice',
+                                  ownerAuthorized: true,
+                                  authorizationNote: voiceAuthNote.trim() || 'Confirmed in ZEZEdit modal',
+                                });
+                                setVoiceAnalysis(res);
+                                if (res.voice_profile_id) setSelectedVoiceProfileId(res.voice_profile_id);
+                                setDeliveryStyle(res.recommended_delivery_style);
+                                setInlineNotice(
+                                  `Matched voice tone: ${res.pitch_band} pitch (${res.estimated_pitch_hz ?? 'n/a'} Hz), ${res.estimated_pace_tier} pace.`
+                                );
+                              } catch (err: any) {
+                                setInlineError(err?.message || 'Reference voice analysis failed.');
+                              } finally {
+                                setVoiceBusy(false);
+                              }
+                            }}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={voiceBusy || !projectId}
+                            onClick={() => voiceInputRef.current?.click()}
+                          >
+                            {voiceBusy ? 'Analyzing...' : 'Upload Ref Voice'}
+                          </Button>
+                        </div>
+                        {voiceConsent && (
+                          <input
+                            type="text"
+                            value={voiceAuthNote}
+                            onChange={(e) => setVoiceAuthNote(e.target.value)}
+                            placeholder="Authorization note (e.g., My own voice sample)"
+                            className="w-full h-7 rounded bg-canvas border border-border px-2 text-[11px] text-text-primary"
+                          />
+                        )}
+                        {voiceAnalysis && (
+                          <p className="text-[11px] font-mono text-sky-300">
+                            Pitch: {voiceAnalysis.estimated_pitch_hz ?? '—'} Hz ({voiceAnalysis.pitch_band}) · Pace: {voiceAnalysis.estimated_pace_tier} · Rate: {voiceAnalysis.recommended_speaking_rate}x
+                          </p>
+                        )}
+                      </div>
+
+                      <label className="space-y-1 block">
+                        <span className="text-text-secondary block">Narration script</span>
+                        <textarea
+                          rows={2}
+                          value={scriptText}
+                          onChange={(e) => setScriptText(e.target.value)}
+                          placeholder="Leave blank to auto-generate script from analyzed scenes..."
+                          className="w-full rounded-lg bg-surface border border-border p-2 text-xs text-text-primary resize-none"
+                        />
+                      </label>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Voice delivery</span>
+                          <select
+                            value={deliveryStyle}
+                            onChange={(e) => setDeliveryStyle(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="storytelling">Storytelling</option>
+                            <option value="dramatic">Dramatic</option>
+                            <option value="conversational">Conversational</option>
+                            <option value="explanatory">Explanatory</option>
+                            <option value="hype">Energetic</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Background music</span>
+                          <select
+                            value={selectedMusicId}
+                            onChange={(e) => setSelectedMusicId(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="">None (use video audio)</option>
+                            {musicTracks.map((tr) => (
+                              <option key={tr.id} value={tr.id}>
+                                {tr.title}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                       </div>
                     </div>
                   )}
@@ -1365,8 +1898,12 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                 </button>
               </div>
 
-              {/* Optional Collapsible Music, Narration & Presenter */}
-              {modalMode !== 'preset' && (
+              {/* Optional Collapsible Background Music (for non-voice/avatar styles) */}
+              {modalMode !== 'preset' &&
+                !(
+                  modalMode === 'creative_style' &&
+                  (currentStyleSpec?.requires_avatar || currentStyleSpec?.requires_tts)
+                ) && (
                 <div className="border border-border rounded-xl overflow-hidden bg-canvas">
                   <button
                     type="button"
@@ -1375,8 +1912,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <Music className="w-3.5 h-3.5 text-emerald-400" />
-                      <Mic className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Optional Music Track, Narration &amp; Avatar Presenter</span>
+                      <span>Optional Background Music{modalMode === 'custom_prompt' ? ' & Narration' : ''}</span>
                     </span>
                     {showStudioExtras ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
@@ -1398,65 +1934,34 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                         </select>
                       </label>
 
-                      <label className="space-y-1 block">
-                        <span className="text-text-secondary block">Optional narration script</span>
-                        <textarea
-                          rows={2}
-                          value={scriptText}
-                          onChange={(e) => setScriptText(e.target.value)}
-                          placeholder="Leave blank to auto-generate script from analyzed scenes..."
-                          className="w-full rounded-lg bg-canvas border border-border p-2 text-xs text-text-primary resize-none"
-                        />
-                      </label>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <label className="space-y-1">
-                          <span className="text-text-secondary block">Delivery</span>
-                          <select
-                            value={deliveryStyle}
-                            onChange={(e) => setDeliveryStyle(e.target.value)}
-                            className="w-full h-8 rounded-lg bg-canvas border border-border px-2 text-xs text-text-primary"
-                          >
-                            <option value="storytelling">Storytelling</option>
-                            <option value="dramatic">Dramatic</option>
-                            <option value="conversational">Conversational</option>
-                            <option value="explanatory">Explanatory</option>
-                            <option value="hype">Energetic</option>
-                          </select>
-                        </label>
-                        {currentStyleSpec?.requires_avatar && (
-                          <>
-                            <label className="space-y-1">
-                              <span className="text-text-secondary block">Presenter preset</span>
-                              <select
-                                value={presenterId}
-                                onChange={(e) => setPresenterId(e.target.value)}
-                                className="w-full h-8 rounded-lg bg-canvas border border-border px-2 text-xs text-text-primary"
-                              >
-                                {presenterPresets.map((ap) => (
-                                  <option key={ap.presenter_id} value={ap.presenter_id}>
-                                    {ap.role ? `${ap.name} (${ap.role})` : ap.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="space-y-1">
-                              <span className="text-text-secondary block">Presenter layout</span>
-                              <select
-                                value={presenterLayout}
-                                onChange={(e) => setPresenterLayout(e.target.value)}
-                                className="w-full h-8 rounded-lg bg-canvas border border-border px-2 text-xs text-text-primary"
-                              >
-                                <option value="pip_br">PiP bottom-right</option>
-                                <option value="pip_bl">PiP bottom-left</option>
-                                <option value="side_by_side">Side by side</option>
-                                <option value="fullscreen_intro">Fullscreen intro</option>
-                                <option value="fullscreen">Fullscreen presenter</option>
-                              </select>
-                            </label>
-                          </>
-                        )}
-                      </div>
+                      {modalMode === 'custom_prompt' && (
+                        <>
+                          <label className="space-y-1 block">
+                            <span className="text-text-secondary block">Optional narration script</span>
+                            <textarea
+                              rows={2}
+                              value={scriptText}
+                              onChange={(e) => setScriptText(e.target.value)}
+                              placeholder="Leave blank to auto-generate script from analyzed scenes..."
+                              className="w-full rounded-lg bg-canvas border border-border p-2 text-xs text-text-primary resize-none"
+                            />
+                          </label>
+                          <label className="space-y-1 block max-w-xs">
+                            <span className="text-text-secondary block">Delivery</span>
+                            <select
+                              value={deliveryStyle}
+                              onChange={(e) => setDeliveryStyle(e.target.value)}
+                              className="w-full h-8 rounded-lg bg-canvas border border-border px-2 text-xs text-text-primary"
+                            >
+                              <option value="storytelling">Storytelling</option>
+                              <option value="dramatic">Dramatic</option>
+                              <option value="conversational">Conversational</option>
+                              <option value="explanatory">Explanatory</option>
+                              <option value="hype">Energetic</option>
+                            </select>
+                          </label>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>

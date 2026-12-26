@@ -57,6 +57,8 @@ import {
   HIGHLIGHT_CATEGORIES,
   MOOD_PRESETS,
   CANVAS_PRESETS,
+  StyleFilterId,
+  matchesStyleFilterAndQuery,
   fmtSecondsTenths as fmtTime,
   buildCssColorFilter,
 } from '../../constants/creativeStyles';
@@ -70,7 +72,6 @@ import {
   MusicTrackRecord,
   ParsedPromptPlan,
   PresenterPreset,
-  StyleCategory,
   StyleSpec,
   TtsProviderInfo,
 } from '../../types/creativeStudio';
@@ -120,7 +121,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   }, [selectedProjectId, projects]);
 
   const [studioTab, setStudioTab] = useState<StudioTab>('styles');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | StyleCategory>('all');
+  const [categoryFilter, setCategoryFilter] = useState<StyleFilterId>('all');
   const [stylesCatalog, setStylesCatalog] = useState<StyleSpec[]>([]);
   const [selectedStyleId, setSelectedStyleId] = useState<string>(() => {
     try {
@@ -384,8 +385,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   }, [stylesCatalog, currentStyleSpec]);
 
   const filteredStyles = useMemo(() => {
-    if (categoryFilter === 'all') return stylesCatalog;
-    return stylesCatalog.filter((s) => s.category === categoryFilter);
+    return stylesCatalog.filter((s) => matchesStyleFilterAndQuery(s, categoryFilter, ''));
   }, [stylesCatalog, categoryFilter]);
 
   const activePlan = activeResponse?.plan || null;
@@ -1277,18 +1277,40 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                     )}
                   </div>
 
-                  {/* Style 13 / 14 AI Voice & Presenter Controls */}
+                  {/* Style 13 / 14 Conditional AI Voice & Avatar Presenter Setup Card */}
                   {(currentStyleSpec.requires_tts || currentStyleSpec.requires_avatar) && (
-                    <div className="p-3 rounded-lg bg-canvas border border-border space-y-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-text-primary flex items-center gap-1.5">
-                          <Mic className="w-3.5 h-3.5 text-text-muted" />
-                          Narration & synthetic presenter
+                    <div
+                      className={`p-3.5 rounded-xl bg-canvas border space-y-2.5 ${
+                        currentStyleSpec.requires_avatar
+                          ? 'border-indigo-500/45'
+                          : 'border-sky-500/40'
+                      }`}
+                      data-testid={
+                        currentStyleSpec.requires_avatar
+                          ? 'studio-conditional-avatar-card'
+                          : 'studio-conditional-voice-card'
+                      }
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-text-primary flex items-center gap-1.5">
+                          {currentStyleSpec.requires_avatar ? (
+                            <User className="w-3.5 h-3.5 text-indigo-400" />
+                          ) : (
+                            <Mic className="w-3.5 h-3.5 text-sky-400" />
+                          )}
+                          {currentStyleSpec.requires_avatar
+                            ? 'Avatar Presenter & Face Commentary Setup'
+                            : 'AI Voice & Script Commentary Setup'}
                         </span>
-                        <span className="text-[11px] font-mono text-text-muted">
-                          {ttsProviders.filter((p) => p.availability_status === 'available_verified').length}{' '}
-                          ready engine(s)
-                        </span>
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                          <span className="text-emerald-300">
+                            {ttsProviders.filter((p) => p.availability_status === 'available_verified').length}{' '}
+                            ready engine(s)
+                          </span>
+                          <span className="text-text-muted px-1.5 py-0.5 rounded bg-surface border border-border">
+                            {currentStyleSpec.requires_avatar ? 'Custom Face/Voice: ZE-13.2–4' : 'Ref Voice: ZE-13.4'}
+                          </span>
+                        </div>
                       </div>
 
                       <textarea

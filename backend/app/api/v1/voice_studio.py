@@ -2,15 +2,35 @@
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 
 from app.core.config import Settings, get_settings
 from app.core.errors import NotFoundError, ValidationError
 from app.core.storage import StorageLayout
+from app.voice_studio.avatar_generator import (
+    AvatarGeneratorService,
+    AvatarProviderCapability,
+    GeneratePackRequest,
+    GeneratePackResponse,
+)
 from app.voice_studio.avatar_presenter import (
     AvatarPresenterService,
     PresenterRenderRequest,
     PresenterRenderResponse,
+)
+from app.voice_studio.presenter_profiles import (
+    PresenterProfileCreateRequest,
+    PresenterProfileResponse,
+    PresenterProfileService,
+    PresenterProfileUpdateRequest,
+    PresenterProfileUploadResponse,
+)
+from app.voice_studio.reference_voice import (
+    AutoMatchVoiceRequest,
+    AutoMatchVoiceResponse,
+    ReferenceVoiceAnalysisResult,
+    ReferenceVoiceService,
 )
 from app.voice_studio.schemas import (
     AudioInspectionRequest,
@@ -60,6 +80,30 @@ def get_presenter_service(request: Request) -> AvatarPresenterService:
     return AvatarPresenterService(settings=settings, db_path=layout.db_file)
 
 
+def get_presenter_profile_service(request: Request) -> PresenterProfileService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    return PresenterProfileService(settings=settings, db_path=layout.db_file)
+
+
+def get_avatar_generator_service(request: Request) -> AvatarGeneratorService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    return AvatarGeneratorService(settings=settings, db_path=layout.db_file)
+
+
+def get_reference_voice_service(request: Request) -> ReferenceVoiceService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    return ReferenceVoiceService(settings=settings, db_path=layout.db_file)
+
+
 @router.get("/providers", response_model=List[VoiceProviderInfo])
 def list_voice_providers(service: VoiceStudioService = Depends(get_voice_studio_service)):
     return service.list_providers()
@@ -80,6 +124,62 @@ def create_voice_profile(
 ):
     try:
         return service.create_voice_profile(req)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/profiles/analyze-reference", response_model=ReferenceVoiceAnalysisResult)
+async def analyze_reference_voice(
+    project_id: str = Form(...),
+    file: UploadFile = File(...),
+    save_profile: bool = Form(default=False),
+    name: Optional[str] = Form(default=None),
+    speaker_label: str = Form(default="speaker_0"),
+    owner_authorized: bool = Form(default=False),
+    authorization_note: str = Form(default=""),
+    ref_service: ReferenceVoiceService = Depends(get_reference_voice_service),
+):
+    """Analyze a 5–30s reference audio clip locally on CPU and optionally register a voice profile."""
+    content = await file.read()
+    try:
+        return ref_service.analyze_and_optionally_register(
+            project_id=project_id,
+            content=content,
+            filename=file.filename or "reference.wav",
+            save_profile=save_profile,
+            name=name,
+            speaker_label=speaker_label,
+            owner_authorized=owner_authorized,
+            authorization_note=authorization_note,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/profiles/{voice_profile_id}/analysis", response_model=ReferenceVoiceAnalysisResult)
+def get_voice_profile_analysis(
+    voice_profile_id: str,
+    ref_service: ReferenceVoiceService = Depends(get_reference_voice_service),
+):
+    try:
+        return ref_service.get_profile_analysis(voice_profile_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/tts/auto-match", response_model=AutoMatchVoiceResponse)
+def auto_match_tts_voice(
+    req: AutoMatchVoiceRequest,
+    ref_service: ReferenceVoiceService = Depends(get_reference_voice_service),
+    tts: TtsVoiceService = Depends(get_tts_service),
+):
+    """Auto-match a verified local TTS voice, delivery tone, and rate to a presenter or reference voice."""
+    try:
+        return ref_service.auto_match_tts_voice(req, tts_service=tts)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValidationError as exc:
@@ -182,6 +282,14 @@ def synthesize_tts_audio(
     return tts.synthesize(req)
 
 
+@router.get("/presenter/providers", response_model=List[AvatarProviderCapability])
+def list_avatar_providers(
+    generator: AvatarGeneratorService = Depends(get_avatar_generator_service),
+):
+    """Report honest hardware/API availability for every avatar presenter provider."""
+    return generator.list_providers()
+
+
 @router.get("/presenter/presets")
 def list_presenter_presets(presenter: AvatarPresenterService = Depends(get_presenter_service)):
     """List built-in clearly synthetic 2D virtual presenter presets."""
@@ -195,3 +303,133 @@ def render_virtual_presenter(
 ):
     """Render an optional lip-synced synthetic 2D presenter MP4 synced to narration WAV."""
     return presenter.render_presenter(req)
+
+
+# --- Persistent Custom Presenter Profiles (ZE-13.2) ---
+
+
+@router.get("/presenters", response_model=List[PresenterProfileResponse])
+def list_presenter_profiles(
+    project_id: Optional[str] = Query(default=None),
+    service: PresenterProfileService = Depends(get_presenter_profile_service),
+):
+    """List reusable global and project-scoped presenter profiles."""
+    return service.list_profiles(project_id=project_id)
+
+
+@router.post("/presenters", response_model=PresenterProfileResponse, status_code=201)
+def create_presenter_profile(
+    req: PresenterProfileCreateRequest,
+    service: PresenterProfileService = Depends(get_presenter_profile_service),
+):
+    """Create a locked custom presenter identity profile."""
+    try:
+        return service.create_profile(req)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/presenters/{profile_id}", response_model=PresenterProfileResponse)
+def get_presenter_profile(
+    profile_id: str,
+    service: PresenterProfileService = Depends(get_presenter_profile_service),
+):
+    try:
+        return service.get_profile(profile_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.patch("/presenters/{profile_id}", response_model=PresenterProfileResponse)
+def update_presenter_profile(
+    profile_id: str,
+    req: PresenterProfileUpdateRequest,
+    service: PresenterProfileService = Depends(get_presenter_profile_service),
+):
+    try:
+        return service.update_profile(profile_id, req)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.delete("/presenters/{profile_id}")
+def delete_presenter_profile(
+    profile_id: str,
+    service: PresenterProfileService = Depends(get_presenter_profile_service),
+):
+    try:
+        return service.delete_profile(profile_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/presenters/{profile_id}/reference-image", response_model=PresenterProfileUploadResponse)
+async def upload_presenter_reference_image(
+    profile_id: str,
+    file: UploadFile = File(...),
+    consent_confirmed: bool = Form(default=False),
+    service: PresenterProfileService = Depends(get_presenter_profile_service),
+):
+    """Upload and validate an exact master reference photo with SHA-256 identity lock."""
+    content = await file.read()
+    try:
+        return service.upload_reference_image(
+            profile_id=profile_id,
+            content=content,
+            filename=file.filename or "reference.png",
+            consent_confirmed=consent_confirmed,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/presenters/{profile_id}/reference-image")
+def get_presenter_reference_image(
+    profile_id: str,
+    service: PresenterProfileService = Depends(get_presenter_profile_service),
+):
+    """Serve the locked master reference photo stored inside managed storage."""
+    try:
+        path = service.resolve_reference_image_path(profile_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return FileResponse(str(path))
+
+
+@router.post("/presenters/{profile_id}/generate-pack", response_model=GeneratePackResponse)
+def generate_presenter_expression_pack(
+    profile_id: str,
+    req: GeneratePackRequest = Body(default_factory=GeneratePackRequest),
+    generator: AvatarGeneratorService = Depends(get_avatar_generator_service),
+):
+    """Generate an identity-locked multi-expression card pack using a ready provider."""
+    try:
+        return generator.generate_expression_pack(profile_id=profile_id, req=req)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/presenters/{profile_id}/pack/{mood}")
+def get_presenter_expression_image(
+    profile_id: str,
+    mood: str,
+    generator: AvatarGeneratorService = Depends(get_avatar_generator_service),
+):
+    """Serve one generated expression card PNG from managed presenter storage."""
+    try:
+        path = generator.resolve_pack_image_path(profile_id=profile_id, mood=mood)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return FileResponse(str(path))

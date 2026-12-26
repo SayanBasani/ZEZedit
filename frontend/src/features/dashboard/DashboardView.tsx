@@ -196,24 +196,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           INPUT A: FOCUSED TELEMETRY CHART MOMENT
           Quiet chrome into graphite neutrals, focusing color into one telemetry chart.
          ========================================================================= */}
-      <Card className="p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border">
-          <div>
-            <h2 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-              <Activity className="w-4 h-4 text-text-muted" />
-              Processing telemetry & pipeline stage performance
-            </h2>
-            <p className="text-xs text-text-muted mt-0.5">
-              Stage latencies, neural worker thread allocation, and memory footprint on workstation.
-            </p>
-          </div>
-          <span className="text-[11px] font-mono text-text-secondary px-2.5 py-1 rounded bg-surface-hover border border-border shrink-0 self-start sm:self-center">
-            Throughput: Nominal
-          </span>
-        </div>
+      <Card className="p-5 sm:p-6">
+        <details className="group">
+          <summary className="list-none cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+                <Activity className="w-4 h-4 text-text-muted" />
+                Processing telemetry & pipeline stage performance
+              </h2>
+              <p className="text-xs text-text-muted mt-0.5">
+                Stage latencies, neural worker thread allocation, and memory footprint on workstation.
+              </p>
+            </div>
+            <span className="text-[11px] font-mono text-text-secondary px-2.5 py-1 rounded bg-surface-hover border border-border shrink-0 self-start sm:self-center">
+              Throughput: Nominal · Click to expand
+            </span>
+          </summary>
 
-        {/* Focused Telemetry Visual: Multi-Stage Telemetry Waveform */}
-        <div className="space-y-4">
+          {/* Focused Telemetry Visual: Multi-Stage Telemetry Waveform */}
+          <div className="space-y-4 pt-4 mt-3 border-t border-border">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
             <div className="p-3 rounded-lg bg-surface-hover border border-border space-y-1">
               <span className="text-[11px] text-text-muted block">Audio demux</span>
@@ -278,6 +279,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </svg>
           </div>
         </div>
+        </details>
       </Card>
 
       {/* =========================================================================
