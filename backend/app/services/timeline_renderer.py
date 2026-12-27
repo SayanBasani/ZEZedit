@@ -143,6 +143,28 @@ class TimelineRenderer:
             ffmpeg_path=self.settings.ffmpeg_path,
         )
 
+    def _resolve_primary_video_media_id(
+        self,
+        timeline: TimelineRecord,
+        fallback_ids: set[str],
+    ) -> Optional[str]:
+        """Resolve the primary source video media_asset_id (never a BGM/SFX/sticker asset)."""
+        try:
+            with sqlite_session(self.db_path) as conn:
+                row = conn.execute(
+                    "SELECT media_asset_id FROM creative_editing_plans WHERE timeline_id = ? ORDER BY updated_at DESC LIMIT 1",
+                    (timeline.id,),
+                ).fetchone()
+                if row and row[0]:
+                    return str(row[0])
+        except Exception:
+            pass
+        for tr in sorted(timeline.tracks, key=lambda t: t.track_order):
+            for cl in sorted(tr.clips, key=lambda c: c.timeline_start):
+                if cl.clip_type == ClipType.VIDEO and cl.source_media_id:
+                    return cl.source_media_id
+        return sorted(fallback_ids)[0] if fallback_ids else None
+
     def submit_timeline_render(
         self,
         project_id: str,
@@ -193,10 +215,12 @@ class TimelineRenderer:
         if not preset:
             preset = STANDARD_EXPORT_PRESETS["shorts_reels_9_16"]
 
+        primary_media_id = self._resolve_primary_video_media_id(timeline, referenced_media_ids)
+
         job_rec = self.jobs.create_job(
             job_type="timeline_render",
             project_id=project_id,
-            media_asset_id=next(iter(referenced_media_ids), None),
+            media_asset_id=primary_media_id,
             input_config={
                 "timeline_id": timeline_id,
                 "preset_id": preset.preset_id,
@@ -307,6 +331,12 @@ class TimelineRenderer:
                     )
 
                 self.jobs.transition_job_state(job_id, "running", progress_pct=15.0 if attempt == 0 else 28.0, stage="compiling_filtergraph")
+                temp_stem = job_temp_dir / "base_no_music.m4a"
+                if temp_stem.exists():
+                    try:
+                        temp_stem.unlink()
+                    except Exception:
+                        pass
 
                 cmd, total_duration = self._compile_ffmpeg_command(
                     timeline=timeline,
@@ -317,6 +347,7 @@ class TimelineRenderer:
                     job_temp_dir=job_temp_dir,
                     include_audio=request.include_audio,
                     resolved_encoder=attempt_enc,
+                    base_stem_output_path=temp_stem,
                 )
 
                 self.jobs.transition_job_state(job_id, "running", progress_pct=30.0, stage="rendering_timeline")
@@ -424,6 +455,97 @@ class TimelineRenderer:
             import shutil
             shutil.move(str(temp_out), str(final_path))
 
+            # ZE-16.5: Persist immutable base_no_music audio stem for instant ZE-16.6 song swaps
+            stem_dir = export_dir / "_stems"
+            stem_dir.mkdir(parents=True, exist_ok=True)
+            final_stem_path = stem_dir / f"{export_id}_base_no_music.m4a"
+            stem_saved = False
+            if temp_stem.exists() and temp_stem.stat().st_size >= 100:
+                shutil.move(str(temp_stem), str(final_stem_path))
+                stem_saved = True
+            else:
+                try:
+                    ext_proc = subprocess.run(
+                        [
+                            self.settings.ffmpeg_path or "ffmpeg",
+                            "-y",
+                            "-i", str(final_path.resolve()),
+                            "-vn",
+                            "-c:a", "copy",
+                            str(final_stem_path.resolve()),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    if ext_proc.returncode == 0 and final_stem_path.exists() and final_stem_path.stat().st_size >= 100:
+                        stem_saved = True
+                except Exception as stem_exc:
+                    logger.warning("Could not extract base_no_music stem for %s: %s", export_id, stem_exc)
+
+            # Build rich audio_config_json from linked CreativeEditingPlan + stem path
+            audio_cfg: Dict[str, Any] = {
+                "music_mode": "none",
+                "has_base_no_music_stem": stem_saved,
+                "base_no_music_stem_path": str(final_stem_path.resolve()) if stem_saved else None,
+            }
+            try:
+                with sqlite_session(self.db_path) as conn_meta:
+                    conn_meta.row_factory = sqlite3.Row
+                    plan_row = conn_meta.execute(
+                        """
+                        SELECT plan_json, music_media_id, music_start_time, music_end_time
+                        FROM creative_editing_plans
+                        WHERE timeline_id = ?
+                        ORDER BY updated_at DESC LIMIT 1
+                        """,
+                        (timeline_id,),
+                    ).fetchone()
+                    if plan_row:
+                        p_data = json.loads(plan_row["plan_json"] or "{}")
+                        m_media = plan_row["music_media_id"] or p_data.get("music_media_id")
+                        m_track_id = p_data.get("music_track_id")
+                        m_title = None
+                        if m_track_id:
+                            tr_row = conn_meta.execute("SELECT title FROM music_tracks WHERE id = ?", (m_track_id,)).fetchone()
+                            if tr_row:
+                                m_title = tr_row["title"]
+                        elif m_media:
+                            tr_row = conn_meta.execute(
+                                "SELECT id, title FROM music_tracks WHERE media_asset_id = ? LIMIT 1",
+                                (m_media,),
+                            ).fetchone()
+                            if tr_row:
+                                m_track_id = tr_row["id"]
+                                m_title = tr_row["title"]
+                        eff_m_mode = p_data.get("music_mode") or ("specific" if m_media else "none")
+                        audio_cfg.update(
+                            {
+                                "music_mode": eff_m_mode,
+                                "music_track_id": m_track_id,
+                                "music_media_id": m_media,
+                                "music_title": m_title,
+                                "music_start_time": plan_row["music_start_time"] if plan_row["music_start_time"] is not None else p_data.get("music_start_time"),
+                                "music_end_time": plan_row["music_end_time"] if plan_row["music_end_time"] is not None else p_data.get("music_end_time"),
+                                "music_volume": p_data.get("music_volume", 0.45),
+                                "music_hook_id": p_data.get("music_hook_id"),
+                                "music_hook_source": p_data.get("music_hook_source"),
+                                "music_mood": p_data.get("music_mood"),
+                                "music_match_reason": p_data.get("music_match_reason"),
+                                "ducking_enabled": bool(any(bool(t.ducking_enabled) for t in timeline.tracks)),
+                            }
+                        )
+                    else:
+                        has_bgm_tr = any(
+                            getattr(t.track_subtype, "value", t.track_subtype) == "bgm" and len(t.clips) > 0
+                            for t in timeline.tracks
+                        )
+                        if has_bgm_tr:
+                            audio_cfg["music_mode"] = "custom_timeline"
+            except Exception as meta_exc:
+                logger.debug("Could not enrich audio_config_json for %s: %s", export_id, meta_exc)
+            audio_config_json = json.dumps(audio_cfg)
+
             # Export synchronized .srt and .vtt subtitle sidecars if timeline contains caption or text clips
             caption_clips = [
                 cl for tr in timeline.tracks if tr.is_visible for cl in tr.clips if cl.clip_type in (ClipType.TEXT, ClipType.CAPTION)
@@ -475,6 +597,7 @@ class TimelineRenderer:
                             encoder_used = ?,
                             encode_fps = ?,
                             acceleration_mode = ?,
+                            audio_config_json = ?,
                             completed_at = ?,
                             error_message = NULL
                         WHERE id = ?
@@ -493,6 +616,7 @@ class TimelineRenderer:
                             attempt_enc.encoder_name,
                             encode_fps,
                             req_mode_recorded,
+                            audio_config_json,
                             now,
                             export_id,
                         ),
@@ -513,7 +637,7 @@ class TimelineRenderer:
                         ) VALUES (
                             ?, ?, NULL, ?, ?, NULL, NULL, ?, ?, ?,
                             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                            '{}', '{}', ?, ?, ?, ?, 'completed', ?,
+                            '{}', ?, ?, ?, ?, ?, 'completed', ?,
                             ?, ?, ?,
                             ?, ?, ?, ?,
                             NULL, ?, ?
@@ -522,7 +646,7 @@ class TimelineRenderer:
                         (
                             export_id,
                             project_id,
-                            list(referenced_media_ids)[0] if referenced_media_ids else "timeline",
+                            self._resolve_primary_video_media_id(timeline, referenced_media_ids) or "timeline",
                             timeline_id,
                             job_id,
                             cfg.get("title") or f"{timeline.name} Export",
@@ -537,6 +661,7 @@ class TimelineRenderer:
                             request.crf or preset.crf,
                             preset.video_bitrate,
                             preset.audio_bitrate,
+                            audio_config_json,
                             str(final_path.resolve()),
                             final_filename,
                             final_path.stat().st_size,
@@ -577,8 +702,14 @@ class TimelineRenderer:
             if job_temp_dir.exists():
                 shutil.rmtree(str(job_temp_dir), ignore_errors=True)
 
-    def _compile_clip_fx_filters(self, cl: TimelineClip) -> List[str]:
-        """Compile clip-level visual styling, color grading, and in-clip fades."""
+    def _compile_clip_fx_filters(
+        self,
+        cl: TimelineClip,
+        *,
+        out_w: Optional[int] = None,
+        out_h: Optional[int] = None,
+    ) -> List[str]:
+        """Compile clip-level visual styling, color grading, viral VFX primitives, and in-clip fades."""
         filters: List[str] = []
         vp = getattr(cl, "video_props", None)
         if not vp:
@@ -616,6 +747,7 @@ class TimelineRenderer:
                     f"rh={rh:.3f}:gh={gh:.3f}:bh={bh:.3f}"
                 )
 
+        c_dur = cl.duration
         eff = getattr(vp, "effects", None)
         if eff:
             if eff.is_grayscale:
@@ -630,8 +762,71 @@ class TimelineRenderer:
                 ang = min(1.0, eff.vignette) * 3.14159 / 3.0
                 filters.append(f"vignette=angle={ang:.3f}")
 
+            # ZE-15.1: Directional whip-blur on cut entry/exit
+            whip = float(getattr(eff, "whip_blur_intensity", 0.0) or 0.0)
+            if whip > 0.01:
+                wr = max(2.0, min(18.0, 4.0 + whip * 14.0))
+                wd = min(float(getattr(eff, "whip_blur_duration_sec", 0.16) or 0.16), max(0.04, c_dur * 0.45))
+                tail_start = max(0.0, c_dur - wd)
+                filters.append(
+                    f"boxblur=luma_radius={wr:.1f}:luma_power=2:enable='lt(t,{wd:.3f})+gt(t,{tail_start:.3f})'"
+                )
+
+            # ZE-15.1: RGB split / chromatic aberration (via gbrp for true channel shift)
+            rgb_px = int(getattr(eff, "rgb_split_px", 0) or 0)
+            if rgb_px > 0:
+                rgb_dur = getattr(eff, "rgb_split_duration_sec", None)
+                if rgb_dur is not None and rgb_dur > 0.01:
+                    rd = min(float(rgb_dur), c_dur)
+                    filters.append(
+                        f"format=gbrp,rgbashift=rh={rgb_px}:bh=-{rgb_px}:edge=smear:enable='between(t,0,{rd:.3f})',format=yuv420p"
+                    )
+                else:
+                    filters.append(
+                        f"format=gbrp,rgbashift=rh={rgb_px}:bh=-{rgb_px}:edge=smear,format=yuv420p"
+                    )
+
+            # ZE-15.1: Beat-decay camera shake (exact output size preserved via overscan + clamped crop)
+            shake = float(getattr(eff, "shake_intensity", 0.0) or 0.0)
+            if shake > 0.01 and out_w and out_h:
+                amp = max(2, min(48, int(round(shake * min(out_w, out_h) * 0.035))))
+                sw = out_w + amp * 2
+                sh_h = out_h + amp * 2
+                sd = min(float(getattr(eff, "shake_duration_sec", 0.28) or 0.28), max(0.05, c_dur))
+                decay = 5.5 / max(0.05, sd)
+                filters.append(
+                    f"scale={sw}:{sh_h},"
+                    f"crop={out_w}:{out_h}:"
+                    f"x='{amp}+sin(t*75)*{amp}*exp(-t*{decay:.2f})*lte(t,{sd:.3f})':"
+                    f"y='{amp}+cos(t*97)*{amp}*exp(-t*{decay:.2f})*lte(t,{sd:.3f})'"
+                )
+
+            # ZE-15.1: 1-3 frame impact flash / invert right on cut entry
+            flash_dur = float(getattr(eff, "impact_flash_duration_sec", 0.0) or 0.0)
+            if flash_dur > 0.01:
+                fd = min(flash_dur, max(0.03, c_dur))
+                fmode = str(getattr(eff, "impact_flash_mode", "white") or "white")
+                if fmode == "negate":
+                    filters.append(f"negate=enable='between(t,0,{fd:.3f})'")
+                elif fmode == "red":
+                    filters.append(
+                        f"colorbalance=rm=0.55:rh=0.65:gm=-0.35:bm=-0.35:enable='between(t,0,{fd:.3f})'"
+                    )
+                else:
+                    filters.append(f"eq=brightness=0.72:contrast=1.35:enable='between(t,0,{fd:.3f})'")
+
+            # ZE-15.1: Color -> B&W desaturated freeze drop ("Sigma Drop")
+            bw_at = getattr(eff, "bw_freeze_at_sec", None)
+            if bw_at is not None:
+                bat = max(0.0, float(bw_at))
+                filters.append(f"hue=s=0:enable='gte(t,{bat:.3f})'")
+                filters.append(f"eq=contrast=1.32:brightness=-0.03:enable='gte(t,{bat:.3f})'")
+
+            bw_hold = float(getattr(eff, "bw_freeze_hold_sec", 0.0) or 0.0)
+            if bw_hold > 0.01:
+                filters.append(f"tpad=stop_mode=clone:stop_duration={min(4.0, bw_hold):.3f}")
+
         # In-clip head/tail fades
-        c_dur = cl.duration
         fade_in = getattr(vp, "fade_in", 0.0) or 0.0
         fade_out = getattr(vp, "fade_out", 0.0) or 0.0
         if fade_in > 0.01:
@@ -653,6 +848,7 @@ class TimelineRenderer:
         job_temp_dir: Path = Path("temp"),
         include_audio: bool = True,
         resolved_encoder: Optional[ResolvedEncoder] = None,
+        base_stem_output_path: Optional[Path] = None,
     ) -> Tuple[List[str], float]:
         """Assemble an FFmpeg command that layers video, transitions, effects, text overlays, and audio tracks."""
         # Calculate sequence duration from active clips and transition overlaps
@@ -674,6 +870,7 @@ class TimelineRenderer:
 
         # Build list of active clips
         video_clips: List[TimelineClip] = []
+        image_clips: List[TimelineClip] = []
         text_clips: List[TimelineClip] = []
         audio_clips: List[TimelineClip] = []
 
@@ -683,6 +880,8 @@ class TimelineRenderer:
             for cl in tr.clips:
                 if cl.clip_type in (ClipType.TEXT, ClipType.CAPTION):
                     text_clips.append(cl)
+                elif cl.clip_type == ClipType.OVERLAY:
+                    image_clips.append(cl)
                 elif cl.clip_type == ClipType.AUDIO:
                     audio_clips.append(cl)
                 elif cl.clip_type == ClipType.VIDEO:
@@ -697,11 +896,15 @@ class TimelineRenderer:
             "-i", f"color=c=black:s={canvas_w}x{canvas_h}:r={fps}:d={total_duration:.3f}",
         ]
 
-        # Add inputs for referenced video/audio media files
+        # Add inputs for referenced video/audio/image media files
+        overlay_media_ids = {cl.source_media_id for cl in image_clips if cl.source_media_id}
         input_index_map: Dict[str, int] = {}
         for m_id, path in media_paths.items():
             input_index_map[m_id] = len(input_index_map) + 1
-            cmd.extend(["-i", str(path.resolve())])
+            if m_id in overlay_media_ids and path.suffix.lower() in (".png", ".webp", ".jpg", ".jpeg"):
+                cmd.extend(["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(path.resolve())])
+            else:
+                cmd.extend(["-i", str(path.resolve())])
 
         # Filtergraph construction
         filter_chains: List[str] = []
@@ -764,9 +967,19 @@ class TimelineRenderer:
                     src_w = meta.get("width") or canvas_w
                     src_h = meta.get("height") or canvas_h
 
-                    # Aspect ratio crop geometry (or bounded layout box for Split-Screen / PiP)
+                    # Aspect ratio crop geometry (or bounded layout box / branded frame templates)
                     tp = getattr(clip_elem, "transform_props", None)
                     crop_ref = getattr(tp, "crop_reference", None) if tp else None
+                    rot_deg = float(getattr(tp, "rotation", 0.0) or 0.0) if tp else 0.0
+                    transpose_str = ""
+                    if abs(rot_deg - 90.0) < 1.0:
+                        transpose_str = "transpose=1,"
+                        src_w, src_h = src_h, src_w
+                    elif abs(rot_deg + 90.0) < 1.0 or abs(rot_deg - 270.0) < 1.0:
+                        transpose_str = "transpose=2,"
+                        src_w, src_h = src_h, src_w
+
+                    layout_mode_ref = crop_ref if crop_ref in ("blur_stack", "white_banner", "meme_card") else None
                     box_spec: Optional[Tuple[int, int, int, int]] = None
                     if isinstance(crop_ref, str) and crop_ref.startswith("box:"):
                         try:
@@ -780,20 +993,12 @@ class TimelineRenderer:
                     target_box_h = box_spec[1] if box_spec else canvas_h
                     src_ratio = src_w / max(1, src_h)
                     tgt_ratio = target_box_w / max(1, target_box_h)
-                    if abs(src_ratio - tgt_ratio) < 0.01:
+                    if layout_mode_ref is not None or abs(src_ratio - tgt_ratio) < 0.01:
                         crop_str = ""
                     elif src_ratio > tgt_ratio:
-                        ch = (src_h // 2) * 2
-                        cw = int(ch * tgt_ratio // 2) * 2
-                        cw = min(src_w, max(2, cw))
-                        cx = max(0, (src_w - cw) // 2)
-                        crop_str = f"crop={cw}:{ch}:{cx}:0,"
+                        crop_str = f"crop=min(iw\\,max(2\\,trunc(ih*{tgt_ratio:.6f}/2)*2)):ih:(iw-ow)/2:0,"
                     else:
-                        cw = (src_w // 2) * 2
-                        ch = int(cw / tgt_ratio // 2) * 2
-                        ch = min(src_h, max(2, ch))
-                        cy = max(0, (src_h - ch) // 2)
-                        crop_str = f"crop={cw}:{ch}:0:{cy},"
+                        crop_str = f"crop=iw:min(ih\\,max(2\\,trunc(iw/{tgt_ratio:.6f}/2)*2)):0:(ih-oh)/2,"
 
                     # Speed retiming & source duration
                     c_dur = clip_elem.duration
@@ -801,10 +1006,29 @@ class TimelineRenderer:
                     src_dur = max(0.05, src_dur)
 
                     mp = getattr(clip_elem, "motion_props", None)
+                    vp_el = getattr(clip_elem, "video_props", None)
+                    eff_el = getattr(vp_el, "effects", None) if vp_el else None
+                    use_smooth_slowmo = bool(
+                        eff_el
+                        and getattr(eff_el, "smooth_slowmo", False)
+                        and clip_elem.speed < 0.85
+                        and src_dur <= 2.0
+                    )
+                    if eff_el and getattr(eff_el, "smooth_slowmo", False) and not use_smooth_slowmo and src_dur > 2.0:
+                        logger.warning(
+                            "Skipping CPU minterpolate on clip %s (src_dur=%.2fs > 2.0s cap); using frame-hold slow-mo.",
+                            clip_elem.id,
+                            src_dur,
+                        )
+                    fps_stage = (
+                        f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=obmc:vsbmc=1"
+                        if use_smooth_slowmo
+                        else f"fps={fps}"
+                    )
                     if mp and mp.speed_segments:
                         speed_pts_filter = f"setpts='({_build_piecewise_speed_expr(mp.speed_segments)})/TB',fps={fps}"
                     elif abs(clip_elem.speed - 1.0) > 0.005:
-                        speed_pts_filter = f"setpts=(PTS-STARTPTS)/{clip_elem.speed:.4f},fps={fps}"
+                        speed_pts_filter = f"setpts=(PTS-STARTPTS)/{clip_elem.speed:.4f},{fps_stage}"
                     else:
                         speed_pts_filter = f"setpts=PTS-STARTPTS,fps={fps}"
 
@@ -813,10 +1037,14 @@ class TimelineRenderer:
                     if tp and abs(tp.scale - 1.0) > 0.01 and not (mp and mp.keyframes) and not box_spec:
                         scale_mult = tp.scale
 
-                    fx_filters = self._compile_clip_fx_filters(clip_elem)
+                    eff_out_w = box_spec[0] if box_spec else canvas_w
+                    eff_out_h = box_spec[1] if box_spec else canvas_h
+                    fx_filters = self._compile_clip_fx_filters(clip_elem, out_w=eff_out_w, out_h=eff_out_h)
                     fx_str = ("," + ",".join(fx_filters)) if fx_filters else ""
 
-                    prep_tag = f"[vprep_{clip_prep_counter}]"
+                    glow_amt = float(getattr(eff_el, "glow_intensity", 0.0) or 0.0) if eff_el else 0.0
+                    prep_idx = clip_prep_counter
+                    prep_tag = f"[vprep_{prep_idx}]"
                     clip_prep_counter += 1
                     if box_spec:
                         bw, bh, _bx, _by = box_spec
@@ -831,11 +1059,98 @@ class TimelineRenderer:
                             f"scale={tw}:{th}:force_original_aspect_ratio=decrease,"
                             f"pad={canvas_w}:{canvas_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p"
                         )
-                    filter_chains.append(
-                        f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
-                        f"{speed_pts_filter},{crop_str}"
-                        f"{scale_pad_chain}{fx_str}{prep_tag}"
-                    )
+                    if layout_mode_ref in ("blur_stack", "white_banner", "meme_card"):
+                        # ZE-15.3: Multi-zone branded canvas templates (pure FFmpeg, CPU-safe)
+                        pre_lay_tag = f"[vprelay_{prep_idx}]"
+                        filter_chains.append(
+                            f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
+                            f"{speed_pts_filter},{transpose_str}setsar=1,format=yuv420p{pre_lay_tag}"
+                        )
+                        l_bg = f"[lbg_{prep_idx}]"
+                        l_fg = f"[lfg_{prep_idx}]"
+                        l_bg_p = f"[lbgp_{prep_idx}]"
+                        l_fg_p = f"[lfgp_{prep_idx}]"
+                        if layout_mode_ref == "blur_stack":
+                            post_node = f"[vpostlay_{prep_idx}]" if (fx_str or glow_amt > 0.01) else prep_tag
+                            filter_chains.append(
+                                f"{pre_lay_tag}split=2{l_bg}{l_fg};"
+                                f"{l_bg}scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=increase,"
+                                f"crop={canvas_w}:{canvas_h},boxblur=luma_radius=18:luma_power=2,eq=brightness=-0.12{l_bg_p};"
+                                f"{l_fg}scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=decrease{l_fg_p};"
+                                f"{l_bg_p}{l_fg_p}overlay=(W-w)/2:(H-h)/2,setsar=1,fps={fps},format=yuv420p{post_node}"
+                            )
+                        elif layout_mode_ref == "white_banner":
+                            banner_h = max(40, (int(canvas_h * 0.18) // 2) * 2)
+                            fg_h = max(64, ((canvas_h - banner_h) // 2) * 2)
+                            post_node = f"[vpostlay_{prep_idx}]" if (fx_str or glow_amt > 0.01) else prep_tag
+                            filter_chains.append(
+                                f"{pre_lay_tag}scale={canvas_w}:{fg_h}:force_original_aspect_ratio=decrease,"
+                                f"pad={canvas_w}:{canvas_h}:(ow-iw)/2:{banner_h}+(oh-{banner_h}-ih)/2:color=black,"
+                                f"drawbox=x=0:y=0:w={canvas_w}:h={banner_h}:color=white:t=fill,"
+                                f"setsar=1,fps={fps},format=yuv420p{post_node}"
+                            )
+                        else:  # meme_card
+                            card_w = max(64, (int(canvas_w * 0.92) // 2) * 2)
+                            card_h = max(80, (int(canvas_h * 0.56) // 2) * 2)
+                            card_x = (canvas_w - card_w) // 2
+                            card_y = (canvas_h - card_h) // 2
+                            header_pad = max(32, int(card_h * 0.22))
+                            clip_h = max(48, card_h - header_pad)
+                            post_node = f"[vpostlay_{prep_idx}]" if (fx_str or glow_amt > 0.01) else prep_tag
+                            filter_chains.append(
+                                f"{pre_lay_tag}split=2{l_bg}{l_fg};"
+                                f"{l_bg}scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=increase,"
+                                f"crop={canvas_w}:{canvas_h},boxblur=luma_radius=16:luma_power=2,eq=brightness=-0.18,"
+                                f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color=0x0f1117@0.96:t=fill{l_bg_p};"
+                                f"{l_fg}scale={card_w}:{clip_h}:force_original_aspect_ratio=decrease{l_fg_p};"
+                                f"{l_bg_p}{l_fg_p}overlay={card_x}+({card_w}-w)/2:{card_y}+{header_pad}+({clip_h}-h)/2,"
+                                f"setsar=1,fps={fps},format=yuv420p{post_node}"
+                            )
+                        if fx_str or glow_amt > 0.01:
+                            if glow_amt > 0.01:
+                                pre_glow_tag = f"[vpreg_{prep_idx}]"
+                                g_base = f"[gbase_{prep_idx}]"
+                                g_blur = f"[gblur_{prep_idx}]"
+                                g_blur_o = f"[gbluro_{prep_idx}]"
+                                g_base_g = f"[gbaseg_{prep_idx}]"
+                                sigma = max(4.0, min(28.0, 6.0 + glow_amt * 20.0))
+                                opacity = max(0.10, min(0.75, 0.15 + glow_amt * 0.55))
+                                fx_only = ",".join(fx_filters) if fx_filters else "null"
+                                filter_chains.append(f"{post_node}{fx_only}{pre_glow_tag}")
+                                filter_chains.append(
+                                    f"{pre_glow_tag}split=2{g_base}{g_blur};"
+                                    f"{g_blur}eq=contrast=1.35:brightness=-0.10,gblur=sigma={sigma:.1f},format=gbrp{g_blur_o};"
+                                    f"{g_base}format=gbrp{g_base_g};"
+                                    f"{g_base_g}{g_blur_o}blend=all_mode=screen:all_opacity={opacity:.2f},format=yuv420p{prep_tag}"
+                                )
+                            else:
+                                filter_chains.append(f"{post_node}{','.join(fx_filters)}{prep_tag}")
+                    elif glow_amt > 0.01:
+                        # ZE-15.1: Highlight bloom/halation via split -> gblur -> screen blend
+                        pre_glow_tag = f"[vpreg_{prep_idx}]"
+                        g_base = f"[gbase_{prep_idx}]"
+                        g_blur = f"[gblur_{prep_idx}]"
+                        g_blur_o = f"[gbluro_{prep_idx}]"
+                        g_base_g = f"[gbaseg_{prep_idx}]"
+                        sigma = max(4.0, min(28.0, 6.0 + glow_amt * 20.0))
+                        opacity = max(0.10, min(0.75, 0.15 + glow_amt * 0.55))
+                        filter_chains.append(
+                            f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
+                            f"{speed_pts_filter},{transpose_str}{crop_str}"
+                            f"{scale_pad_chain}{fx_str}{pre_glow_tag}"
+                        )
+                        filter_chains.append(
+                            f"{pre_glow_tag}split=2{g_base}{g_blur};"
+                            f"{g_blur}eq=contrast=1.35:brightness=-0.10,gblur=sigma={sigma:.1f},format=gbrp{g_blur_o};"
+                            f"{g_base}format=gbrp{g_base_g};"
+                            f"{g_base_g}{g_blur_o}blend=all_mode=screen:all_opacity={opacity:.2f},format=yuv420p{prep_tag}"
+                        )
+                    else:
+                        filter_chains.append(
+                            f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
+                            f"{speed_pts_filter},{transpose_str}{crop_str}"
+                            f"{scale_pad_chain}{fx_str}{prep_tag}"
+                        )
                     prepared_clip_tags.append(prep_tag)
 
                 # Now if single clip chain (no transitions)
@@ -912,8 +1227,18 @@ class TimelineRenderer:
                         f"{current_stream}setpts=PTS-STARTPTS+({chain_start:.3f}/TB){shift_tag}"
                     )
                     next_v = f"[v_mix_{chain_counter}]"
+                    ch_tp = getattr(first_clip, "transform_props", None)
+                    ch_ref = getattr(ch_tp, "crop_reference", None) if ch_tp else None
+                    ch_x, ch_y = "(W-w)/2", "(H-h)/2"
+                    if isinstance(ch_ref, str) and ch_ref.startswith("box:"):
+                        try:
+                            bparts = [int(p) for p in ch_ref[4:].split(":")]
+                            if len(bparts) == 4:
+                                ch_x, ch_y = str(bparts[2]), str(bparts[3])
+                        except ValueError:
+                            pass
                     filter_chains.append(
-                        f"{current_v}{shift_tag}overlay=x=(W-w)/2:y=(H-h)/2:enable='between(t,{chain_start:.3f},{chain_end:.3f})':eof_action=pass{next_v}"
+                        f"{current_v}{shift_tag}overlay=x={ch_x}:y={ch_y}:enable='between(t,{chain_start:.3f},{chain_end:.3f})':eof_action=pass{next_v}"
                     )
                     current_v = next_v
                     video_chains_rendered.append({
@@ -925,6 +1250,33 @@ class TimelineRenderer:
                         "has_transitions": True,
                     })
                     chain_counter += 1
+
+        # Layer optional transparent PNG sticker/icon overlays (ZE-15.5)
+        for ov_idx, ov_cl in enumerate(image_clips):
+            if not ov_cl.source_media_id or ov_cl.source_media_id not in input_index_map:
+                continue
+            ov_in = input_index_map[ov_cl.source_media_id]
+            ov_tp = getattr(ov_cl, "transform_props", None)
+            ov_ref = getattr(ov_tp, "crop_reference", None) if ov_tp else None
+            ov_w, ov_h, ov_x, ov_y = max(72, int(min(canvas_w, canvas_h) * 0.16)), max(72, int(min(canvas_w, canvas_h) * 0.16)), canvas_w - 140, 48
+            if isinstance(ov_ref, str) and ov_ref.startswith("box:"):
+                try:
+                    parts = [int(p) for p in ov_ref[4:].split(":")]
+                    if len(parts) == 4 and parts[0] >= 16 and parts[1] >= 16:
+                        ov_w, ov_h, ov_x, ov_y = parts[0], parts[1], parts[2], parts[3]
+                except ValueError:
+                    pass
+            ov_scaled = f"[stk_{ov_idx}]"
+            ov_next = f"[v_stk_{ov_idx}]"
+            ov_start = max(0.0, float(ov_cl.timeline_start))
+            ov_end = max(ov_start + 0.05, float(ov_cl.timeline_end))
+            filter_chains.append(
+                f"[{ov_in}:v]format=rgba,scale={ov_w}:{ov_h}:force_original_aspect_ratio=decrease{ov_scaled}"
+            )
+            filter_chains.append(
+                f"{current_v}{ov_scaled}overlay=x={ov_x}:y={ov_y}:enable='between(t,{ov_start:.3f},{ov_end:.3f})':format=auto:eof_action=pass{ov_next}"
+            )
+            current_v = ov_next
 
         # Layer text and dynamic karaoke caption overlays via ASS subtitle file (libass is rock solid on Windows)
         if text_clips:
@@ -951,10 +1303,18 @@ class TimelineRenderer:
         ducking_source_tr_id = ducking_track.ducking_source_track_id if ducking_track else None
 
         has_audio = include_audio and any(cl.source_media_id in input_index_map for cl in audio_clips)
+        bgm_track_ids = {
+            tr.id
+            for tr in timeline.tracks
+            if str(getattr(tr.track_subtype, "value", tr.track_subtype) or "").lower() == "bgm"
+        }
+        emit_parallel_base_stem = False
         if has_audio:
             duck_tags: List[str] = []
             source_tags: List[str] = []
             other_tags: List[str] = []
+            non_bgm_tag_set: set[str] = set()
+            bgm_tag_set: set[str] = set()
 
             # Check if any video chains have transitions that should acrossfade their audio
             transition_clip_ids = {
@@ -1031,6 +1391,7 @@ class TimelineRenderer:
                         f"{current_a}adelay={delay_ms}|{delay_ms}{final_a_tag}"
                     )
                     other_tags.append(final_a_tag)
+                    non_bgm_tag_set.add(final_a_tag)
                     audio_chain_counter += 1
                 elif len(valid_chain_audios) == 1:
                     cl, a_tag = valid_chain_audios[0]
@@ -1038,6 +1399,7 @@ class TimelineRenderer:
                     delayed_tag = f"[achain_single_{audio_chain_counter}]"
                     filter_chains.append(f"{a_tag}adelay={delay_ms}|{delay_ms}{delayed_tag}")
                     other_tags.append(delayed_tag)
+                    non_bgm_tag_set.add(delayed_tag)
                     audio_chain_counter += 1
 
             # 2. Process non-transitioned audio clips (BGM, sound effects, independent audio tracks, untransitioned video)
@@ -1108,6 +1470,11 @@ class TimelineRenderer:
                     f"adelay={delay_ms}|{delay_ms}{a_tag}"
                 )
 
+                if cl.track_id in bgm_track_ids:
+                    bgm_tag_set.add(a_tag)
+                else:
+                    non_bgm_tag_set.add(a_tag)
+
                 if ducking_track and cl.track_id == ducking_track.id:
                     duck_tags.append(a_tag)
                 elif ducking_source_tr_id and cl.track_id == ducking_source_tr_id:
@@ -1116,6 +1483,42 @@ class TimelineRenderer:
                     other_tags.append(a_tag)
 
             all_active_tags = duck_tags + source_tags + other_tags
+            # ZE-16.5: When BGM clips are active and base_stem_output_path is requested,
+            # tap an isolated audio-only [a_base_no_music] stem in the same single FFmpeg pass!
+            if base_stem_output_path is not None and bgm_tag_set and all_active_tags:
+                emit_parallel_base_stem = True
+                stem_tags: List[str] = []
+
+                def _split_non_bgm(tag_list: List[str]) -> List[str]:
+                    out_list: List[str] = []
+                    for tg in tag_list:
+                        if tg in non_bgm_tag_set:
+                            m_tg = f"{tg[:-1]}_m]"
+                            s_tg = f"{tg[:-1]}_s]"
+                            filter_chains.append(f"{tg}asplit=2{m_tg}{s_tg}")
+                            out_list.append(m_tg)
+                            stem_tags.append(s_tg)
+                        else:
+                            out_list.append(tg)
+                    return out_list
+
+                duck_tags = _split_non_bgm(duck_tags)
+                source_tags = _split_non_bgm(source_tags)
+                other_tags = _split_non_bgm(other_tags)
+                all_active_tags = duck_tags + source_tags + other_tags
+
+                if len(stem_tags) == 1:
+                    filter_chains.append(f"{stem_tags[0]}loudnorm=I=-14:TP=-1.5:LRA=11[a_base_no_music]")
+                elif len(stem_tags) > 1:
+                    filter_chains.append(
+                        f"{''.join(stem_tags)}amix=inputs={len(stem_tags)}:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a_base_no_music]"
+                    )
+                else:
+                    null_stem_idx = len(input_index_map) + 1
+                    cmd.extend(["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate=48000:d={total_duration:.3f}"])
+                    filter_chains.append(
+                        f"[{null_stem_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a_base_no_music]"
+                    )
             if not all_active_tags:
                 has_audio = False
             elif duck_tags and source_tags:
@@ -1181,5 +1584,17 @@ class TimelineRenderer:
             "-nostats",
             str(output_path.resolve()),
         ])
+
+        if emit_parallel_base_stem and base_stem_output_path is not None:
+            cmd.extend([
+                "-map", "[a_base_no_music]",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-ar", "48000",
+                "-ac", "2",
+                "-t", f"{total_duration:.3f}",
+                "-threads", str(self.settings.ffmpeg_threads),
+                str(base_stem_output_path.resolve()),
+            ])
 
         return cmd, total_duration

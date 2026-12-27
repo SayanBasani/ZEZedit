@@ -41,6 +41,7 @@ from app.models.timeline import (
     VideoEffectProps,
     VideoProps,
 )
+from app.services.canvas_layouts import resolve_layout_geometry
 from app.services.style_registry import (
     ResolvedStyleConfig,
     StyleRegistry,
@@ -69,6 +70,8 @@ class EditingPlanSegment(BaseModel):
     layout_box: Optional[str] = None  # "box:W:H:X:Y"
     transition_in: Optional[str] = None
     transition_duration_sec: float = Field(default=0.0, ge=0.0, le=5.0)
+    effects_override: Optional[Dict[str, Any]] = None
+    color_override: Optional[Dict[str, Any]] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
     @property
@@ -108,6 +111,16 @@ class EditingPlanVoiceover(BaseModel):
     fade_out: float = Field(default=0.10, ge=0.0, le=2.0)
 
 
+class EditingPlanStickerOverlay(BaseModel):
+    """Optional transparent PNG sticker/icon overlay (ZE-15.5)."""
+
+    media_asset_id: str
+    timeline_start: float = Field(default=0.0, ge=0.0)
+    duration: float = Field(default=2.0, gt=0.05)
+    label: str = "Sticker"
+    layout_box: str = "box:160:160:860:72"
+
+
 class EditingPlanTextOverlay(BaseModel):
     """Optional text/hook overlay (subtitles remain OFF by default)."""
 
@@ -134,14 +147,22 @@ class CreativeEditingPlan(BaseModel):
     style: ResolvedStyleConfig
     segments: List[EditingPlanSegment] = Field(min_length=1)
     text_overlays: List[EditingPlanTextOverlay] = Field(default_factory=list)
+    sticker_overlays: List[EditingPlanStickerOverlay] = Field(default_factory=list)
     sfx_events: List[EditingPlanSfxEvent] = Field(default_factory=list)
     voiceover_clips: List[EditingPlanVoiceover] = Field(default_factory=list)
     music_media_id: Optional[str] = None
+    music_track_id: Optional[str] = None
+    music_mode: str = "none"  # "none" | "auto" | "specific"
+    music_hook_id: Optional[str] = None
+    music_hook_source: Optional[str] = None
+    music_mood: Optional[str] = None
+    music_match_reason: Optional[str] = None
     music_start_time: Optional[float] = None
     music_end_time: Optional[float] = None
     music_volume: float = Field(default=0.35, ge=0.0, le=2.0)
     canvas_width: int = 1080
     canvas_height: int = 1920
+    layout_template: Optional[str] = None
     fps: int = 30
     total_duration_seconds: float = 0.0
     status: str = "draft"
@@ -162,11 +183,18 @@ class CompilePlanRequest(BaseModel):
     text_overlays: List[EditingPlanTextOverlay] = Field(default_factory=list)
     title: Optional[str] = None
     music_media_id: Optional[str] = None
+    music_track_id: Optional[str] = None
+    music_mode: str = "none"  # "none" | "auto" | "specific"
+    music_hook_id: Optional[str] = None
+    music_hook_source: Optional[str] = None
+    music_mood: Optional[str] = None
+    music_match_reason: Optional[str] = None
     music_start_time: Optional[float] = None
     music_end_time: Optional[float] = None
     music_volume: float = Field(default=0.35, ge=0.0, le=2.0)
     canvas_width: int = 1080
     canvas_height: int = 1920
+    layout_template: Optional[str] = None
     fps: int = 30
     save_to_db: bool = True
 
@@ -213,6 +241,7 @@ class EditingPlanCompiler:
         music_volume: float = 0.35,
         canvas_width: int = 1080,
         canvas_height: int = 1920,
+        layout_template: Optional[str] = None,
         fps: int = 30,
         text_overlays: Optional[List[EditingPlanTextOverlay]] = None,
     ) -> CreativeEditingPlan:
@@ -312,6 +341,7 @@ class EditingPlanCompiler:
             music_volume=music_volume,
             canvas_width=canvas_width,
             canvas_height=canvas_height,
+            layout_template=layout_template,
             fps=fps,
             total_duration_seconds=total_dur,
             created_at=now,
@@ -389,6 +419,12 @@ class EditingPlanCompiler:
         )
 
         video_props = self._build_video_props(plan.style)
+        effective_layout_template = plan.layout_template or getattr(plan.style, "layout_template", None)
+        layout_spec = resolve_layout_geometry(
+            effective_layout_template,
+            plan.canvas_width,
+            plan.canvas_height,
+        )
         cursor = 0.0
         secondary_cursor = 0.0
         main_end = 0.0
@@ -414,8 +450,31 @@ class EditingPlanCompiler:
                 if seg.speed_segments
                 else seg.speed
             )
-            t_props = TransformProps(crop_reference=seg.layout_box) if seg.layout_box else None
+            default_layout_ref = layout_spec.secondary_crop_ref if is_sec else layout_spec.main_crop_ref
+            eff_crop_ref = seg.layout_box if seg.layout_box is not None else default_layout_ref
+            eff_rot = (
+                layout_spec.rotation_deg
+                if (not is_sec and abs(layout_spec.rotation_deg) > 0.01)
+                else 0.0
+            )
+            t_props = (
+                TransformProps(crop_reference=eff_crop_ref, rotation=eff_rot)
+                if (eff_crop_ref or abs(eff_rot) > 0.01)
+                else None
+            )
             m_props = MotionProps(speed_segments=seg.speed_segments) if seg.speed_segments else None
+
+            clip_video_props = video_props
+            if seg.effects_override or seg.color_override:
+                clip_video_props = video_props.model_copy(deep=True)
+                if seg.color_override:
+                    merged_c = clip_video_props.color_grading.model_dump()
+                    merged_c.update({k: v for k, v in seg.color_override.items() if v is not None})
+                    clip_video_props.color_grading = ColorGradingProps(**merged_c)
+                if seg.effects_override:
+                    merged_fx = clip_video_props.effects.model_dump()
+                    merged_fx.update({k: v for k, v in seg.effects_override.items() if v is not None})
+                    clip_video_props.effects = VideoEffectProps(**merged_fx)
 
             v_clip = self.command_service.insert_clip(
                 timeline.id,
@@ -436,7 +495,7 @@ class EditingPlanCompiler:
                         fade_out=fade,
                         is_muted=(not plan.style.preserve_original_audio) or is_sec,
                     ),
-                    video_props=video_props,
+                    video_props=clip_video_props,
                     motion_props=m_props,
                 ),
             )
@@ -600,6 +659,34 @@ class EditingPlanCompiler:
                 ),
             )
 
+        # Optional PNG sticker/badge overlays (ZE-15.5)
+        if plan.sticker_overlays:
+            gfx_track = self.timeline_service.add_track(
+                timeline.id,
+                CreateTrackRequest(
+                    name="Stickers & Badges",
+                    track_type=TrackType.OVERLAY,
+                    track_subtype=TrackSubtype.GRAPHICS,
+                    track_order=6,
+                ),
+            )
+            for s_idx, stk in enumerate(plan.sticker_overlays):
+                self.command_service.insert_clip(
+                    timeline.id,
+                    InsertClipRequest(
+                        track_id=gfx_track.id,
+                        source_media_id=stk.media_asset_id,
+                        clip_type=ClipType.OVERLAY,
+                        name=stk.label or f"Sticker {s_idx + 1}",
+                        timeline_start=round(stk.timeline_start, 3),
+                        duration=round(stk.duration, 3),
+                        source_in=0.0,
+                        speed=1.0,
+                        volume=0.0,
+                        transform_props=TransformProps(crop_reference=stk.layout_box),
+                    ),
+                )
+
         hydrated = self.timeline_service.get_timeline(timeline.id)
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         plan.timeline_id = hydrated.id
@@ -636,6 +723,7 @@ class EditingPlanCompiler:
                 music_volume=req.music_volume,
                 canvas_width=req.canvas_width,
                 canvas_height=req.canvas_height,
+                layout_template=req.layout_template,
                 fps=req.fps,
                 text_overlays=req.text_overlays,
             )
@@ -657,6 +745,7 @@ class EditingPlanCompiler:
                 music_volume=req.music_volume,
                 canvas_width=req.canvas_width,
                 canvas_height=req.canvas_height,
+                layout_template=req.layout_template,
                 fps=req.fps,
                 total_duration_seconds=round(sum(s.timeline_duration for s in req.segments), 3),
                 created_at=now,

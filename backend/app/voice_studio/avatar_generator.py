@@ -171,7 +171,7 @@ class AvatarGeneratorService:
             (getattr(self.settings, "avatar_api_url", "") or "").strip()
             and (getattr(self.settings, "avatar_api_key", "") or "").strip()
         )
-        return [
+        providers: List[AvatarProviderCapability] = [
             AvatarProviderCapability(
                 provider_id="synthetic_2d",
                 display_name="Built-in 2D Host",
@@ -192,6 +192,30 @@ class AvatarGeneratorService:
                 availability_status="available_verified",
                 availability_reason="Ready locally on CPU; preserves original facial pixels identically.",
             ),
+        ]
+
+        # Optional, cleanly removable Modular 3D Avatar Engine (ZE-21.1)
+        try:
+            from app.voice_studio.avatar_3d import get_avatar_3d_capability
+
+            cap3d = get_avatar_3d_capability()
+            if cap3d.enabled:
+                providers.append(
+                    AvatarProviderCapability(
+                        provider_id="cpu_3d_rig",
+                        display_name=cap3d.display_name,
+                        description="Isolated 3D articulated avatar (viseme lip-sync, blinks, smiles, hand gestures & silent-observer mode) with live Three.js preview and CPU MP4 export.",
+                        preserves_real_face=False,
+                        requires_gpu=False,
+                        requires_network=False,
+                        availability_status="available_verified",
+                        availability_reason="Ready locally on CPU (removable modular plug-in).",
+                    )
+                )
+        except Exception:
+            pass
+
+        providers.extend([
             AvatarProviderCapability(
                 provider_id="local_gpu_portrait",
                 display_name="Local GPU Portrait Animation",
@@ -221,7 +245,8 @@ class AvatarGeneratorService:
                     else "Set ZEZEDIT_AVATAR_API_URL and ZEZEDIT_AVATAR_API_KEY to enable."
                 ),
             ),
-        ]
+        ])
+        return providers
 
     def _require_provider_ready(self, provider_id: str) -> AvatarProviderCapability:
         providers = {p.provider_id: p for p in self.list_providers()}

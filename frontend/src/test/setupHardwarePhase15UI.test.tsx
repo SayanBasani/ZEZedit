@@ -121,10 +121,19 @@ describe('Phase 15: Setup Diagnostics & Adaptive Resource Manager UI', () => {
     });
 
     render(<SetupDiagnosticsView />);
-    expect(await screen.findByText(/Adaptive Resource Profile & Verified Capabilities/i)).toBeInTheDocument();
+    expect(await screen.findByTestId('diagnostics-summary-cards')).toBeInTheDocument();
+    expect(screen.getByText('Core Runtime')).toBeInTheDocument();
+    expect(screen.getByText('AI & Voice Engines')).toBeInTheDocument();
+    expect(screen.getByText('Storage & Database')).toBeInTheDocument();
+    expect(screen.getByText(/Adaptive Resource Profile & Verified Capabilities/i)).toBeInTheDocument();
     expect(screen.getByText(/loudnorm: verified/i)).toBeInTheDocument();
     expect(screen.getByText(/rubberband: verified/i)).toBeInTheDocument();
     expect(screen.getByText('Ollama Reachable')).toBeInTheDocument();
+
+    // Technical details are collapsed by default to keep Diagnostics calm and readable (ZE-20.3)
+    expect(screen.queryByText('Dependency Health')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('toggle-diagnostics-technical'));
+    expect(screen.getByText('Dependency Health')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Lite' }));
     expect(updateSpy).toHaveBeenCalledWith({ profile: 'lite' });

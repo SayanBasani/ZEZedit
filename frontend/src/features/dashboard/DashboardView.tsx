@@ -90,7 +90,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => onNavigate('creative-studio')}
               leftIcon={<Sliders className="w-4 h-4" />}
             >
-              Creative Studio (25 Styles)
+              Creative Studio (33 Styles)
             </Button>
             <Button
               variant="outline"
@@ -293,7 +293,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Indexed source videos
             </h2>
             <p className="text-xs text-text-secondary">
-              Select any ingested media to open its dedicated 11-tab studio dashboard.
+              Select any ingested media to open its dedicated 10-tab studio dashboard.
             </p>
           </div>
 

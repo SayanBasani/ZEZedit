@@ -209,6 +209,19 @@ class VideoEffectProps(BaseModel):
     vignette: float = Field(default=0.0, ge=0.0, le=1.0)
     is_grayscale: bool = False
     preset_id: Optional[str] = None
+    # ZE-15.1 Viral FFmpeg VFX Primitives (all optional, default OFF for full compatibility)
+    shake_intensity: float = Field(default=0.0, ge=0.0, le=1.0)
+    shake_duration_sec: float = Field(default=0.28, ge=0.05, le=2.0)
+    impact_flash_duration_sec: float = Field(default=0.0, ge=0.0, le=0.35)
+    impact_flash_mode: str = Field(default="white")  # "white" | "negate" | "red"
+    rgb_split_px: int = Field(default=0, ge=0, le=24)
+    rgb_split_duration_sec: Optional[float] = Field(default=None, ge=0.04, le=5.0)
+    whip_blur_intensity: float = Field(default=0.0, ge=0.0, le=1.0)
+    whip_blur_duration_sec: float = Field(default=0.16, ge=0.04, le=0.5)
+    glow_intensity: float = Field(default=0.0, ge=0.0, le=1.0)
+    bw_freeze_at_sec: Optional[float] = Field(default=None, ge=0.0)
+    bw_freeze_hold_sec: float = Field(default=0.0, ge=0.0, le=4.0)
+    smooth_slowmo: bool = False  # CPU-gated minterpolate for <=2.0s slow-mo peak windows
 
     @model_validator(mode="before")
     @classmethod
@@ -217,6 +230,9 @@ class VideoEffectProps(BaseModel):
             vig = data.get("vignette")
             if vig is not None and vig > 1.0:
                 data["vignette"] = vig / 100.0
+            mode = data.get("impact_flash_mode")
+            if mode is not None and mode not in ("white", "negate", "red"):
+                data["impact_flash_mode"] = "white"
         return data
 
 

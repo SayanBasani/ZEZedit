@@ -51,7 +51,12 @@ from app.voice_studio.tts_service import (
     TtsSynthesizeRequest,
     TtsSynthesizeResponse,
     TtsVoiceService,
+    delete_kokoro_weights,
+    download_kokoro_weights,
+    get_unified_ai_voice_models_status,
+    verify_kokoro_checksums,
 )
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/voice-studio", tags=["voice-studio"])
 
@@ -282,6 +287,67 @@ def synthesize_tts_audio(
     return tts.synthesize(req)
 
 
+class TtsPreviewRequest(BaseModel):
+    text: str = Field(default="Welcome to ZezEdit. Watch how natural this offline voice sounds!", min_length=2, max_length=240)
+    provider_id: Optional[str] = None
+    voice_id: Optional[str] = None
+    delivery_style: str = "storytelling"
+    speaking_rate: float = Field(default=1.0, ge=0.65, le=1.5)
+
+
+@router.get("/tts/models")
+def get_offline_voice_models_status(request: Request):
+    """Return unified status for offline TTS weights (Kokoro-82M), Whisper, SAPI, and Ollama."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    return get_unified_ai_voice_models_status(settings)
+
+
+@router.post("/tts/models/kokoro/verify")
+def verify_kokoro_model(request: Request):
+    """Verify Kokoro-82M ONNX file sizes and SHA-256 digests against manifest.json."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    weights_dir = settings.storage_root / "models" / "tts" / "kokoro"
+    return verify_kokoro_checksums(weights_dir)
+
+
+@router.post("/tts/models/kokoro/download")
+def download_kokoro_model(
+    request: Request,
+    force: bool = Query(default=False),
+):
+    """Download or re-download official Apache-2.0 Kokoro-82M v1.0 ONNX weights."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    weights_dir = settings.storage_root / "models" / "tts" / "kokoro"
+    return download_kokoro_weights(weights_dir, force=force)
+
+
+@router.delete("/tts/models/kokoro")
+def remove_kokoro_model(request: Request):
+    """Safely delete downloaded Kokoro-82M ONNX model weights to reclaim disk space."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    weights_dir = settings.storage_root / "models" / "tts" / "kokoro"
+    return delete_kokoro_weights(weights_dir)
+
+
+@router.post("/tts/preview")
+def preview_tts_voice(
+    req: TtsPreviewRequest,
+    tts: TtsVoiceService = Depends(get_tts_service),
+):
+    """Synthesize a short disposable preview WAV for Settings live voice playback."""
+    try:
+        wav_path = tts.synthesize_preview(
+            text=req.text,
+            provider_id=req.provider_id,
+            voice_id=req.voice_id,
+            delivery_style=req.delivery_style,
+            speaking_rate=req.speaking_rate,
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return FileResponse(str(wav_path), media_type="audio/wav", filename=wav_path.name)
+
+
 @router.get("/presenter/providers", response_model=List[AvatarProviderCapability])
 def list_avatar_providers(
     generator: AvatarGeneratorService = Depends(get_avatar_generator_service),
@@ -433,3 +499,50 @@ def get_presenter_expression_image(
     except ValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return FileResponse(str(path))
+
+
+# ---------------------------------------------------------------------------
+# Optional, cleanly removable Modular 3D Avatar Engine endpoints (ZE-21.1)
+# ---------------------------------------------------------------------------
+
+@router.get("/avatar-3d/status")
+def get_avatar_3d_status():
+    """Probe the isolated Modular 3D Avatar Engine without hard-coupling core startup."""
+    try:
+        from app.voice_studio.avatar_3d import get_avatar_3d_capability
+
+        return get_avatar_3d_capability()
+    except ImportError:
+        return {"enabled": False, "removable_module": True, "reason": "avatar_3d module not installed"}
+
+
+@router.get("/avatar-3d/presets")
+def get_avatar_3d_presets():
+    """List available 3D avatar host presets."""
+    try:
+        from app.voice_studio.avatar_3d import list_3d_presets
+
+        return list_3d_presets()
+    except ImportError:
+        raise HTTPException(status_code=503, detail="Modular 3D Avatar Engine is not installed.")
+
+
+@router.post("/avatar-3d/render")
+def render_avatar_3d(
+    payload: Dict[str, Any] = Body(...),
+    request: Request = None,  # type: ignore[assignment]
+):
+    """Render an articulated 3D avatar MP4 synced to a narration WAV (or silent observer mode)."""
+    try:
+        from app.voice_studio.avatar_3d import Avatar3DRenderRequest, render_3d_avatar_video
+    except ImportError:
+        raise HTTPException(status_code=503, detail="Modular 3D Avatar Engine is not installed.")
+
+    settings = getattr(request.app.state, "settings", None) if request is not None else None
+    try:
+        req_model = Avatar3DRenderRequest.model_validate(payload)
+        return render_3d_avatar_video(req_model, settings=settings)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))

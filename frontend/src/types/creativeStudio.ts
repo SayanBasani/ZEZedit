@@ -45,6 +45,10 @@ export interface StyleDefaults {
   audio_fade_sec: number;
   subtitles_enabled: boolean;
   text_mode: string;
+  layout_template?: string | null;
+  cut_density?: string | null;
+  recommended_aspect?: string | null;
+  vfx_profile?: Record<string, any>;
   color: StyleColorDefaults;
 }
 
@@ -92,6 +96,10 @@ export interface ResolvedStyleConfig {
   audio_fade_sec: number;
   subtitles_enabled: boolean;
   text_mode: string;
+  layout_template?: string | null;
+  cut_density?: string | null;
+  recommended_aspect?: string | null;
+  vfx_profile?: Record<string, any>;
   requires_music: boolean;
   requires_tts: boolean;
   requires_avatar: boolean;
@@ -113,6 +121,8 @@ export interface EditingPlanSegment {
   layout_box?: string | null;
   transition_in?: string | null;
   transition_duration_sec: number;
+  effects_override?: Record<string, any> | null;
+  color_override?: Record<string, any> | null;
   metadata: Record<string, any>;
 }
 
@@ -127,9 +137,16 @@ export interface CreativeEditingPlan {
   style: ResolvedStyleConfig;
   segments: EditingPlanSegment[];
   text_overlays: Array<Record<string, any>>;
+  sticker_overlays?: Array<Record<string, any>>;
   sfx_events: Array<Record<string, any>>;
   voiceover_clips: Array<Record<string, any>>;
   music_media_id?: string | null;
+  music_track_id?: string | null;
+  music_mode?: 'none' | 'auto' | 'specific' | string;
+  music_hook_id?: string | null;
+  music_hook_source?: string | null;
+  music_mood?: string | null;
+  music_match_reason?: string | null;
   music_start_time?: number | null;
   music_end_time?: number | null;
   music_volume: number;
@@ -140,6 +157,74 @@ export interface CreativeEditingPlan {
   status: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface StickerAssetRecord {
+  id: string;
+  media_asset_id: string;
+  label: string;
+  category: 'builtin' | 'custom';
+  width: number;
+  height: number;
+  preview_url: string;
+}
+
+export interface StyleMusicMatchItem {
+  track_id: string;
+  title: string;
+  artist?: string | null;
+  match_score: number;
+  audio_profile: string;
+  bpm: number;
+  bass_energy_ratio: number;
+  recommended_start_time: number;
+  recommended_end_time: number;
+  reason: string;
+  matched_mood?: string | null;
+  mood_score?: number;
+  hook_id?: string | null;
+  hook_source?: string | null;
+  hook_label?: string | null;
+  hook_is_pinned?: boolean;
+  hook_prompt_note?: string | null;
+}
+
+export interface ReferenceStyleTelemetry {
+  duration_seconds: number;
+  width: number;
+  height: number;
+  fps: number;
+  aspect_ratio: string;
+  has_audio: boolean;
+  cut_count: number;
+  cuts_per_min: number;
+  median_shot_sec: number;
+  sub_1s_pct: number;
+  flash_per_min: number;
+  bw_pct: number;
+  avg_saturation: number;
+  avg_brightness: number;
+  has_bw_freeze_ending: boolean;
+  is_blur_stacked: boolean;
+  bpm: number;
+  bass_energy_ratio: number;
+  zcr: number;
+  silence_ratio: number;
+  rms_db: number;
+  audio_profile: string;
+  cut_on_beat_pct: number;
+  cut_timestamps: number[];
+}
+
+export interface ReferenceStyleCloneResult {
+  suggested_name: string;
+  recommended_style_id: string;
+  recommended_style_name: string;
+  recommended_modifier_ids: string[];
+  recommended_config: Record<string, any>;
+  telemetry: ReferenceStyleTelemetry;
+  summary_notes: string[];
+  saved_preset?: CreativePresetRecord | null;
 }
 
 export interface ParsedPromptPlan {
@@ -178,6 +263,10 @@ export interface CreativeGenerateRequest {
   layout_mode?: string;
   hook_text?: string;
   closing_text?: string;
+  sticker_id?: string;
+  sticker_position?: string;
+  sticker_start_sec?: number;
+  sticker_duration_sec?: number;
   slow_mo_intensity?: number;
   speed_up_intensity?: number;
   transition_intensity?: number;
@@ -193,14 +282,22 @@ export interface CreativeGenerateRequest {
   voice_id?: string;
   voice_profile_id?: string;
   speaking_rate?: number;
+  source_audio_volume?: number;
+  avatar_enabled?: boolean;
   presenter_id?: string;
   presenter_profile_id?: string;
   presenter_layout?: string;
+  avatar_mode?: '2d' | '3d';
+  avatar_3d_preset_id?: string;
+  avatar_3d_silent_observer?: boolean;
   presenter_mood?: string;
+  music_mode?: 'none' | 'auto' | 'specific';
   music_track_id?: string;
+  music_hook_id?: string;
   music_start_time?: number;
   music_end_time?: number;
   music_volume?: number;
+  exclude_music_track_ids?: string[];
   beat_sensitivity?: number;
   cut_density?: 'low' | 'medium' | 'high';
   prompt_text?: string;
@@ -211,18 +308,70 @@ export interface CreativeGenerateRequest {
   fps?: number;
   compile_timeline?: boolean;
   save_to_db?: boolean;
+  avoid_prior_segments?: boolean;
+  exclude_windows?: Array<{ source_media_id: string; source_in: number; source_out: number }>;
+  exclude_combos?: Array<Array<{ source_media_id: string; source_in: number; source_out: number }>>;
+  batch_index?: number;
+  diversity_max_jaccard?: number;
+  diversity_min_clip_diff?: number;
 }
 
 export interface CreativeGenerateResponse {
   plan: CreativeEditingPlan;
   timeline?: TimelineRecord | null;
   music_analysis?: MusicTrackAnalysis | null;
+  matched_music?: StyleMusicMatchItem | null;
+  music_mode_used?: 'none' | 'auto' | 'specific' | string;
   selected_character?: string | null;
   generated_script?: string | null;
   voiceover_asset_id?: string | null;
   presenter_asset_id?: string | null;
   parsed_prompt?: ParsedPromptPlan | null;
+  diversity_info?: {
+    max_jaccard_overlap: number;
+    min_clip_diff: number;
+    passed_gate: boolean;
+    prior_combos_checked: number;
+    strategy: string;
+    pool_size: number;
+  } | null;
   warnings: string[];
+}
+
+export interface CreativeBatchRequest {
+  request: CreativeGenerateRequest;
+  output_count: number;
+  auto_render?: boolean;
+  render_preset_id?: string;
+  target_aspect_ratio?: string;
+}
+
+export interface CreativeBatchItemStatus {
+  index: number;
+  status: 'completed' | 'failed' | string;
+  plan_id?: string | null;
+  timeline_id?: string | null;
+  render_job_id?: string | null;
+  title?: string | null;
+  music_track_id?: string | null;
+  diversity_info?: Record<string, any> | null;
+  error?: string | null;
+}
+
+export interface CreativeBatchStatusResponse {
+  batch_job_id: string;
+  project_id?: string | null;
+  status: 'queued' | 'running' | 'completed' | 'partial_failed' | 'failed' | string;
+  progress_pct: number;
+  current_stage: string;
+  output_count: number;
+  completed_count: number;
+  queued_render_count: number;
+  failed_count: number;
+  items: CreativeBatchItemStatus[];
+  error_message?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface CreativePresetRecord {
@@ -254,7 +403,10 @@ export interface CreatePresetRequest {
 export interface ApplyPresetRequest {
   project_id: string;
   media_asset_ids: string[];
+  music_mode?: 'none' | 'auto' | 'specific';
   music_track_id?: string;
+  music_hook_id?: string;
+  exclude_music_track_ids?: string[];
   target_duration_sec?: number;
   prompt_text_override?: string;
   overrides?: Record<string, any>;
@@ -266,6 +418,19 @@ export interface ApplyPresetRequest {
   save_to_db?: boolean;
 }
 
+export const MUSIC_MOOD_TAGS = [
+  'action',
+  'sad',
+  'romantic',
+  'suspense',
+  'dramatic',
+  'comedy',
+  'nostalgic',
+  'ambient',
+] as const;
+
+export type MusicMoodTag = (typeof MUSIC_MOOD_TAGS)[number];
+
 export interface MusicTrackRecord {
   id: string;
   project_id: string;
@@ -273,34 +438,109 @@ export interface MusicTrackRecord {
   title: string;
   artist?: string | null;
   source_type: string;
+  source_url?: string | null;
+  attribution_text?: string | null;
   rights_note: string;
   duration_seconds: number;
+  sample_rate?: number | null;
+  channels?: number | null;
+  codec?: string | null;
+  is_global?: boolean;
+  description?: string | null;
+  tags?: string[];
+  mood_tags?: string[];
+  genre_hint?: string | null;
+  user_notes?: string | null;
   created_at: string;
+  updated_at?: string | null;
+}
+
+export interface MusicTrackDeleteResult {
+  deleted: boolean;
+  track_id: string;
+  media_asset_id: string;
+  file_deleted: boolean;
+  reason?: string | null;
+}
+
+export interface AudioTextureProfile {
+  profile_id: string;
+  bass_energy_ratio: number;
+  zcr: number;
+  silence_ratio: number;
+  rms_db: number;
+  spectral_centroid_hz?: number;
+  spectral_flatness?: number;
+  dynamic_range?: number;
+  recommended_cut_density: string;
+  recommended_styles: string[];
+}
+
+export interface DetectedHookWindow {
+  label: string;
+  start_time: number;
+  end_time: number;
+  duration: number;
+  quality_score: number;
+  avg_energy: number;
+  dip_ratio: number;
+  bar_count: number;
+  mood_tag: string;
+  has_drop: boolean;
+  reason: string;
+}
+
+export interface MusicHookRecord {
+  id: string;
+  music_track_id: string;
+  source: 'manual' | 'ai';
+  label: string;
+  start_time: number;
+  end_time: number;
+  duration: number;
+  mood_tag?: string | null;
+  energy_score?: number | null;
+  prompt_note?: string | null;
+  is_pinned: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface MusicSection {
   label: string;
   start_time: number;
   end_time: number;
-  energy: number;
+  duration?: number;
+  avg_energy?: number;
+  energy?: number;
 }
 
 export interface MusicRecommendation {
-  mood_target: string;
+  mood_target?: string;
+  profile?: string;
   start_time: number;
   end_time: number;
-  score: number;
+  score?: number;
+  avg_energy?: number;
+  reason?: string;
 }
 
 export interface MusicTrackAnalysis {
+  id?: string;
   music_track_id: string;
+  media_asset_id?: string;
   duration_seconds: number;
   bpm: number;
-  beats: Array<{ time: number; strength: number }>;
+  beats: Array<number | { time: number; strength: number }>;
   downbeats: number[];
-  drops: Array<{ time: number; intensity: number }>;
+  drops: Array<{ timestamp?: number; time?: number; strength?: number; intensity?: number }>;
+  energy_curve?: number[];
   sections: MusicSection[];
   recommendations: Record<string, MusicRecommendation>;
+  audio_profile?: AudioTextureProfile | null;
+  mood_scores?: Record<string, number>;
+  hooks?: DetectedHookWindow[];
+  is_cached?: boolean;
 }
 
 export interface MomentIndexEntry {
@@ -343,12 +583,68 @@ export interface TtsProviderInfo {
   notes?: string;
 }
 
+export interface TtsVoiceCatalogItem {
+  voice_id: string;
+  display_name: string;
+  language: string;
+  gender: 'male' | 'female' | 'neutral' | string;
+  provider_id: string;
+}
+
+export interface OfflineVoiceModelsStatus {
+  kokoro: {
+    provider_id: string;
+    display_name: string;
+    license: string;
+    requires_network: boolean;
+    package_installed: boolean;
+    weights_ready: boolean;
+    ready: boolean;
+    size_bytes: number;
+    estimated_download_mb: number;
+    weights_dir: string;
+    manifest?: Record<string, any> | null;
+    voice_count: number;
+    voices: TtsVoiceCatalogItem[];
+  };
+  windows_sapi: {
+    provider_id: string;
+    display_name: string;
+    ready: boolean;
+    quality_tier: string;
+    requires_network: boolean;
+  };
+  whisper: {
+    provider_id: string;
+    display_name: string;
+    ready: boolean;
+    requires_network: boolean;
+  };
+  ollama: {
+    provider_id: string;
+    display_name: string;
+    base_url: string;
+    online: boolean;
+    models: string[];
+  };
+}
+
+export interface KokoroVerifyResult {
+  ok: boolean;
+  ready: boolean;
+  total_bytes: number;
+  weights_dir: string;
+  files: Record<string, { present: boolean; size_ok?: boolean; sha256_ok?: boolean; size_bytes?: number }>;
+}
+
 export interface PresenterPreset {
   presenter_id: string;
   name: string;
   role: string;
-  shirt_color_hex: string;
-  bg_color_hex: string;
+  gender?: string;
+  default_kokoro_voice?: string | null;
+  shirt_color_hex?: string;
+  bg_color_hex?: string;
 }
 
 export interface AvatarProviderCapability {

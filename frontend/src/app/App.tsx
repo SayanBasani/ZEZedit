@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Menu,
   Moon,
+  Music,
   Settings as SettingsIcon,
   Share2,
   Shield,
@@ -67,6 +68,11 @@ const CreativeStudioView = lazy(() =>
     default: m.CreativeStudioView,
   })),
 );
+const MusicLibraryView = lazy(() =>
+  import('../features/music/MusicLibraryView').then((m) => ({
+    default: m.MusicLibraryView,
+  })),
+);
 import {
   fetchHealth,
   fetchJobs,
@@ -83,6 +89,7 @@ export type NavSection =
   | 'video-dashboard'
   | 'projects'
   | 'timeline'
+  | 'music'
   | 'creative-studio'
   | 'queue'
   | 'ai-providers'
@@ -108,6 +115,7 @@ export const App: React.FC = () => {
       projects: '/projects',
       videos: '/videos',
       'creative-studio': '/creative-studio',
+      music: '/music',
       timeline: '/timeline',
       queue: '/processes',
       'ai-providers': '/ai-providers',
@@ -234,6 +242,7 @@ export const App: React.FC = () => {
       if (path === '/videos' || path === '/media' || path === '/exports') setActiveTab('videos');
       else if (path === '/creative-studio') setActiveTab('creative-studio');
       else if (path === '/projects') setActiveTab('projects');
+      else if (path === '/music') setActiveTab('music');
       else if (path === '/timeline') setActiveTab('timeline');
       else if (path === '/processes' || path === '/queue') setActiveTab('queue');
       else if (path === '/ai-providers') setActiveTab('ai-providers');
@@ -284,6 +293,16 @@ export const App: React.FC = () => {
       void loadProjectMedia(selectedProjectId);
     }
   }, [selectedProjectId, loadProjectMedia]);
+
+  // ZE-14.7: Sync sidebar project & media counts immediately after Clear All Data or project mutations
+  useEffect(() => {
+    const handleWorkspaceMutated = () => {
+      void loadGlobalData();
+      void loadProjectMedia(selectedProjectId || 'all');
+    };
+    window.addEventListener('zezedit:workspace-mutated', handleWorkspaceMutated);
+    return () => window.removeEventListener('zezedit:workspace-mutated', handleWorkspaceMutated);
+  }, [loadGlobalData, loadProjectMedia, selectedProjectId]);
 
   const isPageVisible = usePageVisibility();
   const hasLiveJobRef = useRef(false);
@@ -425,6 +444,14 @@ export const App: React.FC = () => {
             onClick={() => navigateTo('timeline')}
           />
 
+          <SidebarNavButton
+            active={activeTab === 'music'}
+            collapsed={sidebarCollapsed}
+            icon={<Music className="w-4 h-4" />}
+            label="Music Library"
+            onClick={() => navigateTo('music')}
+          />
+
           {/* 3. Operations & Queue */}
           <div className="pt-2.5 pb-0.5">
             {!sidebarCollapsed && (
@@ -539,6 +566,8 @@ export const App: React.FC = () => {
                 ? 'Creative Studio'
                 : activeTab === 'timeline'
                 ? 'Timeline Editor'
+                : activeTab === 'music'
+                ? 'Music Library'
                 : activeTab === 'queue'
                 ? 'Central Process Manager'
                 : activeTab === 'ai-providers'
@@ -709,6 +738,13 @@ export const App: React.FC = () => {
                 setActiveTab('queue');
                 window.history.pushState(null, '', '/processes');
               }}
+            />
+          )}
+
+          {activeTab === 'music' && (
+            <MusicLibraryView
+              projects={projects}
+              selectedProjectId={selectedProjectId}
             />
           )}
 

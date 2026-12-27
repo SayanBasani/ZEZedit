@@ -565,7 +565,7 @@ export const ExportStudio: React.FC<ExportStudioProps> = ({
                         <Volume2 className="w-3.5 h-3.5" /> Source Volume
                       </span>
                       <span className="font-mono text-brand font-semibold">
-                        {Math.round(audioConfig.volume * 100)}%
+                        {Math.round((audioConfig.volume ?? 1.0) * 100)}%
                       </span>
                     </div>
                     <input
@@ -573,7 +573,7 @@ export const ExportStudio: React.FC<ExportStudioProps> = ({
                       min={0.0}
                       max={2.0}
                       step={0.05}
-                      value={audioConfig.volume}
+                      value={audioConfig.volume ?? 1.0}
                       onChange={(e) => setAudioConfig({ ...audioConfig, volume: Number(e.target.value) })}
                       className="w-full h-1.5 bg-surface rounded appearance-none cursor-pointer accent-brand"
                     />

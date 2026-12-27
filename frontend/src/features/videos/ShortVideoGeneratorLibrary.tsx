@@ -155,6 +155,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
     setFetchError(null);
     try {
       const res = await fetchAllMedia({
+        media_type: 'video',
         search: debouncedSearch.trim() || undefined,
         resolution: resolutionFilter !== 'all' ? resolutionFilter : undefined,
         format: formatFilter !== 'all' ? formatFilter : undefined,
@@ -686,7 +687,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             </h1>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              25 Styles &amp; Batch AI Ready
+              33 Styles &amp; Batch AI Ready
             </span>
           </div>
           <p className="text-xs text-text-secondary max-w-2xl">
@@ -841,7 +842,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border flex items-center gap-1">
                 <Wand2 className="w-3 h-3 text-indigo-400" />
-                25 Creative Styles
+                33 Creative Styles
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border">
                 9:16 · 1:1 · 16:9

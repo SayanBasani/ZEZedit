@@ -153,6 +153,7 @@ def test_ze_4_1_to_4_4_all_eight_core_styles_and_real_renders(tmp_path: Path):
                 "primary_style_id": "multi_clip_storytelling",
                 "theme": "betrayal",
                 "target_duration_sec": 3.0,
+                "avoid_prior_segments": False,
             },
         )
         assert r_story.status_code == 200

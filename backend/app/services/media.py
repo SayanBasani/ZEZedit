@@ -510,6 +510,7 @@ class MediaService:
         integrity_status: Optional[str] = None,
         analysis_status: Optional[str] = None,
         missing_thumbnail: Optional[bool] = None,
+        include_internal: bool = False,
         sort_by: str = "created_at",
         sort_order: str = "desc",
         page: int = 1,
@@ -519,6 +520,23 @@ class MediaService:
         """List media assets with server-side search, filtering, allowlisted sorting, and pagination."""
         where_clauses = ["1=1"]
         params: list = []
+
+        if not include_internal:
+            where_clauses.extend(
+                [
+                    "id NOT LIKE 'avt_%'",
+                    "id NOT LIKE 'tts_%'",
+                    "id NOT LIKE 'sfx_%'",
+                    "id NOT LIKE 'stk_%'",
+                    "id NOT LIKE 'vref_%'",
+                    "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_presenter/%'",
+                    "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_tts/%'",
+                    "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_sfx/%'",
+                    "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_stickers/%'",
+                    "REPLACE(storage_path, '\\', '/') NOT LIKE '%/exports/%'",
+                    "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_stems/%'",
+                ]
+            )
 
         if project_id and project_id != "all":
             where_clauses.append("project_id = ?")

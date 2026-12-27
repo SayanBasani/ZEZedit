@@ -29,6 +29,12 @@ from app.models.export import (
     RenderExportRequest,
 )
 from app.services.export_service import ExportService
+from app.services.export_song_swap_service import (
+    ExportSongSwapService,
+    SwapSongRequest,
+    SwapSongResult,
+    SwapSongSuggestionsResponse,
+)
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger("zezedit.api.exports")
@@ -67,6 +73,14 @@ def get_export_service(request: Request) -> ExportService:
         settings.storage_root
     )
     return ExportService(settings=settings, db_path=layout.db_file)
+
+
+def get_song_swap_service(request: Request) -> ExportSongSwapService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout: StorageLayout = getattr(request.app.state, "storage", None) or StorageLayout.from_root(
+        settings.storage_root
+    )
+    return ExportSongSwapService(settings=settings, db_path=layout.db_file)
 
 
 # -----------------------------------------------------------------------------
@@ -383,6 +397,33 @@ def cancel_export(
         return service.cancel_export_render(project_id=project_id, export_id=export_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/{export_id}/swap-song/suggestions", response_model=SwapSongSuggestionsResponse)
+def get_export_swap_song_suggestions(
+    project_id: str,
+    export_id: str,
+    swap_service: ExportSongSwapService = Depends(get_song_swap_service),
+) -> SwapSongSuggestionsResponse:
+    """Rank alternative library tracks & hooks for fast audio-only swapping on an export (ZE-16.6)."""
+    try:
+        return swap_service.get_suggestions(project_id, export_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@router.post("/{export_id}/swap-song", response_model=SwapSongResult)
+def swap_export_song(
+    project_id: str,
+    export_id: str,
+    payload: SwapSongRequest,
+    swap_service: ExportSongSwapService = Depends(get_song_swap_service),
+) -> SwapSongResult:
+    """Swap or remove background music via fast FFmpeg `-c:v copy` remux (no video re-encode) (ZE-16.6)."""
+    try:
+        return swap_service.swap_song(project_id, export_id, payload)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
 def _cleanup_temp_file(p: Path) -> None:

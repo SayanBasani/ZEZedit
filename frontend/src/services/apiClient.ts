@@ -2253,6 +2253,32 @@ export function getExportDownloadUrl(projectId: string, exportId: string): strin
   return `${API_BASE}/projects/${projectId}/exports/${exportId}/download`;
 }
 
+export function fetchSwapSongSuggestions(
+  projectId: string,
+  exportId: string
+): Promise<import('../types/exports').SwapSongSuggestionsResponse> {
+  return request<import('../types/exports').SwapSongSuggestionsResponse>(
+    `/projects/${projectId}/exports/${exportId}/swap-song/suggestions`,
+    {},
+    60000
+  );
+}
+
+export function swapExportSong(
+  projectId: string,
+  exportId: string,
+  payload: import('../types/exports').SwapSongRequest
+): Promise<import('../types/exports').SwapSongResult> {
+  return request<import('../types/exports').SwapSongResult>(
+    `/projects/${projectId}/exports/${exportId}/swap-song`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    60000
+  );
+}
+
 // ==================== TIMELINE & AI VIDEO EDITOR ====================
 
 export function fetchTimeline(projectId: string): Promise<TimelineRecord> {
@@ -4067,6 +4093,27 @@ export function generateCreativeStyle(
   );
 }
 
+export function startCreativeBatchGeneration(
+  payload: import('../types/creativeStudio').CreativeBatchRequest
+): Promise<import('../types/creativeStudio').CreativeBatchStatusResponse> {
+  return request<import('../types/creativeStudio').CreativeBatchStatusResponse>(
+    '/styles/generate-batch',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    30000
+  );
+}
+
+export function fetchCreativeBatchStatus(
+  batchJobId: string
+): Promise<import('../types/creativeStudio').CreativeBatchStatusResponse> {
+  return request<import('../types/creativeStudio').CreativeBatchStatusResponse>(
+    `/styles/batches/${batchJobId}`
+  );
+}
+
 export function listProjectCreativePlans(
   projectId: string
 ): Promise<import('../types/creativeStudio').CreativeEditingPlan[]> {
@@ -4178,21 +4225,110 @@ export function applyCreativePreset(
 }
 
 export function fetchProjectMusicTracks(
-  projectId: string
+  projectId: string,
+  includeGlobal = false
 ): Promise<import('../types/creativeStudio').MusicTrackRecord[]> {
+  const qs = includeGlobal ? '?include_global=true' : '';
   return request<import('../types/creativeStudio').MusicTrackRecord[]>(
-    `/projects/${projectId}/music`
+    `/projects/${projectId}/music${qs}`
   );
+}
+
+export function matchMusicForStyle(
+  projectId: string,
+  styleId: string,
+  targetDurationSec = 20.0,
+  options?: {
+    preferredMood?: string;
+    contextText?: string;
+    includeGlobal?: boolean;
+    excludeTrackIds?: string[];
+  }
+): Promise<import('../types/creativeStudio').StyleMusicMatchItem[]> {
+  return request<import('../types/creativeStudio').StyleMusicMatchItem[]>(
+    `/projects/${projectId}/music/match-style`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        style_id: styleId,
+        target_duration_sec: targetDurationSec,
+        preferred_mood: options?.preferredMood,
+        context_text: options?.contextText,
+        include_global: options?.includeGlobal ?? true,
+        exclude_track_ids: options?.excludeTrackIds ?? [],
+      }),
+    },
+    60000
+  );
+}
+
+export function fetchStyleStickers(
+  projectId?: string
+): Promise<import('../types/creativeStudio').StickerAssetRecord[]> {
+  const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+  return request<import('../types/creativeStudio').StickerAssetRecord[]>(`/styles/stickers${qs}`);
+}
+
+export async function uploadStyleSticker(
+  projectId: string,
+  file: File,
+  label?: string
+): Promise<import('../types/creativeStudio').StickerAssetRecord> {
+  const form = new FormData();
+  form.append('project_id', projectId);
+  if (label) form.append('label', label);
+  form.append('file', file);
+  const res = await fetch(`${API_BASE}/styles/stickers/upload`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new ApiClientError(`Sticker upload failed (${res.status})`, `HTTP_${res.status}`);
+  }
+  return (await res.json()) as import('../types/creativeStudio').StickerAssetRecord;
+}
+
+export async function cloneReferenceStyle(
+  file: File,
+  options: { projectId?: string; presetName?: string; savePreset?: boolean } = {}
+): Promise<import('../types/creativeStudio').ReferenceStyleCloneResult> {
+  const form = new FormData();
+  form.append('file', file);
+  if (options.projectId) form.append('project_id', options.projectId);
+  if (options.presetName) form.append('preset_name', options.presetName);
+  form.append('save_preset', options.savePreset ? 'true' : 'false');
+  const res = await fetch(`${API_BASE}/styles/clone-reference`, {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new ApiClientError(`Reference analysis failed (${res.status})`, `HTTP_${res.status}`);
+  }
+  return (await res.json()) as import('../types/creativeStudio').ReferenceStyleCloneResult;
 }
 
 export async function uploadProjectMusic(
   projectId: string,
   file: File,
-  title?: string
+  title?: string,
+  extras?: {
+    artist?: string;
+    description?: string;
+    tags?: string;
+    moodTags?: string;
+    userNotes?: string;
+    isGlobal?: boolean;
+  }
 ): Promise<import('../types/creativeStudio').MusicTrackRecord> {
   const form = new FormData();
   form.append('file', file);
   if (title) form.append('title', title);
+  if (extras?.artist) form.append('artist', extras.artist);
+  if (extras?.description) form.append('description', extras.description);
+  if (extras?.tags) form.append('tags', extras.tags);
+  if (extras?.moodTags) form.append('mood_tags', extras.moodTags);
+  if (extras?.userNotes) form.append('user_notes', extras.userNotes);
+  if (extras?.isGlobal !== undefined) form.append('is_global', extras.isGlobal ? 'true' : 'false');
   const res = await fetch(`${API_BASE}/projects/${projectId}/music/upload`, {
     method: 'POST',
     body: form,
@@ -4201,6 +4337,71 @@ export async function uploadProjectMusic(
     throw new ApiClientError(`Music upload failed (${res.status})`, `HTTP_${res.status}`);
   }
   return (await res.json()) as import('../types/creativeStudio').MusicTrackRecord;
+}
+
+export function fetchMusicLibrary(params?: {
+  projectId?: string;
+  includeGlobal?: boolean;
+  mood?: string;
+  query?: string;
+}): Promise<import('../types/creativeStudio').MusicTrackRecord[]> {
+  const qs = new URLSearchParams();
+  if (params?.projectId && params.projectId !== 'all') qs.set('project_id', params.projectId);
+  if (params?.includeGlobal !== undefined) qs.set('include_global', params.includeGlobal ? 'true' : 'false');
+  if (params?.mood && params.mood !== 'all') qs.set('mood', params.mood);
+  if (params?.query && params.query.trim()) qs.set('query', params.query.trim());
+  const qStr = qs.toString();
+  return request<import('../types/creativeStudio').MusicTrackRecord[]>(`/music${qStr ? `?${qStr}` : ''}`);
+}
+
+export function updateMusicTrack(
+  musicTrackId: string,
+  payload: {
+    title?: string;
+    artist?: string;
+    description?: string;
+    tags?: string[];
+    mood_tags?: string[];
+    genre_hint?: string;
+    user_notes?: string;
+    is_global?: boolean;
+  }
+): Promise<import('../types/creativeStudio').MusicTrackRecord> {
+  return request<import('../types/creativeStudio').MusicTrackRecord>(`/music/${musicTrackId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMusicTrack(
+  musicTrackId: string,
+  deleteFile = true
+): Promise<import('../types/creativeStudio').MusicTrackDeleteResult> {
+  return request<import('../types/creativeStudio').MusicTrackDeleteResult>(
+    `/music/${musicTrackId}?delete_file=${deleteFile ? 'true' : 'false'}`,
+    { method: 'DELETE' }
+  );
+}
+
+export function importMusicFromUrl(
+  projectId: string,
+  payload: {
+    url: string;
+    title?: string;
+    artist?: string;
+    description?: string;
+    user_notes?: string;
+    is_global?: boolean;
+  }
+): Promise<import('../types/creativeStudio').MusicTrackRecord> {
+  return request<import('../types/creativeStudio').MusicTrackRecord>(
+    `/projects/${projectId}/music/from-url`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    180000
+  );
 }
 
 export function extractMusicFromVideo(
@@ -4218,19 +4419,140 @@ export function extractMusicFromVideo(
   );
 }
 
-export function analyzeMusicTrack(
+export function fetchMusicAnalysis(
   musicTrackId: string,
-  windowDuration = 30.0
+  windowDuration = 20.0
 ): Promise<import('../types/creativeStudio').MusicTrackAnalysis> {
   return request<import('../types/creativeStudio').MusicTrackAnalysis>(
-    `/music/${musicTrackId}/analyze?window_duration=${windowDuration}`,
+    `/music/${musicTrackId}/analysis?window_duration=${windowDuration}`,
+    {},
+    60000
+  );
+}
+
+export function analyzeMusicTrack(
+  musicTrackId: string,
+  windowDuration = 30.0,
+  forceRefresh = false
+): Promise<import('../types/creativeStudio').MusicTrackAnalysis> {
+  return request<import('../types/creativeStudio').MusicTrackAnalysis>(
+    `/music/${musicTrackId}/analyze?window_duration=${windowDuration}&force_refresh=${forceRefresh ? 'true' : 'false'}`,
     { method: 'POST' },
     60000
   );
 }
 
+export function fetchMusicHooks(
+  musicTrackId: string
+): Promise<import('../types/creativeStudio').MusicHookRecord[]> {
+  return request<import('../types/creativeStudio').MusicHookRecord[]>(`/music/${musicTrackId}/hooks`);
+}
+
+export function createMusicHook(
+  musicTrackId: string,
+  payload: {
+    label: string;
+    start_time: number;
+    end_time: number;
+    mood_tag?: string;
+    prompt_note?: string;
+    is_pinned?: boolean;
+  }
+): Promise<import('../types/creativeStudio').MusicHookRecord> {
+  return request<import('../types/creativeStudio').MusicHookRecord>(`/music/${musicTrackId}/hooks`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMusicHook(
+  musicTrackId: string,
+  hookId: string,
+  payload: {
+    label?: string;
+    start_time?: number;
+    end_time?: number;
+    mood_tag?: string;
+    prompt_note?: string;
+    is_pinned?: boolean;
+  }
+): Promise<import('../types/creativeStudio').MusicHookRecord> {
+  return request<import('../types/creativeStudio').MusicHookRecord>(
+    `/music/${musicTrackId}/hooks/${hookId}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function deleteMusicHook(
+  musicTrackId: string,
+  hookId: string
+): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/music/${musicTrackId}/hooks/${hookId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function getMusicStreamUrl(musicTrackId: string): string {
+  return `${API_BASE}/music/${musicTrackId}/stream`;
+}
+
 export function fetchTtsProviders(): Promise<import('../types/creativeStudio').TtsProviderInfo[]> {
   return request<import('../types/creativeStudio').TtsProviderInfo[]>('/voice-studio/tts/providers');
+}
+
+export function fetchOfflineVoiceModelsStatus(): Promise<
+  import('../types/creativeStudio').OfflineVoiceModelsStatus
+> {
+  return request<import('../types/creativeStudio').OfflineVoiceModelsStatus>(
+    '/voice-studio/tts/models'
+  );
+}
+
+export function verifyKokoroVoiceModel(): Promise<
+  import('../types/creativeStudio').KokoroVerifyResult
+> {
+  return request<import('../types/creativeStudio').KokoroVerifyResult>(
+    '/voice-studio/tts/models/kokoro/verify',
+    { method: 'POST' }
+  );
+}
+
+export function downloadKokoroVoiceModel(force = false): Promise<Record<string, any>> {
+  const qs = force ? '?force=true' : '';
+  return request<Record<string, any>>(`/voice-studio/tts/models/kokoro/download${qs}`, {
+    method: 'POST',
+  });
+}
+
+export function deleteKokoroVoiceModel(): Promise<{
+  deleted: boolean;
+  removed_files: string[];
+  freed_bytes: number;
+}> {
+  return request(`/voice-studio/tts/models/kokoro`, { method: 'DELETE' });
+}
+
+export async function previewTtsVoice(payload: {
+  text?: string;
+  provider_id?: string;
+  voice_id?: string;
+  delivery_style?: string;
+  speaking_rate?: number;
+}): Promise<string> {
+  const res = await fetch(`${API_BASE}/voice-studio/tts/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new ApiClientError(errText || `Voice preview failed (${res.status})`, `HTTP_${res.status}`);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }
 
 export function fetchPresenterPresets(): Promise<import('../types/creativeStudio').PresenterPreset[]> {
@@ -4291,6 +4613,19 @@ export async function uploadPresenterReferenceImage(
     throw new ApiClientError(errText || `Reference photo upload failed (${res.status})`, `HTTP_${res.status}`);
   }
   return (await res.json()) as import('../types/creativeStudio').PresenterProfileUploadResponse;
+}
+
+export function getPresenterReferenceImageUrl(profileId: string): string {
+  return `${API_BASE}/voice-studio/presenters/${encodeURIComponent(profileId)}/reference-image`;
+}
+
+export function deletePresenterProfile(
+  profileId: string
+): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(
+    `/voice-studio/presenters/${encodeURIComponent(profileId)}`,
+    { method: 'DELETE' }
+  );
 }
 
 export async function analyzeReferenceVoice(payload: {

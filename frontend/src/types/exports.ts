@@ -18,12 +18,67 @@ export interface CaptionConfigItem {
 }
 
 export interface AudioConfigItem {
-  volume: number;
-  fade_in_seconds: number;
-  fade_out_seconds: number;
-  normalize_loudness: boolean;
-  sample_rate: number;
-  channels: number;
+  volume?: number;
+  fade_in_seconds?: number;
+  fade_out_seconds?: number;
+  normalize_loudness?: boolean;
+  sample_rate?: number;
+  channels?: number;
+  // ZE-16.5 / ZE-16.6 music & swap metadata
+  music_mode?: 'none' | 'auto' | 'specific' | 'swapped' | 'custom_timeline' | string;
+  music_track_id?: string | null;
+  music_media_id?: string | null;
+  music_title?: string | null;
+  music_start_time?: number | null;
+  music_end_time?: number | null;
+  music_volume?: number;
+  base_audio_volume?: number;
+  music_hook_id?: string | null;
+  music_hook_source?: string | null;
+  music_mood?: string | null;
+  music_match_reason?: string | null;
+  ducking_enabled?: boolean;
+  has_base_no_music_stem?: boolean;
+  base_no_music_stem_path?: string | null;
+  swap_count?: number;
+  last_swapped_at?: string | null;
+}
+
+export interface SwapSongRequest {
+  music_track_id?: string | null;
+  remove_music?: boolean;
+  music_hook_id?: string | null;
+  music_start_time?: number | null;
+  music_end_time?: number | null;
+  music_volume?: number;
+  base_audio_volume?: number;
+  fade_in_sec?: number;
+  fade_out_sec?: number;
+  ducking_enabled?: boolean;
+}
+
+export interface SwapSongSuggestionsResponse {
+  export_id: string;
+  title: string;
+  duration_seconds: number;
+  style_id: string;
+  target_mood: string;
+  has_base_no_music_stem: boolean;
+  current_audio: AudioConfigItem;
+  suggestions: import('./creativeStudio').StyleMusicMatchItem[];
+  hooks_by_track: Record<string, import('./creativeStudio').MusicHookRecord[]>;
+}
+
+export interface SwapSongResult {
+  export_id: string;
+  output_path: string;
+  output_filename: string;
+  file_size_bytes: number;
+  duration_seconds: number;
+  elapsed_ms: number;
+  video_copied: boolean;
+  audio_config: AudioConfigItem;
+  validation_status: string;
 }
 
 export interface ExportPresetItem {

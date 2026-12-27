@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Cpu, HardDrive, Layers, Pin, ShieldCheck } from 'lucide-react';
+import { Cpu, HardDrive, Layers, Pin, ShieldCheck, X } from 'lucide-react';
 import { fetchSystemResources } from '../../services/apiClient';
 import { usePageVisibility } from '../../services/pollingCoordinator';
 import { SystemResourceMetrics } from '../../types/system';
@@ -41,7 +41,7 @@ export const ResourceInspector: React.FC = () => {
     };
   }, [isOpen, isPageVisible]);
 
-  // Keyboard Escape and Outside Click dismiss
+  // Keyboard Escape and Outside Click dismiss (outside clicks ignored while pinned)
   useEffect(() => {
     if (!isOpen) return;
 
@@ -53,19 +53,21 @@ export const ResourceInspector: React.FC = () => {
     };
 
     const handleClickOutside = (e: MouseEvent) => {
+      if (isPinned) return;
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false);
-        setIsPinned(false);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handleClickOutside);
+    if (!isPinned) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isOpen]);
+  }, [isOpen, isPinned]);
 
   const handleMouseEnter = () => {
     if (closeTimeoutRef.current) {
@@ -145,14 +147,29 @@ export const ResourceInspector: React.FC = () => {
             </div>
             <div className="flex items-center gap-1">
               <button
+                type="button"
                 onClick={togglePin}
-                className={`p-1 rounded hover:bg-surface-hover transition ${
-                  isPinned ? 'text-indigo-400 bg-indigo-500/10' : 'text-text-muted hover:text-text-primary'
+                className={`p-1 rounded hover:bg-surface-hover transition flex items-center gap-1 ${
+                  isPinned ? 'text-indigo-400 bg-indigo-500/15 border border-indigo-500/35' : 'text-text-muted hover:text-text-primary'
                 }`}
                 title={isPinned ? 'Unpin floating window' : 'Pin window open'}
                 aria-label="Pin inspector window"
+                aria-pressed={isPinned}
               >
                 <Pin className="w-3.5 h-3.5" />
+                {isPinned && <span className="text-[10px] font-medium pr-0.5">Pinned</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPinned(false);
+                  setIsOpen(false);
+                }}
+                className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-surface-hover transition"
+                title="Close inspector"
+                aria-label="Close inspector window"
+              >
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>

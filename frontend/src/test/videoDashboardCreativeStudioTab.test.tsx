@@ -164,8 +164,8 @@ describe('ZE-12.3 Embedded Creative Studio Tab in VideoEditDashboard', () => {
       expect(screen.getByText('Hero Cut')).toBeInTheDocument();
     });
 
-    // Header handoff button is distinct from the embedded tab label
-    expect(screen.getByRole('button', { name: 'Multi-Video Studio' })).toBeInTheDocument();
+    // Header no longer duplicates Multi-Video Studio; open embedded Creative Studio tab
+    expect(screen.queryByRole('button', { name: 'Multi-Video Studio' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Creative Studio' }));
 
     // Embedded Creative Studio mounts without project dropdown and scopes plans strictly to med_a

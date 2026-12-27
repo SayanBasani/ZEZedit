@@ -474,6 +474,9 @@ class ApplyPresetRequest(BaseModel):
     project_id: str
     media_asset_ids: List[str] = Field(min_length=1)
     music_track_id: Optional[str] = None
+    music_mode: Optional[str] = None
+    music_hook_id: Optional[str] = None
+    exclude_music_track_ids: List[str] = Field(default_factory=list)
     target_duration_sec: Optional[float] = Field(default=None, ge=3.0, le=90.0)
     prompt_text_override: Optional[str] = None
     overrides: Dict[str, Any] = Field(default_factory=dict)
@@ -677,6 +680,12 @@ class SavedPresetService:
         }
         if req.music_track_id is not None:
             payload["music_track_id"] = req.music_track_id
+        if req.music_mode is not None:
+            payload["music_mode"] = req.music_mode
+        if req.music_hook_id is not None:
+            payload["music_hook_id"] = req.music_hook_id
+        if req.exclude_music_track_ids:
+            payload["exclude_music_track_ids"] = list(req.exclude_music_track_ids)
         if req.target_duration_sec is not None:
             payload["target_duration_sec"] = req.target_duration_sec
         return payload

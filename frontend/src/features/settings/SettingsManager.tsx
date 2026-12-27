@@ -34,6 +34,7 @@ import { Card } from '../../components/ui/Card';
 import { Dialog } from '../../components/ui/Dialog';
 import { useTheme } from '../../context/ThemeContext';
 import { AIProviderManager } from '../providers/AIProviderManager';
+import { OfflineVoiceModelsCard } from './OfflineVoiceModelsCard';
 import {
   clearAllUserData,
   createBackup,
@@ -286,6 +287,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       setSuccessToast(`Cache cleaned: ${res.deleted_files_count} files removed, freed ${formatBytes(res.freed_bytes)}.`);
       setCleanupPreview(null);
       void loadData();
+      window.dispatchEvent(new CustomEvent('zezedit:workspace-mutated'));
     } catch (err) {
       setErrorToast(err instanceof Error ? err.message : 'Failed to execute cache cleanup');
     } finally {
@@ -421,6 +423,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
         `Total Storage Reclamation Complete: Reclaimed ${freedText} (${res.deleted_files_count} files removed, ${tablesText}).`
       );
       void loadData();
+      window.dispatchEvent(new CustomEvent('zezedit:workspace-mutated'));
     } catch (err) {
       setErrorToast(err instanceof Error ? err.message : 'Failed to clear user data');
     } finally {
@@ -436,6 +439,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       setSuccessToast(`Backup snapshot '${res.backup_filename}' created and verified.`);
       setBackupLabel('manual');
       void loadData();
+      window.dispatchEvent(new CustomEvent('zezedit:workspace-mutated'));
     } catch (err) {
       setErrorToast(err instanceof Error ? err.message : 'Failed to create backup');
     } finally {
@@ -453,6 +457,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       const res = await restoreBackup(filename);
       setSuccessToast(`Restored successfully from '${res.restored_from}'. Pre-restore safety copy saved to '${res.safety_snapshot}'.`);
       void loadData();
+      window.dispatchEvent(new CustomEvent('zezedit:workspace-mutated'));
     } catch (err) {
       setErrorToast(err instanceof Error ? err.message : 'Failed to restore backup');
     } finally {
@@ -1867,6 +1872,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       {activeTab === 'providers' && (
         <div className="space-y-6">
           <AIProviderManager />
+          <OfflineVoiceModelsCard />
         </div>
       )}
 

@@ -108,9 +108,9 @@ describe('Session 6C: Generated Videos and Batch Export UI', () => {
       expect(screen.getByText('Interview Clip')).toBeDefined();
     });
 
-    // Switch to Generated Shorts tab
-    const shortsTab = screen.getByRole('button', { name: /Generated Shorts/i });
-    fireEvent.click(shortsTab);
+    // Switch to Generated Videos tab (which now hosts Discovered Candidates per ZE-14.2)
+    const videosTab = screen.getByRole('button', { name: /Generated Videos/i });
+    fireEvent.click(videosTab);
 
     // Verify candidates load
     await waitFor(() => {

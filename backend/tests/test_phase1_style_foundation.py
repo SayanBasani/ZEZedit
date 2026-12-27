@@ -130,9 +130,9 @@ def _seed_project_and_media(db_path: Path, video_path: Path, *, duration: float 
 def test_ze_1_1_style_catalog_complete_and_subtitles_off_by_default():
     registry = StyleRegistry()
     styles = registry.list_styles()
-    assert len(styles) == 25
+    assert len(styles) == 33
     numbers = sorted(s.number for s in styles)
-    assert numbers == list(range(1, 26))
+    assert numbers == list(range(1, 34))
     for spec in styles:
         assert spec.defaults.subtitles_enabled is False, f"{spec.id} must default subtitles OFF"
 
@@ -142,6 +142,7 @@ def test_ze_1_1_style_catalog_complete_and_subtitles_off_by_default():
         "action_music_sync",
         "anime_cartoon_action",
         "action_compilation",
+        "sfx_amv_flash",
     }
     modifiers = registry.list_styles(modifiers_only=True)
     assert "beat_sync" in {m.id for m in modifiers}
@@ -201,7 +202,7 @@ def test_ze_1_1_and_1_3_api_routes_and_migration_lf(tmp_path: Path):
     with TestClient(app) as client:
         r = client.get("/api/v1/styles")
         assert r.status_code == 200
-        assert len(r.json()) == 25
+        assert len(r.json()) == 33
 
         r_one = client.get("/api/v1/styles/character_edit")
         assert r_one.status_code == 200

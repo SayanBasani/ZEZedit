@@ -510,6 +510,17 @@ class ExportService:
                 except Exception as exc:
                     logger.warning("Could not delete export file %s: %s", p, exc)
 
+            # 4b. Clean up immutable base_no_music stem file if stored inside storage_root
+            stem_raw = (export.audio_config or {}).get("base_no_music_stem_path") if isinstance(export.audio_config, dict) else None
+            if stem_raw:
+                try:
+                    sp = Path(str(stem_raw)).resolve()
+                    storage_root = self.settings.storage_root.resolve()
+                    if sp.is_relative_to(storage_root) and sp.is_file():
+                        sp.unlink(missing_ok=True)
+                except Exception as exc:
+                    logger.debug("Could not remove base_no_music stem for %s: %s", export_id, exc)
+
             # 5. Database removal / retention
             if has_pub_history:
                 # Soft-delete the export record to preserve social publication history

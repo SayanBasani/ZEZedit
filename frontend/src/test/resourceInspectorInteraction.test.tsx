@@ -78,6 +78,17 @@ describe('Milestone 24: ResourceInspector Component Interactive Verification (ZE
     // Mouse leave should keep it open when pinned
     fireEvent.mouseLeave(trigger.parentElement || trigger);
     expect(screen.getByText('Resource Inspector')).toBeInTheDocument();
+
+    // Outside click must ALSO keep it open when pinned (ZE-20.2)
+    fireEvent.mouseDown(document.body);
+    expect(screen.getByText('Resource Inspector')).toBeInTheDocument();
+    expect(pinBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Unpinning restores outside-click dismissal
+    fireEvent.click(pinBtn);
+    expect(pinBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByText('Resource Inspector')).not.toBeInTheDocument();
   });
 
   it('closes inspector when user presses Escape key', async () => {

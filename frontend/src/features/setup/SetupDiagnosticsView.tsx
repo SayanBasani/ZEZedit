@@ -46,7 +46,7 @@ export const SetupDiagnosticsView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<boolean>(false);
   const [unifiedDiag, setUnifiedDiag] = useState<UnifiedDiagnosticsResponse | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState<boolean>(true);
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -139,7 +139,7 @@ export const SetupDiagnosticsView: React.FC = () => {
             ZEZ Setup &amp; Runtime Diagnostics
           </h1>
           <p className="text-xs text-text-muted mt-0.5">
-            Inspect OS, hardware, pinned dependency profiles, and isolated optional AI environments.
+            Plain-English system health overview. Expand technical details below for full package and environment diagnostics.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -183,6 +183,93 @@ export const SetupDiagnosticsView: React.FC = () => {
         >
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {/* At-a-Glance Plain-English Health Cards (ZE-20.3) */}
+      {(capabilities || diagnostics || unifiedDiag) && (
+        <div
+          data-testid="diagnostics-summary-cards"
+          className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs"
+        >
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-text-primary flex items-center gap-1.5">
+                <Terminal className="w-4 h-4 text-indigo-400" />
+                Core Runtime
+              </span>
+              <Badge
+                variant={
+                  (capabilities?.ffmpeg.ffmpeg_available ?? unifiedDiag?.tooling.ffmpeg_available ?? Boolean(diagnostics?.ffmpeg_version))
+                    ? 'success'
+                    : 'danger'
+                }
+              >
+                {(capabilities?.ffmpeg.ffmpeg_available ?? unifiedDiag?.tooling.ffmpeg_available ?? Boolean(diagnostics?.ffmpeg_version))
+                  ? 'Ready'
+                  : 'Missing'}
+              </Badge>
+            </div>
+            <p className="text-[11px] text-text-secondary">
+              Video engine:{' '}
+              <span className="font-mono text-text-primary">
+                {capabilities?.ffmpeg.active_encoder_family || 'CPU'}
+              </span>
+              {diagnostics?.node_version ? ` · Node ${diagnostics.node_version}` : ''}
+            </p>
+          </Card>
+
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-text-primary flex items-center gap-1.5">
+                <Cpu className="w-4 h-4 text-indigo-400" />
+                AI &amp; Voice Engines
+              </span>
+              <Badge variant={capabilities?.ollama.service_reachable ? 'success' : 'default'}>
+                {capabilities?.ollama.service_reachable ? 'Ollama Ready' : 'Offline Mode'}
+              </Badge>
+            </div>
+            <p className="text-[11px] text-text-secondary">
+              {capabilities?.ollama.installed_models?.length
+                ? `${capabilities.ollama.installed_models.length} local LLM model(s) detected`
+                : 'CPU-safe local processing active'}
+            </p>
+          </Card>
+
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-text-primary flex items-center gap-1.5">
+                <HardDrive className="w-4 h-4 text-indigo-400" />
+                Storage &amp; Database
+              </span>
+              <Badge
+                variant={
+                  unifiedDiag
+                    ? unifiedDiag.overall_status === 'healthy'
+                      ? 'success'
+                      : unifiedDiag.overall_status === 'degraded'
+                      ? 'warning'
+                      : 'danger'
+                    : diagnostics?.database_integrity_ok
+                    ? 'success'
+                    : 'warning'
+                }
+              >
+                {unifiedDiag
+                  ? unifiedDiag.overall_status
+                  : diagnostics?.database_integrity_ok
+                  ? 'Healthy'
+                  : 'Check'}
+              </Badge>
+            </div>
+            <p className="text-[11px] text-text-secondary">
+              {diagnostics
+                ? `${formatBytes(diagnostics.disk_free_bytes)} free disk · ${formatBytes(diagnostics.ram_available_bytes)} free RAM`
+                : unifiedDiag
+                ? `${unifiedDiag.job_queue.active_jobs} active / ${unifiedDiag.job_queue.queued_jobs} queued jobs`
+                : 'Checking storage...'}
+            </p>
+          </Card>
         </div>
       )}
 
@@ -257,23 +344,13 @@ export const SetupDiagnosticsView: React.FC = () => {
         </Card>
       )}
 
-      {/* Safety Notice Banner */}
-      <Card className="p-4 border-emerald-500/20 bg-emerald-500/5">
-        <div className="flex items-start gap-2.5">
-          <ShieldCheck className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
-          <div className="text-xs text-text-secondary space-y-1">
-            <p className="font-medium text-text-primary">
-              Preservation &amp; Safety Guarantees
-            </p>
-            <p>
-              Optional AI model weights are never downloaded automatically. Remote GPU execution is
-              optional and requires separate explicit user consent. Diagnostic exports include
-              hardware, runtime versions, and package status only—never <code>.env</code> secrets or
-              OAuth tokens.
-            </p>
-          </div>
-        </div>
-      </Card>
+      {/* Compact Safety & Privacy Line */}
+      <div className="flex items-start gap-2 px-3 py-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 text-[11px] text-text-secondary">
+        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 mt-0.5 shrink-0" />
+        <span>
+          <strong className="text-text-primary">Privacy-safe:</strong> Optional AI weights are never auto-downloaded, and exported diagnostic reports exclude <code>.env</code> secrets and OAuth tokens.
+        </span>
+      </div>
 
       {/* Unified Database & Queue Health Summary */}
       {unifiedDiag && (
@@ -317,18 +394,24 @@ export const SetupDiagnosticsView: React.FC = () => {
         </Card>
       )}
 
-      {/* Advanced Environment & Dependency Diagnostics Toggle */}
-      <div className="flex items-center justify-between pt-1">
-        <span className="text-xs font-medium text-text-secondary">
-          Advanced Runtime, Environment &amp; Dependency Diagnostics
-        </span>
+      {/* Collapsible Technical Details Toggle (ZE-20.3) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
+        <div>
+          <span className="text-xs font-medium text-text-primary block">
+            Technical Details &amp; Dependency Checks
+          </span>
+          <span className="text-[11px] text-text-muted">
+            Hardware specs, runtime versions, packages ({dependencies.length}), isolated environments ({environments.length}), and setup logs.
+          </span>
+        </div>
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
           onClick={() => setShowAdvanced((prev) => !prev)}
+          data-testid="toggle-diagnostics-technical"
           className="text-xs"
         >
-          {showAdvanced ? 'Hide Advanced Details' : 'Show Advanced Details'}
+          {showAdvanced ? 'Hide Technical Details' : 'Show Technical Details'}
         </Button>
       </div>
 

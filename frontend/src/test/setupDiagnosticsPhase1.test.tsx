@@ -120,11 +120,14 @@ describe('Phase 1: SetupDiagnosticsView', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/ZEZ Setup & Runtime Diagnostics/i)).toBeInTheDocument();
-      expect(screen.getByText(/Optional AI model weights are never downloaded automatically/i)).toBeInTheDocument();
-      expect(screen.getByText('fastapi')).toBeInTheDocument();
-      expect(screen.getByText('stylizer-wan')).toBeInTheDocument();
-      expect(screen.getByText('setup_20261203.log')).toBeInTheDocument();
+      expect(screen.getByText(/Optional AI weights are never auto-downloaded/i)).toBeInTheDocument();
     });
+
+    // Expand collapsed Technical Details (ZE-20.3)
+    fireEvent.click(screen.getByTestId('toggle-diagnostics-technical'));
+    expect(screen.getByText('fastapi')).toBeInTheDocument();
+    expect(screen.getByText('stylizer-wan')).toBeInTheDocument();
+    expect(screen.getByText('setup_20261203.log')).toBeInTheDocument();
 
     // Profile filter button works
     fireEvent.click(screen.getByRole('button', { name: 'Stylizer' }));

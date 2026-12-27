@@ -208,10 +208,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             font_family = getattr(props, "font_family", "Inter") or "Inter"
             raw_size = getattr(props, "font_size", 48)
-            base_size = clamp_font_size(raw_size, min_size=MIN_SUBTITLE_FONT_SIZE, max_size=MAX_SUBTITLE_FONT_SIZE, default=48)
-            effective_font_size = max(MIN_SUBTITLE_FONT_SIZE, min(MAX_SUBTITLE_FONT_SIZE, int(round(base_size * scale_factor))))
-            outline_w = float(getattr(props, "outline_width", 2.0) or 2.0)
-            shadow_d = float(getattr(props, "shadow_depth", 1.5) or 1.5)
+            is_banner_text = getattr(cl, "clip_type", None) in ("text",) or getattr(getattr(cl, "clip_type", None), "value", None) == "text"
+            if is_banner_text:
+                # Hook banners / VS titles / chapter labels support larger display typography
+                try:
+                    banner_px = max(24, min(96, int(round(float(raw_size or 56)))))
+                except (ValueError, TypeError):
+                    banner_px = 56
+                effective_font_size = max(24, min(110, int(round(banner_px * max(0.75, scale_factor)))))
+                outline_w = max(3.5, float(getattr(props, "outline_width", 3.5) or 3.5))
+                shadow_d = max(2.0, float(getattr(props, "shadow_depth", 2.0) or 2.0))
+            else:
+                base_size = clamp_font_size(raw_size, min_size=MIN_SUBTITLE_FONT_SIZE, max_size=MAX_SUBTITLE_FONT_SIZE, default=48)
+                effective_font_size = max(MIN_SUBTITLE_FONT_SIZE, min(MAX_SUBTITLE_FONT_SIZE, int(round(base_size * scale_factor))))
+                outline_w = float(getattr(props, "outline_width", 2.0) or 2.0)
+                shadow_d = float(getattr(props, "shadow_depth", 1.5) or 1.5)
             effective_outline = round(outline_w * scale_factor, 1)
             effective_shadow = round(shadow_d * scale_factor, 1)
             margin_v = int(getattr(props, "margin_v", 150) or 150)
@@ -232,7 +243,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 anim_preset = anim_preset.value
 
             align = getattr(props, "alignment", "center")
-            align_val = 2 if align == "center" else (1 if align == "left" else 3)
+            base_col_align = 2 if align == "center" else (1 if align == "left" else 3)
+            align_val = base_col_align
+            if is_banner_text:
+                tp = getattr(cl, "transform_props", None)
+                tp_y = float(getattr(tp, "y", 0.0) or 0.0) if tp else 0.0
+                if tp_y <= -0.25:
+                    # Top zone (e.g. y=-0.76 -> ~12% down from top edge)
+                    align_val = base_col_align + 6  # ASS numpad 7/8/9
+                    effective_margin_v = max(28, int(round(canvas_height * max(0.04, min(0.32, (1.0 + tp_y) * 0.48)))))
+                elif abs(tp_y) < 0.05 and str(getattr(props, "text", "") or "").strip().upper() in {"WIN", "K.O.", "VICTORY"}:
+                    align_val = base_col_align + 3  # ASS center 4/5/6
+                    effective_margin_v = 0
+                elif tp_y >= 0.25:
+                    effective_margin_v = max(28, int(round(canvas_height * max(0.04, min(0.35, (1.0 - tp_y) * 0.42)))))
 
             styles_map[style_name] = (
                 f"Style: {style_name},{font_family},{effective_font_size},{primary_ass},{secondary_ass},"

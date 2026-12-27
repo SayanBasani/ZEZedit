@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -51,10 +52,12 @@ from app.services.editing_plan_compiler import (
     EditingPlanCompiler,
     EditingPlanSegment,
     EditingPlanSfxEvent,
+    EditingPlanStickerOverlay,
     EditingPlanTextOverlay,
     EditingPlanVoiceover,
 )
 from app.services.music_analyzer import MusicAnalyzerService, MusicTrackAnalysis
+from app.services.music_hooks_service import MusicHooksService
 from app.services.music_import_service import MusicImportService
 from app.services.style_registry import (
     ResolvedStyleConfig,
@@ -66,11 +69,20 @@ from app.services.universal_moment_index import (
     MomentSearchRequest,
     UniversalMomentIndexService,
 )
+from app.services.viral_style_planner import VIRAL_STYLE_IDS, plan_viral_style
+from app.services.viral_assets_service import (
+    StyleMusicMatchItem,
+    infer_target_mood,
+    match_songs_for_style,
+    resolve_sticker_box,
+    resolve_sticker_for_plan,
+)
 from app.services.media_probe import probe_media_file
 from app.voice_studio.avatar_generator import AvatarGeneratorService
 from app.voice_studio.presenter_profiles import PresenterProfileService
 from app.voice_studio.reference_voice import AutoMatchVoiceRequest, ReferenceVoiceService
 from app.voice_studio.avatar_presenter import (
+    PRESENTER_PRESETS,
     AvatarPresenterService,
     PresenterRenderRequest,
 )
@@ -78,6 +90,8 @@ from app.voice_studio.tts_service import (
     ScriptGenerateRequest,
     TtsSynthesizeRequest,
     TtsVoiceService,
+    resolve_gender_matched_voice,
+    sanitize_scene_summary,
 )
 
 logger = logging.getLogger("zezedit.creative_style_planner")
@@ -142,6 +156,10 @@ class CreativeGenerateRequest(BaseModel):
     layout_mode: str = "split_vertical"  # Style 15: split_vertical | side_by_side | pip | sequential
     hook_text: Optional[str] = None  # Style 11 / 19 optional text overlay
     closing_text: Optional[str] = None  # Style 11 optional closing card
+    sticker_id: Optional[str] = None  # ZE-15.5 optional built-in or custom PNG sticker/badge
+    sticker_position: str = "top_right"  # top_right | top_left | bottom_right | bottom_left | center_bottom | center
+    sticker_start_sec: Optional[float] = Field(default=None, ge=0.0)
+    sticker_duration_sec: Optional[float] = Field(default=None, gt=0.05)
     slow_mo_intensity: float = Field(default=0.7, ge=0.0, le=1.0)  # Style 6
     speed_up_intensity: float = Field(default=0.7, ge=0.0, le=1.0)  # Style 6
     transition_intensity: float = Field(default=0.55, ge=0.0, le=1.0)  # Style 16
@@ -164,18 +182,26 @@ class CreativeGenerateRequest(BaseModel):
     speaking_rate: float = Field(default=1.0, ge=0.5, le=1.8)
     pronunciation_map: Dict[str, str] = Field(default_factory=dict)
     voice_volume: float = Field(default=1.1, ge=0.1, le=2.5)
+    source_audio_volume: float = Field(default=0.30, ge=0.0, le=1.5)  # ZE-17.3 balanced B-roll bed under voiceover
+    avatar_enabled: bool = True  # ZE-17.3 explicit ON/OFF toggle for #14 / split_commentary_presenter
     presenter_id: str = "alex_studio"
     presenter_profile_id: Optional[str] = None  # ZE-13.2/13.5 locked custom presenter identity
-    presenter_layout: str = "pip_br"  # "pip_br" | "pip_bl" | "side_by_side" | "fullscreen_intro" | "fullscreen"
+    presenter_layout: str = "pip_br"  # "pip_br" | "pip_bl" | "pip_tr" | "pip_tl" | "split_50_50" | "side_by_side" | "fullscreen_intro" | "fullscreen"
     presenter_mood: str = "neutral"
+    avatar_mode: str = "2d"  # "2d" | "3d" (optional modular avatar_3d plug-in, ZE-21.2)
+    avatar_3d_preset_id: str = "neo_3d"
+    avatar_3d_silent_observer: bool = False
     bg_color_hex: Optional[str] = None
     shirt_color_hex: Optional[str] = None
 
     # Music & pacing options
+    music_mode: Optional[str] = None  # None (legacy) | "none" | "auto" | "specific"
     music_track_id: Optional[str] = None
+    music_hook_id: Optional[str] = None
     music_start_time: Optional[float] = Field(default=None, ge=0.0)
     music_end_time: Optional[float] = Field(default=None, gt=0.0)
     music_volume: float = Field(default=0.45, ge=0.0, le=2.0)
+    exclude_music_track_ids: List[str] = Field(default_factory=list)
     beat_sensitivity: float = Field(default=0.75, ge=0.0, le=1.0)
     cut_density: str = "medium"  # "low" | "medium" | "high"
 
@@ -187,21 +213,440 @@ class CreativeGenerateRequest(BaseModel):
     title: Optional[str] = None
     canvas_width: int = 1080
     canvas_height: int = 1920
+    layout_template: Optional[str] = None
     fps: int = 30
     compile_timeline: bool = True
     save_to_db: bool = True
+    # ZE-14.4 / ZE-17.4: Repeat-run novelty exclusion & strict combinatorial Jaccard diversity gate
+    avoid_prior_segments: bool = True
+    exclude_windows: List[Dict[str, Any]] = Field(default_factory=list)
+    exclude_combos: List[List[Dict[str, Any]]] = Field(default_factory=list)
+    batch_index: Optional[int] = Field(default=None, ge=0, le=999)
+    diversity_max_jaccard: float = Field(default=0.60, ge=0.0, le=1.0)
+    diversity_min_clip_diff: int = Field(default=2, ge=1, le=20)
 
 
 class CreativeGenerateResponse(BaseModel):
     plan: CreativeEditingPlan
     timeline: Optional[TimelineRecord] = None
     music_analysis: Optional[MusicTrackAnalysis] = None
+    matched_music: Optional[StyleMusicMatchItem] = None
+    music_mode_used: str = "none"
     selected_character: Optional[str] = None
     generated_script: Optional[str] = None
     voiceover_asset_id: Optional[str] = None
     presenter_asset_id: Optional[str] = None
     parsed_prompt: Optional[ParsedPromptPlan] = None
+    diversity_info: Optional[Dict[str, Any]] = None
     warnings: List[str] = Field(default_factory=list)
+
+
+_BROLL_REJECT_SUMMARY_TERMS = (
+    "credits",
+    "end card",
+    "title card",
+    "opening theme",
+    "ending theme",
+    "black screen",
+    "blank screen",
+    "dark hallway",
+    "empty corridor",
+    "empty room",
+    "disclaimer",
+    "copyright",
+    "staff list",
+    "cast list",
+    "next episode preview",
+)
+
+
+def score_broll_frame_cleanliness(frame_bgr: Any) -> Tuple[float, List[str]]:
+    """CPU-light visual cleanliness check penalizing black/dark, flat empty, and OP/ED credit frames.
+
+    Returns (score in [0.0, 1.0], list of penalty flags).
+    """
+    try:
+        import cv2
+        import numpy as np
+
+        if frame_bgr is None or frame_bgr.size == 0:
+            return 0.5, []
+        small = cv2.resize(frame_bgr, (160, 90), interpolation=cv2.INTER_AREA)
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        mean_luma = float(np.mean(gray))
+        luma_std = float(np.std(gray))
+        sat_mean = float(np.mean(hsv[:, :, 1]))
+        edges = cv2.Canny(gray, 80, 180)
+        edge_density = float(np.count_nonzero(edges)) / float(edges.size)
+        # Inspect top/bottom/outer bands where anime OP/ED credits and title cards concentrate
+        h, w = edges.shape
+        band_mask = np.zeros_like(edges, dtype=bool)
+        band_mask[: int(h * 0.22), :] = True
+        band_mask[int(h * 0.78) :, :] = True
+        band_mask[:, : int(w * 0.16)] = True
+        band_mask[:, int(w * 0.84) :] = True
+        border_edge_density = float(np.count_nonzero(edges[band_mask])) / float(max(1, np.count_nonzero(band_mask)))
+        center_edges = edges[int(h * 0.25) : int(h * 0.75), int(w * 0.22) : int(w * 0.78)]
+        center_edge_density = float(np.count_nonzero(center_edges)) / float(max(1, center_edges.size))
+
+        score = 1.0
+        flags: List[str] = []
+        if mean_luma < 26.0:
+            score -= 0.72
+            flags.append("dark_frame")
+        elif mean_luma < 40.0 and sat_mean < 28.0:
+            score -= 0.40
+            flags.append("dim_low_color")
+
+        if luma_std < 18.0 and edge_density < 0.03:
+            score -= 0.48
+            flags.append("flat_empty")
+
+        # Classic OP/ED or credit-card signature: stark dark/desaturated background with heavy crisp text in borders
+        if (mean_luma < 48.0 or sat_mean < 18.0) and border_edge_density > 0.12 and border_edge_density >= center_edge_density * 1.15:
+            score -= 0.55
+            flags.append("credits_like")
+
+        return round(max(0.0, min(1.0, score)), 3), flags
+    except Exception:
+        return 0.5, []
+
+
+def filter_clean_broll_moments(
+    pool: List[MomentIndexEntry],
+    db_path: Path,
+    *,
+    min_keep: int = 2,
+    max_probe: int = 18,
+    warnings: Optional[List[str]] = None,
+) -> List[MomentIndexEntry]:
+    """Filter dark/empty corridors and OP/ED credit scenes from commentary B-roll candidates.
+
+    Falls back gracefully to the best-scored remaining moments so pool is never emptied.
+    """
+    if len(pool) <= min_keep:
+        return pool
+
+    # Lookup disk paths and durations for fast CPU midpoint sampling
+    asset_info: Dict[str, Tuple[Optional[Path], float]] = {}
+    asset_ids = sorted({m.media_asset_id for m in pool if m.media_asset_id})
+    if asset_ids:
+        try:
+            with sqlite_session(db_path) as conn:
+                placeholders = ",".join("?" for _ in asset_ids)
+                rows = conn.execute(
+                    f"SELECT id, storage_path, duration_seconds FROM media_assets WHERE id IN ({placeholders})",
+                    tuple(asset_ids),
+                ).fetchall()
+                for rid, spath, dur in rows:
+                    p = Path(str(spath)) if spath else None
+                    asset_info[str(rid)] = (p if p and p.is_file() else None, float(dur or 0.0))
+        except Exception:
+            asset_info = {}
+
+    caps: Dict[str, Any] = {}
+    scored: List[Tuple[MomentIndexEntry, float, List[str]]] = []
+    probed = 0
+    try:
+        import cv2
+    except Exception:
+        cv2 = None  # type: ignore[assignment]
+
+    try:
+        for m in pool:
+            score = 1.0
+            flags: List[str] = []
+            text_low = (m.summary_text or "").lower()
+            if any(term in text_low for term in _BROLL_REJECT_SUMMARY_TERMS):
+                score -= 0.70
+                flags.append("credit_summary")
+
+            media_path, asset_dur = asset_info.get(m.media_asset_id, (None, 0.0))
+            # Soft penalty for extreme intro logo / outro credits positions on long episodes only
+            if asset_dur >= 180.0:
+                if m.start_time < 6.0 and m.end_time < 12.0:
+                    score -= 0.15
+                    flags.append("early_intro")
+                elif m.start_time > asset_dur - 20.0:
+                    score -= 0.20
+                    flags.append("late_outro")
+
+            if cv2 is not None and media_path is not None and probed < max_probe:
+                cap = caps.get(m.media_asset_id)
+                if cap is None:
+                    c = cv2.VideoCapture(str(media_path))
+                    if c.isOpened():
+                        cap = c
+                        caps[m.media_asset_id] = cap
+                    else:
+                        c.release()
+                if cap is not None:
+                    mid_ms = max(0.0, ((m.start_time + m.end_time) * 0.5) * 1000.0)
+                    cap.set(cv2.CAP_PROP_POS_MSEC, mid_ms)
+                    ok, frame = cap.read()
+                    if ok and frame is not None:
+                        f_score, f_flags = score_broll_frame_cleanliness(frame)
+                        score = min(score, f_score) if f_flags else score
+                        flags.extend(f_flags)
+                        probed += 1
+
+            scored.append((m, round(max(0.0, score), 3), flags))
+    finally:
+        for cap in caps.values():
+            try:
+                cap.release()
+            except Exception:
+                pass
+
+    clean = [m for m, sc, _fl in scored if sc >= 0.55]
+    dropped = len(pool) - len(clean)
+    if len(clean) >= min_keep:
+        if dropped > 0 and warnings is not None:
+            warnings.append(f"Filtered {dropped} dark/empty or credit-like scene(s) from B-roll.")
+        return clean
+
+    # Not enough strictly clean frames — keep highest-scoring moments first
+    scored.sort(key=lambda item: item[1], reverse=True)
+    if warnings is not None and any(fl for _m, _sc, fl in scored):
+        warnings.append("Limited bright B-roll footage; prioritized highest-visibility scenes.")
+    return [m for m, _sc, _fl in scored[: max(min_keep, len(clean))]]
+
+
+def _window_overlap_ratio(
+    a: Tuple[str, float, float],
+    b: Tuple[str, float, float],
+) -> float:
+    """Overlap ratio between two (source_media_id, source_in, source_out) windows."""
+    if a[0] != b[0]:
+        return 0.0
+    ov = max(0.0, min(a[2], b[2]) - max(a[1], b[1]))
+    if ov <= 0.0:
+        return 0.0
+    shorter = max(0.01, min(a[2] - a[1], b[2] - b[1]))
+    return ov / shorter
+
+
+def _windows_match(
+    a: Tuple[str, float, float],
+    b: Tuple[str, float, float],
+    threshold: float = 0.50,
+) -> bool:
+    return _window_overlap_ratio(a, b) >= threshold
+
+
+def evaluate_combo_diversity(
+    candidate: List[Tuple[str, float, float]],
+    prior_combos: List[List[Tuple[str, float, float]]],
+    *,
+    max_jaccard: float = 0.60,
+    min_clip_diff: int = 2,
+) -> Tuple[bool, float, int]:
+    """Check combinatorial diversity of a clip combo against all prior video combos.
+
+    Rules (ZE-17.4):
+      - Jaccard similarity |A ∩ B| / |A ∪ B| <= max_jaccard (0.60)
+      - Symmetric clip difference |A Δ B| >= min_clip_diff (2) whenever |A ∪ B| >= 2
+      - Exact same ordered sequence is always blocked.
+    Examples:
+      (1,2,5) vs (7,8,10)       -> PASS (J=0.00, diff=6)
+      (1,2,5) vs (8,1,2)        -> PASS (J=0.50, diff=2)
+      (1,2,3,4,5) vs (1,2,3,4,6)-> BLOCK (J=0.667 > 0.60)
+      (1,2,3) vs (1,2,3)        -> BLOCK (J=1.00, diff=0)
+    Returns (passed, worst_jaccard, min_symmetric_diff).
+    """
+    if not candidate:
+        return False, 1.0, 0
+    if not prior_combos:
+        return True, 0.0, len(candidate)
+
+    worst_jaccard = 0.0
+    min_sym_diff = 10**9
+    passed = True
+    for prior in prior_combos:
+        if not prior:
+            continue
+        # 1-to-1 greedy overlap matching between candidate and prior clips
+        used_p: set[int] = set()
+        matched = 0
+        for c_win in candidate:
+            best_j = -1
+            best_ov = 0.0
+            for j, p_win in enumerate(prior):
+                if j in used_p:
+                    continue
+                ov = _window_overlap_ratio(c_win, p_win)
+                if ov >= 0.50 and ov > best_ov:
+                    best_ov = ov
+                    best_j = j
+            if best_j >= 0:
+                used_p.add(best_j)
+                matched += 1
+        union = len(candidate) + len(prior) - matched
+        jaccard = matched / float(max(1, union))
+        sym_diff = union - matched
+        if jaccard > worst_jaccard:
+            worst_jaccard = jaccard
+        if sym_diff < min_sym_diff:
+            min_sym_diff = sym_diff
+        if jaccard > max_jaccard + 1e-9:
+            passed = False
+        if union >= 2 and sym_diff < min_clip_diff:
+            passed = False
+        # Exact same ordered sequence (even if short) is always blocked
+        if len(candidate) == len(prior) and matched == len(candidate):
+            passed = False
+
+    if min_sym_diff == 10**9:
+        min_sym_diff = len(candidate)
+    return passed, round(worst_jaccard, 3), int(min_sym_diff)
+
+
+def score_moment_peak_quality(m: MomentIndexEntry) -> float:
+    """Rank candidate moments by peak action, expression intensity, framing, and punchy pacing."""
+    motion = max(0.0, min(1.0, float(m.motion_score or 0.0)))
+    emo_peak = max([0.0, *(float(v or 0.0) for v in (m.emotions or {}).values())])
+    act_peak = max([0.0, *(float(v or 0.0) for v in (m.actions or {}).values())])
+    shot = str(m.camera_shot or "").lower()
+    if "close" in shot or "portrait" in shot:
+        framing_bonus = 0.14
+    elif "medium" in shot or "mid" in shot:
+        framing_bonus = 0.09
+    else:
+        framing_bonus = 0.02
+    char_bonus = 0.08 if (m.character_ids or (m.character_count or 0) >= 1) else 0.0
+    punch_bonus = 0.06 if 0.5 <= float(m.duration or 0.0) <= 6.5 else 0.0
+    raw = motion * 0.34 + act_peak * 0.24 + emo_peak * 0.22 + framing_bonus + char_bonus + punch_bonus
+    return round(min(1.0, max(0.0, raw)), 4)
+
+
+def select_diverse_clip_combination(
+    pool: List[MomentIndexEntry],
+    target_dur: float,
+    prior_combos: List[List[Tuple[str, float, float]]],
+    *,
+    clip_cap_sec: float = 6.5,
+    max_jaccard: float = 0.60,
+    min_clip_diff: int = 2,
+    seed: int = 0,
+    max_attempts: int = 240,
+) -> Tuple[List[MomentIndexEntry], bool, float, int]:
+    """Deterministically pick a high-diversity subset & order passing the Jaccard gate.
+
+    Prefers least-used scenes across prior combos so large batches (1–100 videos)
+    spread evenly across the source footage without exact repeats or 1-clip swaps.
+    """
+    import random
+
+    if not pool:
+        return [], False, 1.0, 0
+
+    def _entry_win(m: MomentIndexEntry) -> Tuple[str, float, float]:
+        return (m.media_asset_id, float(m.start_time), float(m.end_time))
+
+    # Track how often each pool moment appeared in prior combos
+    usage_counts: List[int] = [0] * len(pool)
+    for combo in prior_combos:
+        for i, m in enumerate(pool):
+            mw = _entry_win(m)
+            if any(_windows_match(mw, pw) for pw in combo):
+                usage_counts[i] += 1
+
+    # Estimate target clip count from typical duration
+    avg_clip = max(1.2, min(clip_cap_sec, sum(min(m.duration, clip_cap_sec) for m in pool) / float(len(pool))))
+    est_k = max(1, min(len(pool), int(round(target_dur / avg_clip))))
+    rng = random.Random(17400 + int(seed) * 997 + len(prior_combos) * 31)
+
+    best_pick: Optional[List[MomentIndexEntry]] = None
+    best_key: Tuple[float, int, float] = (2.0, 10**9, 1.0)
+
+    # Precompute peak action/expression quality score per candidate moment (ZE-18.5)
+    peak_scores: List[float] = [score_moment_peak_quality(m) for m in pool]
+
+    # Order indices least-used first, breaking ties by peak action/expression quality
+    base_indices = list(range(len(pool)))
+    by_usage = sorted(base_indices, key=lambda idx: (usage_counts[idx], -peak_scores[idx], idx))
+
+    for attempt in range(max_attempts):
+        if attempt == 0:
+            # First deterministic attempt: least-used high-peak scenes shifted by seed
+            shift = seed % max(1, len(by_usage))
+            cand_order = by_usage[shift:] + by_usage[:shift]
+            target_k = est_k
+        elif attempt < 40:
+            # Structured stride/rotation across usage-balanced high-peak pool for crisp (1,2,5)/(7,8,10)/(8,1,2) coverage
+            stride = 1 + (attempt % max(1, min(7, len(pool) - 1)))
+            start = (attempt * 3 + seed) % len(pool)
+            cand_order = [by_usage[(start + j * stride) % len(by_usage)] for j in range(len(by_usage))]
+            # Deduplicate preserving order
+            seen_i: set[int] = set()
+            cand_order = [idx for idx in cand_order if not (idx in seen_i or seen_i.add(idx))]
+            target_k = max(1, min(len(pool), est_k if attempt < 24 else max(2, est_k - 1)))
+        else:
+            # Weighted random sampling favoring least-used AND high-peak action/expression moments
+            weights = [
+                (1.0 / (1.0 + usage_counts[i] * 1.4)) * (0.45 + peak_scores[i])
+                for i in base_indices
+            ]
+            remaining = list(base_indices)
+            rem_w = list(weights)
+            cand_order = []
+            while remaining:
+                chosen = rng.choices(remaining, weights=rem_w, k=1)[0]
+                pos = remaining.index(chosen)
+                cand_order.append(chosen)
+                remaining.pop(pos)
+                rem_w.pop(pos)
+            # Slightly vary clip count in late attempts when source pool is tight
+            delta = 0 if attempt < 150 else rng.choice([-1, 0])
+            target_k = max(1, min(len(pool), est_k + delta))
+
+        picked: List[MomentIndexEntry] = []
+        acc = 0.0
+        for idx in cand_order:
+            m = pool[idx]
+            if m.duration < 0.4:
+                continue
+            take = min(m.duration, clip_cap_sec)
+            picked.append(
+                m.model_copy(update={"end_time": round(m.start_time + take, 3), "duration": round(take, 3)})
+                if take < m.duration
+                else m
+            )
+            acc += take
+            if len(picked) >= target_k and acc >= max(3.0, target_dur * 0.55):
+                break
+            if acc >= target_dur - 0.2:
+                break
+
+        if not picked:
+            continue
+        wins = [_entry_win(m) for m in picked]
+        ok, worst_j, min_diff = evaluate_combo_diversity(
+            wins,
+            prior_combos,
+            max_jaccard=max_jaccard,
+            min_clip_diff=min_clip_diff,
+        )
+        avg_usage = sum(usage_counts[pool.index(next(x for x in pool if x.id == m.id))] for m in picked) / float(len(picked))
+        if ok:
+            return picked, True, worst_j, min_diff
+
+        rank_key = (worst_j, -min_diff, avg_usage)
+        if rank_key < best_key:
+            best_key = rank_key
+            best_pick = picked
+
+    if best_pick is None:
+        return pool[: max(1, est_k)], False, 1.0, 0
+    wins_best = [_entry_win(m) for m in best_pick]
+    ok_b, wj_b, md_b = evaluate_combo_diversity(
+        wins_best,
+        prior_combos,
+        max_jaccard=max_jaccard,
+        min_clip_diff=min_clip_diff,
+    )
+    return best_pick, ok_b, wj_b, md_b
 
 
 class CoreStylePlannerService:
@@ -219,6 +664,7 @@ class CoreStylePlannerService:
         self.moment_index = UniversalMomentIndexService(self.settings, self.db_path)
         self.music_importer = MusicImportService(self.settings, self.db_path)
         self.music_analyzer = MusicAnalyzerService(self.settings, self.db_path)
+        self.music_hooks = MusicHooksService(self.settings, self.db_path)
         self.compiler = EditingPlanCompiler(self.settings, self.db_path)
         self.tts_service = TtsVoiceService(self.settings, self.db_path)
         self.presenter_service = AvatarPresenterService(self.settings, self.db_path)
@@ -307,6 +753,176 @@ class CoreStylePlannerService:
             if clean_w in text:
                 score += 0.35
         return score
+
+    def _load_prior_segment_windows(
+        self,
+        project_id: str,
+        media_asset_ids: List[str],
+    ) -> List[Tuple[str, float, float]]:
+        """Read previously used (source_media_id, source_in, source_out) windows from saved plans."""
+        if not media_asset_ids:
+            return []
+        asset_set = set(media_asset_ids)
+        windows: List[Tuple[str, float, float]] = []
+        try:
+            with sqlite_session(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    """
+                    SELECT plan_json FROM creative_editing_plans
+                    WHERE project_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT 50
+                    """,
+                    (project_id,),
+                ).fetchall()
+            for r in rows:
+                raw = r["plan_json"]
+                if not raw:
+                    continue
+                data = json.loads(raw) if isinstance(raw, str) else raw
+                for seg in data.get("segments", []):
+                    src_id = str(seg.get("source_media_id") or "")
+                    if src_id not in asset_set:
+                        continue
+                    s_in = float(seg.get("source_in", 0.0) or 0.0)
+                    s_out = float(seg.get("source_out", 0.0) or 0.0)
+                    if s_out > s_in + 0.2:
+                        windows.append((src_id, s_in, s_out))
+        except Exception:
+            # Never block generation if novelty table lookup encounters a malformed historical row
+            return windows
+        return windows
+
+    def _load_prior_segment_combos(
+        self,
+        project_id: str,
+        media_asset_ids: List[str],
+        *,
+        limit: int = 120,
+    ) -> List[List[Tuple[str, float, float]]]:
+        """Load per-plan segment window lists from recent saved creative plans for Jaccard diversity checks."""
+        if not media_asset_ids:
+            return []
+        asset_set = set(media_asset_ids)
+        combos: List[List[Tuple[str, float, float]]] = []
+        try:
+            with sqlite_session(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    """
+                    SELECT plan_json FROM creative_editing_plans
+                    WHERE project_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (project_id, int(limit)),
+                ).fetchall()
+            for r in rows:
+                raw = r["plan_json"]
+                if not raw:
+                    continue
+                data = json.loads(raw) if isinstance(raw, str) else raw
+                combo: List[Tuple[str, float, float]] = []
+                for seg in data.get("segments", []):
+                    if seg.get("track_slot") == "secondary":
+                        continue
+                    src_id = str(seg.get("source_media_id") or "")
+                    if src_id not in asset_set:
+                        continue
+                    s_in = float(seg.get("source_in", 0.0) or 0.0)
+                    s_out = float(seg.get("source_out", 0.0) or 0.0)
+                    if s_out > s_in + 0.2:
+                        combo.append((src_id, s_in, s_out))
+                if combo:
+                    combos.append(combo)
+        except Exception:
+            return combos
+        return combos
+
+    def _collect_prior_combos(self, req: CreativeGenerateRequest) -> List[List[Tuple[str, float, float]]]:
+        combos: List[List[Tuple[str, float, float]]] = []
+        if req.avoid_prior_segments:
+            combos.extend(self._load_prior_segment_combos(req.project_id, req.media_asset_ids))
+        for raw_combo in req.exclude_combos or []:
+            parsed: List[Tuple[str, float, float]] = []
+            for w in raw_combo or []:
+                src_id = str(w.get("source_media_id") or req.media_asset_ids[0])
+                s_in = float(w.get("source_in", 0.0) or 0.0)
+                s_out = float(w.get("source_out", 0.0) or 0.0)
+                if s_out > s_in + 0.2:
+                    parsed.append((src_id, s_in, s_out))
+            if parsed:
+                combos.append(parsed)
+        return combos
+
+    def _filter_novel_pool(
+        self,
+        pool: List[MomentIndexEntry],
+        req: CreativeGenerateRequest,
+        warnings: List[str],
+        *,
+        prior_combos: Optional[List[List[Tuple[str, float, float]]]] = None,
+    ) -> Tuple[List[MomentIndexEntry], str]:
+        """Exclude moments used in prior plans (Tier 1 disjoint), then rotate combinatorially (Tier 2).
+
+        Returns (selected_pool, strategy) where strategy is 'none' | 'disjoint' | 'combinatorial_diverse'.
+        """
+        if not pool:
+            return pool, "none"
+        blocked: List[Tuple[str, float, float]] = []
+        if req.avoid_prior_segments:
+            blocked.extend(self._load_prior_segment_windows(req.project_id, req.media_asset_ids))
+        for w in req.exclude_windows or []:
+            src_id = str(w.get("source_media_id") or req.media_asset_ids[0])
+            s_in = float(w.get("source_in", 0.0) or 0.0)
+            s_out = float(w.get("source_out", 0.0) or 0.0)
+            if s_out > s_in + 0.2:
+                blocked.append((src_id, s_in, s_out))
+        if prior_combos:
+            for c in prior_combos:
+                blocked.extend(c)
+        if not blocked:
+            return pool, "none"
+
+        def _overlap_ratio(m: MomentIndexEntry) -> float:
+            dur = max(0.01, m.end_time - m.start_time)
+            max_r = 0.0
+            for b_id, b_in, b_out in blocked:
+                if b_id != m.media_asset_id:
+                    continue
+                ov = max(0.0, min(m.end_time, b_out) - max(m.start_time, b_in))
+                r = ov / dur
+                if r > max_r:
+                    max_r = r
+            return max_r
+
+        fresh = [m for m in pool if _overlap_ratio(m) < 0.5]
+        min_needed = max(2, min(len(pool), int(max(1.0, req.target_duration_sec / 6.0))))
+        if len(fresh) >= min_needed:
+            return fresh, "disjoint"
+
+        # Tier 2: Combinatorial diversity pool selection across ALL moments (scales 1-100 videos)
+        combos = prior_combos if prior_combos is not None else self._collect_prior_combos(req)
+        diverse_pick, ok, worst_j, min_diff = select_diverse_clip_combination(
+            pool,
+            req.target_duration_sec,
+            combos,
+            max_jaccard=req.diversity_max_jaccard,
+            min_clip_diff=req.diversity_min_clip_diff,
+            seed=(req.batch_index if req.batch_index is not None else len(combos)),
+        )
+        if ok:
+            warnings.append(
+                f"Using diverse re-combination (max overlap {worst_j:.2f} ≤ {req.diversity_max_jaccard:.2f}, min diff {min_diff} clips)."
+            )
+            return diverse_pick, "combinatorial_diverse"
+
+        # Exhausted unique combinations for this footage pool — still avoid identical ordering
+        warnings.append(
+            f"Limited distinct clip combinations left for {len(pool)} scene(s) (best overlap {worst_j:.2f}, min diff {min_diff})."
+        )
+        return diverse_pick, "best_effort_limit"
 
     def _dedup_and_trim_clips(
         self,
@@ -441,7 +1057,8 @@ class CoreStylePlannerService:
         scored: List[Tuple[MomentIndexEntry, float]] = []
         for m in pool:
             aff = self._affinity_score(m, keys, theme_words=theme_words)
-            score = aff * 0.70 + m.motion_score * 0.15 + (0.15 if m.character_ids else 0.0)
+            peak_q = score_moment_peak_quality(m)
+            score = aff * 0.56 + peak_q * 0.30 + (0.14 if m.character_ids else 0.0)
             scored.append((m, score))
         scored.sort(key=lambda x: x[1], reverse=True)
 
@@ -678,7 +1295,7 @@ class CoreStylePlannerService:
         )
         parsed = self.prompt_interpreter.parse(
             raw_prompt,
-            has_music=bool(req.music_track_id),
+            has_music=bool(req.music_track_id or (req.music_mode or "").strip().lower() == "auto"),
             available_characters=entities,
             explicit_target_duration_sec=explicit_dur,
         )
@@ -756,6 +1373,8 @@ class CoreStylePlannerService:
             plan=plan,
             timeline=timeline,
             music_analysis=delegated_res.music_analysis,
+            matched_music=delegated_res.matched_music,
+            music_mode_used=delegated_res.music_mode_used,
             selected_character=delegated_res.selected_character or parsed.matched_character,
             generated_script=delegated_res.generated_script,
             voiceover_asset_id=delegated_res.voiceover_asset_id,
@@ -779,20 +1398,124 @@ class CoreStylePlannerService:
         warnings: List[str] = list(style_cfg.warnings)
         if style_cfg.primary_style_id == "custom_prompt_edit":
             return self._generate_custom_prompt_edit(req, warnings)
-        pool = self._load_moment_pool(req.media_asset_ids)
+        full_pool = self._load_moment_pool(req.media_asset_ids)
+        prior_combos: List[List[Tuple[str, float, float]]] = []
+        diversity_strategy = "none"
+        pool = full_pool
+        if req.avoid_prior_segments or req.exclude_windows or req.exclude_combos:
+            prior_combos = self._collect_prior_combos(req)
+            pool, diversity_strategy = self._filter_novel_pool(
+                full_pool, req, warnings, prior_combos=prior_combos
+            )
+
+        # ZE-16.5: Resolve generation-time 3-mode music ("none" | "auto" | "specific")
+        raw_mode = (req.music_mode or "").strip().lower()
+        if raw_mode and raw_mode not in {"none", "auto", "specific"}:
+            raise ValidationError(f"Unsupported music_mode '{req.music_mode}'. Allowed: none, auto, specific.")
+        eff_music_mode = raw_mode or ("specific" if req.music_track_id else "none")
+        if eff_music_mode == "specific" and not req.music_track_id:
+            raise ValidationError("music_mode='specific' requires music_track_id.")
+
+        # Aggregate dominant emotion/action/genre signals across the novel pool so batch auto-match adapts per video
+        moment_signals: Dict[str, float] = {}
+        pool_summaries: List[str] = []
+        for _m in pool[:18]:
+            for _d in (_m.emotions, _m.actions, _m.genres):
+                for _k, _v in (_d or {}).items():
+                    moment_signals[_k] = moment_signals.get(_k, 0.0) + float(_v or 0.0)
+            if _m.summary_text:
+                pool_summaries.append(_m.summary_text)
+        context_text = " ".join(
+            x for x in (req.theme, req.highlight_category, req.mood_preset, req.prompt_text, req.topic, " ".join(pool_summaries[:6]))
+            if x
+        )
+        inferred_mood = infer_target_mood(
+            style_id=style_cfg.primary_style_id,
+            theme=req.theme,
+            highlight_category=req.highlight_category,
+            mood_preset=req.mood_preset,
+            context_text=context_text,
+            moment_signals=moment_signals,
+        )
 
         music_media_id: Optional[str] = None
+        music_track_id_used: Optional[str] = None
+        music_hook_id_used: Optional[str] = None
+        music_hook_source_used: Optional[str] = None
+        music_match_reason_used: Optional[str] = None
+        matched_music_item: Optional[StyleMusicMatchItem] = None
         music_analysis: Optional[MusicTrackAnalysis] = None
-        if req.music_track_id:
+        m_start: Optional[float] = req.music_start_time
+        m_end: Optional[float] = req.music_end_time
+
+        if eff_music_mode == "auto":
+            matches = match_songs_for_style(
+                self.settings,
+                self.db_path,
+                project_id=req.project_id,
+                style_id=style_cfg.primary_style_id,
+                target_duration_sec=req.target_duration_sec,
+                preferred_mood=inferred_mood,
+                context_text=context_text,
+                include_global=True,
+                exclude_track_ids=req.exclude_music_track_ids,
+            )
+            if matches:
+                top = matches[0]
+                matched_music_item = top
+                tr = self.music_importer.get_track(top.track_id)
+                music_track_id_used = tr.id
+                music_media_id = tr.media_asset_id
+                music_hook_id_used = top.hook_id
+                music_hook_source_used = top.hook_source
+                music_match_reason_used = top.reason
+                if m_start is None:
+                    m_start = top.recommended_start_time
+                if m_end is None:
+                    m_end = top.recommended_end_time
+                music_analysis = self.music_analyzer.analyze_track(
+                    tr.id,
+                    window_duration=max(3.0, min(90.0, req.target_duration_sec)),
+                )
+            else:
+                warnings.append("No music tracks available in the library; generated without background music.")
+                eff_music_mode = "none"
+        elif eff_music_mode == "specific" and req.music_track_id:
             tr = self.music_importer.get_track(req.music_track_id)
+            music_track_id_used = tr.id
             music_media_id = tr.media_asset_id
             music_analysis = self.music_analyzer.analyze_track(
                 tr.id,
                 window_duration=max(3.0, min(90.0, req.target_duration_sec)),
             )
-
-        m_start: Optional[float] = req.music_start_time
-        m_end: Optional[float] = req.music_end_time
+            # Honor explicit hook selection or top pinned/manual hook when start/end weren't passed
+            if m_start is None:
+                try:
+                    t_hooks = self.music_hooks.list_hooks(tr.id)
+                except Exception:
+                    t_hooks = []
+                chosen_hk = None
+                if req.music_hook_id:
+                    chosen_hk = next((h for h in t_hooks if h.id == req.music_hook_id), None)
+                if chosen_hk is None:
+                    chosen_hk = next(
+                        (
+                            h
+                            for h in t_hooks
+                            if (h.is_pinned or h.source == "manual")
+                            and (not h.mood_tag or h.mood_tag.lower() == inferred_mood)
+                        ),
+                        None,
+                    )
+                if chosen_hk is not None:
+                    music_hook_id_used = chosen_hk.id
+                    music_hook_source_used = chosen_hk.source
+                    music_match_reason_used = f"{'Pinned' if chosen_hk.is_pinned else 'Manual'} hook '{chosen_hk.label}'"
+                    m_start = float(chosen_hk.start_time)
+                    if m_end is None:
+                        dur_lim = float(music_analysis.duration_seconds or 0.0)
+                        cand_end = max(float(chosen_hk.end_time), m_start + req.target_duration_sec)
+                        m_end = min(dur_lim, cand_end) if dur_lim > 0.5 else cand_end
         selected_character: Optional[str] = None
         generated_script: Optional[str] = None
         voiceover_asset_id: Optional[str] = None
@@ -800,6 +1523,7 @@ class CoreStylePlannerService:
         voiceover_clips: List[EditingPlanVoiceover] = []
         text_overlays: List[EditingPlanTextOverlay] = []
         sfx_events: List[EditingPlanSfxEvent] = []
+        plan_layout_template: Optional[str] = req.layout_template or style_cfg.layout_template
 
         pid = style_cfg.primary_style_id
         if pid == "moment_highlight":
@@ -966,7 +1690,39 @@ class CoreStylePlannerService:
                 music_start_time=req.music_start_time,
                 music_end_time=req.music_end_time,
             )
-        elif pid in {"ai_voice_commentary", "ai_avatar_presenter"}:
+        elif pid in VIRAL_STYLE_IDS and pid != "split_commentary_presenter":
+            (
+                m_start,
+                m_end,
+                segments,
+                text_overlays,
+                sfx_events,
+                plan_layout_template,
+            ) = plan_viral_style(
+                style_cfg=style_cfg,
+                pool=pool,
+                settings=self.settings,
+                db_path=self.db_path,
+                project_id=req.project_id,
+                media_asset_ids=req.media_asset_ids,
+                music_analysis=music_analysis,
+                music_start_time=req.music_start_time,
+                music_end_time=req.music_end_time,
+                target_duration_sec=req.target_duration_sec,
+                beat_sensitivity=req.beat_sensitivity,
+                sfx_intensity=req.sfx_intensity,
+                hook_text=req.hook_text,
+                closing_text=req.closing_text,
+                character_key=req.character_key,
+                opponent_character_key=req.opponent_character_key,
+                theme=req.theme,
+                preserve_setup_sec=req.preserve_setup_sec,
+                layout_template_override=req.layout_template,
+                canvas_width=req.canvas_width,
+                canvas_height=req.canvas_height,
+                warnings=warnings,
+            )
+        elif pid in {"ai_voice_commentary", "ai_avatar_presenter", "split_commentary_presenter"}:
             # Resolve optional locked custom presenter identity & linked reference voice (ZE-13.5)
             locked_profile = None
             if req.presenter_profile_id:
@@ -999,22 +1755,77 @@ class CoreStylePlannerService:
                 except Exception as exc:
                     warnings.append(f"Reference voice auto-match skipped: {exc}")
 
+            # ZE-17.3: Filter dark/empty corridors & OP/ED credit scenes from commentary B-roll
+            broll_pool = filter_clean_broll_moments(
+                pool,
+                self.db_path,
+                min_keep=max(2, min(len(pool), int(max(2.0, req.target_duration_sec / 8.0)))),
+                warnings=warnings,
+            )
             # Synthesize or generate script -> natural speech -> optional presenter layout
-            base_segs = self._plan_storytelling(pool, req, style_cfg)
+            base_segs = self._plan_storytelling(broll_pool, req, style_cfg)
+
+            # ZE-17.3: Keep original video audio softly balanced under narration when preserved
+            if style_cfg.preserve_original_audio:
+                eff_src_vol = float(req.source_audio_volume)
+                for s in base_segs:
+                    s.volume = round(eff_src_vol, 3)
+
             if req.script_text and req.script_text.strip():
                 generated_script = req.script_text.strip()
             else:
+                clean_summaries = [
+                    s
+                    for s in (sanitize_scene_summary(m.summary_text) for m in broll_pool[:8] if m.summary_text)
+                    if s
+                ]
+                seg_windows = [(float(s.source_in), float(s.source_out)) for s in base_segs]
+                topic_hint = (req.topic or "").strip() or None
+                if not topic_hint:
+                    try:
+                        with sqlite_session(self.db_path) as conn_t:
+                            r_t = conn_t.execute(
+                                "SELECT original_filename FROM media_assets WHERE id = ?",
+                                (req.media_asset_ids[0],),
+                            ).fetchone()
+                            if r_t and r_t[0]:
+                                stem = Path(str(r_t[0])).stem.replace("_", " ").replace("-", " ").strip()
+                                if len(stem) >= 3:
+                                    topic_hint = stem[:64]
+                    except Exception:
+                        topic_hint = None
+
                 scr_res = self.tts_service.generate_script(
                     ScriptGenerateRequest(
                         project_id=req.project_id,
                         media_asset_id=req.media_asset_ids[0],
-                        topic=req.topic,
-                        scene_summaries=[m.summary_text for m in pool[:6] if m.summary_text],
+                        topic=topic_hint,
+                        scene_summaries=clean_summaries,
+                        segment_windows=seg_windows,
                         delivery_style=eff_delivery,
                         target_duration_sec=max(5.0, req.target_duration_sec),
                     )
                 )
                 generated_script = scr_res.script
+
+            # ZE-18.2: Auto-match neural voice gender & persona to chosen presenter when no voice override is set
+            matched_gender: Optional[str] = None
+            if not eff_voice_id and req.avatar_enabled and pid in {"ai_avatar_presenter", "split_commentary_presenter"}:
+                p_meta = PRESENTER_PRESETS.get(req.presenter_id, PRESENTER_PRESETS["alex_studio"])
+                matched_gender = str(p_meta.get("gender") or "neutral")
+                try:
+                    mv_prov, mv_voice, mv_reason = resolve_gender_matched_voice(
+                        self.tts_service,
+                        gender=matched_gender,
+                        preferred_provider_id=eff_voice_provider,
+                        preferred_voice_id=p_meta.get("default_kokoro_voice"),
+                    )
+                    if not eff_voice_provider:
+                        eff_voice_provider = mv_prov
+                    eff_voice_id = mv_voice
+                    warnings.append(f"{mv_reason} (Presenter: {p_meta['name']})")
+                except Exception as exc:
+                    warnings.append(f"Avatar voice auto-match skipped: {exc}")
 
             tts_res = self.tts_service.synthesize(
                 TtsSynthesizeRequest(
@@ -1025,6 +1836,8 @@ class CoreStylePlannerService:
                     delivery_style=eff_delivery,
                     speaking_rate=eff_rate,
                     pronunciation_map=req.pronunciation_map,
+                    emotion_blending=True,
+                    preferred_gender=matched_gender,
                     title=f"{style_cfg.primary_style_name} Narration",
                 )
             )
@@ -1041,20 +1854,34 @@ class CoreStylePlannerService:
                     )
                 )
 
-            if pid == "ai_avatar_presenter":
-                layout = (
-                    (req.presenter_layout or "").strip().lower()
-                    or (locked_profile.default_layout if locked_profile else "pip_br")
+            want_avatar = pid in {"ai_avatar_presenter", "split_commentary_presenter"} and bool(req.avatar_enabled)
+            if pid in {"ai_avatar_presenter", "split_commentary_presenter"} and not req.avatar_enabled:
+                # ZE-17.3: Explicit Avatar OFF mode — keep full-frame B-roll + grounded VO + balanced audio
+                plan_layout_template = req.layout_template
+                style_cfg = style_cfg.model_copy(
+                    update={"requires_avatar": False, "layout_template": req.layout_template}
                 )
+                warnings.append("AI Avatar disabled; rendered full-frame B-roll with voiceover and balanced original audio.")
+
+            if want_avatar:
+                # ZE-18.4: Default to compact corner PiP inset so B-roll stays prominent (split_50_50 stays selectable!)
+                raw_layout = (req.presenter_layout or "").strip().lower()
+                layout = raw_layout or (locked_profile.default_layout if locked_profile else "pip_br")
                 cw = (req.canvas_width // 2) * 2
                 ch = (req.canvas_height // 2) * 2
                 if layout == "side_by_side":
                     pw, ph = (cw // 4) * 2, ch
+                elif layout == "split_50_50":
+                    pw, ph = cw, ((ch // 2) // 2) * 2
                 elif layout in {"fullscreen", "fullscreen_intro"}:
                     pw, ph = cw, ch
                 else:
-                    pw = max(160, (int(cw * 0.34) // 2) * 2)
-                    ph = max(200, (int(ch * 0.30) // 2) * 2)
+                    # ZE-21.2: Strictly non-obstructive corner PiP (<= 8.5% screen area on ANY aspect ratio!)
+                    max_area_side = int(math.sqrt(0.085 * cw * ch))
+                    raw_side = min(int(min(cw, ch) * 0.28), int(cw * 0.30), max_area_side)
+                    side = max(96, (raw_side // 2) * 2)
+                    pw = side
+                    ph = side
 
                 if locked_profile is not None:
                     out_dir = self.layout.media / req.project_id / "_presenter"
@@ -1106,6 +1933,80 @@ class CoreStylePlannerService:
                             ),
                         )
                         conn.commit()
+                elif (req.avatar_mode or "2d").strip().lower() == "3d":
+                    # ZE-21.2: Optional modular 3D avatar render with clean fallback if module is removed
+                    rendered_3d = False
+                    try:
+                        from app.voice_studio.avatar_3d import Avatar3DRenderRequest, render_3d_avatar_video
+
+                        res_3d = render_3d_avatar_video(
+                            Avatar3DRenderRequest(
+                                project_id=req.project_id,
+                                audio_path=tts_res.file_path,
+                                preset_id=req.avatar_3d_preset_id or "neo_3d",
+                                mood=req.presenter_mood,
+                                silent_observer=bool(req.avatar_3d_silent_observer),
+                                width=pw,
+                                height=ph,
+                                fps=min(24.0, float(req.fps)),
+                            ),
+                            settings=self.settings,
+                        )
+                        out_mp4 = Path(res_3d.video_path)
+                        probe = probe_media_file(out_mp4, ffprobe_path=self.settings.ffprobe_path)
+                        presenter_asset_id = f"avt_3d_{uuid.uuid4().hex[:8]}"
+                        now_iso = datetime.now(timezone.utc).isoformat()
+                        with sqlite_session(self.db_path) as conn:
+                            conn.execute(
+                                """
+                                INSERT INTO media_assets (
+                                    id, project_id, original_filename, storage_path, is_external, media_type,
+                                    file_size_bytes, duration_seconds, width, height, fps, video_codec, audio_codec,
+                                    availability_status, metadata_status, metadata_json, proxy_status, created_at, updated_at
+                                ) VALUES (?, ?, ?, ?, 0, 'video', ?, ?, ?, ?, ?, ?, ?, 'available', 'extracted', ?, 'none', ?, ?)
+                                """,
+                                (
+                                    presenter_asset_id,
+                                    req.project_id,
+                                    out_mp4.name,
+                                    str(out_mp4),
+                                    out_mp4.stat().st_size,
+                                    round(float(probe.duration_seconds or res_3d.duration_seconds), 3),
+                                    int(probe.width or pw),
+                                    int(probe.height or ph),
+                                    float(probe.fps or min(24.0, float(req.fps))),
+                                    probe.video_codec or "h264",
+                                    probe.audio_codec or "aac",
+                                    json.dumps(
+                                        {
+                                            "provider_id": "cpu_3d_rig",
+                                            "preset_id": res_3d.preset_id,
+                                            "silent_observer": bool(res_3d.silent_observer),
+                                        }
+                                    ),
+                                    now_iso,
+                                    now_iso,
+                                ),
+                            )
+                            conn.commit()
+                        rendered_3d = True
+                    except ImportError:
+                        warnings.append("Modular 3D Avatar Engine is not installed; fell back to Built-in 2D Host.")
+                    if not rendered_3d:
+                        av_res = self.presenter_service.render_presenter(
+                            PresenterRenderRequest(
+                                project_id=req.project_id,
+                                audio_path=tts_res.file_path,
+                                presenter_id=req.presenter_id,
+                                mood=req.presenter_mood,
+                                width=pw,
+                                height=ph,
+                                fps=float(req.fps),
+                                bg_color_hex=req.bg_color_hex,
+                                shirt_color_hex=req.shirt_color_hex,
+                            )
+                        )
+                        presenter_asset_id = av_res.media_asset_id
                 else:
                     av_res = self.presenter_service.render_presenter(
                         PresenterRenderRequest(
@@ -1150,10 +2051,18 @@ class CoreStylePlannerService:
                             for s in base_segs:
                                 s.layout_box = f"box:{half_w}:{ch}:0:0"
                             p_box = f"box:{half_w}:{ch}:{half_w}:0"
+                        elif layout == "split_50_50":
+                            half_h = ((ch // 2) // 2) * 2
+                            for s in base_segs:
+                                s.layout_box = f"box:{cw}:{half_h}:0:0"
+                            p_box = f"box:{cw}:{ch - half_h}:0:{half_h}"
+                            plan_layout_template = "split_50_50"
                         else:
-                            pad = 24
-                            x_pos = pad if layout == "pip_bl" else (cw - pw - pad)
-                            y_pos = ch - ph - pad
+                            pad = max(12, int(min(cw, ch) * 0.032))
+                            is_left = layout in {"pip_bl", "pip_tl"}
+                            is_top = layout in {"pip_tl", "pip_tr"}
+                            x_pos = pad if is_left else (cw - pw - pad)
+                            y_pos = pad if is_top else (ch - ph - pad)
                             p_box = f"box:{pw}:{ph}:{x_pos}:{y_pos}"
                         segments = base_segs + [
                             EditingPlanSegment(
@@ -1199,6 +2108,105 @@ class CoreStylePlannerService:
                 closing_text=req.closing_text,
             )
 
+        total_dur_est = round(sum(s.timeline_duration for s in segments), 3)
+        # ZE-15.5: Optional top hook banner for any style when user enters hook_text (subtitles stay OFF)
+        if req.hook_text and req.hook_text.strip() and not text_overlays:
+            text_overlays.append(
+                EditingPlanTextOverlay(
+                    text=req.hook_text.strip()[:48],
+                    timeline_start=0.0,
+                    duration=round(min(2.6, max(0.8, total_dur_est)), 3),
+                    font_size=56,
+                    color="#FFFFFF",
+                    alignment="center",
+                    x=0.0,
+                    y=-0.76,
+                )
+            )
+
+        # ZE-15.5: Optional transparent PNG sticker/icon overlay
+        sticker_overlays: List[EditingPlanStickerOverlay] = []
+        if req.sticker_id and req.sticker_id.strip():
+            stk_rec = resolve_sticker_for_plan(self.settings, self.db_path, req.project_id, req.sticker_id)
+            if stk_rec is not None:
+                is_freeze_style = pid in ("aura_sigma_freeze", "meme_card_comedy")
+                last_hold = float((segments[-1].effects_override or {}).get("bw_freeze_hold_sec", 0.0)) if segments else 0.0
+                if req.sticker_start_sec is not None:
+                    s_start = req.sticker_start_sec
+                elif is_freeze_style and last_hold > 0.1:
+                    s_start = max(0.0, total_dur_est - last_hold)
+                else:
+                    s_start = 0.0
+                s_dur = req.sticker_duration_sec if req.sticker_duration_sec is not None else (
+                    last_hold if (is_freeze_style and last_hold > 0.1) else min(3.0, max(0.5, total_dur_est - s_start))
+                )
+                sticker_overlays.append(
+                    EditingPlanStickerOverlay(
+                        media_asset_id=stk_rec.media_asset_id,
+                        timeline_start=round(s_start, 3),
+                        duration=round(max(0.2, s_dur), 3),
+                        label=stk_rec.label,
+                        layout_box=resolve_sticker_box(req.sticker_position, req.canvas_width, req.canvas_height),
+                    )
+                )
+            else:
+                warnings.append(f"Sticker '{req.sticker_id}' not found; skipping overlay.")
+
+        # ZE-17.4: Post-plan Jaccard & clip-difference diversity gate verification
+        diversity_info: Optional[Dict[str, Any]] = None
+        if prior_combos and segments:
+            main_wins = [
+                (s.source_media_id, float(s.source_in), float(s.source_out))
+                for s in segments
+                if s.track_slot != "secondary"
+            ]
+            d_ok, d_jaccard, d_diff = evaluate_combo_diversity(
+                main_wins,
+                prior_combos,
+                max_jaccard=req.diversity_max_jaccard,
+                min_clip_diff=req.diversity_min_clip_diff,
+            )
+            if not d_ok and len(full_pool) >= 2 and diversity_strategy != "best_effort_limit":
+                sec_segs = [s for s in segments if s.track_slot == "secondary"]
+                alt_pick, alt_ok, alt_j, alt_d = select_diverse_clip_combination(
+                    full_pool,
+                    req.target_duration_sec,
+                    prior_combos,
+                    clip_cap_sec=style_cfg.beat_max_sec or 6.5,
+                    max_jaccard=req.diversity_max_jaccard,
+                    min_clip_diff=req.diversity_min_clip_diff,
+                    seed=(req.batch_index if req.batch_index is not None else len(prior_combos)) + 17,
+                )
+                if alt_pick and (alt_ok or alt_j < d_jaccard):
+                    rebuilt = self._to_segments(alt_pick, style_cfg, apply_transitions_every=2)
+                    if style_cfg.preserve_original_audio and pid in {
+                        "ai_voice_commentary",
+                        "ai_avatar_presenter",
+                        "split_commentary_presenter",
+                    }:
+                        for s in rebuilt:
+                            s.volume = round(float(req.source_audio_volume), 3)
+                    segments = rebuilt + sec_segs
+                    d_ok, d_jaccard, d_diff = alt_ok, alt_j, alt_d
+                    diversity_strategy = "combinatorial_diverse" if alt_ok else "best_effort_limit"
+            diversity_info = {
+                "max_jaccard_overlap": d_jaccard,
+                "min_clip_diff": d_diff,
+                "passed_gate": d_ok,
+                "prior_combos_checked": len(prior_combos),
+                "strategy": diversity_strategy,
+                "pool_size": len(full_pool),
+            }
+        elif segments:
+            diversity_info = {
+                "max_jaccard_overlap": 0.0,
+                "min_clip_diff": len([s for s in segments if s.track_slot != "secondary"]),
+                "passed_gate": True,
+                "prior_combos_checked": 0,
+                "strategy": "initial",
+                "pool_size": len(full_pool),
+            }
+
         primary_asset_id = req.media_asset_ids[0]
         plan = CreativeEditingPlan(
             project_id=req.project_id,
@@ -1208,14 +2216,22 @@ class CoreStylePlannerService:
             style=style_cfg,
             segments=segments,
             text_overlays=text_overlays,
+            sticker_overlays=sticker_overlays,
             sfx_events=sfx_events,
             voiceover_clips=voiceover_clips,
             music_media_id=music_media_id,
+            music_track_id=music_track_id_used,
+            music_mode=eff_music_mode,
+            music_hook_id=music_hook_id_used,
+            music_hook_source=music_hook_source_used,
+            music_mood=inferred_mood,
+            music_match_reason=music_match_reason_used,
             music_start_time=m_start,
             music_end_time=m_end,
             music_volume=req.music_volume,
             canvas_width=req.canvas_width,
             canvas_height=req.canvas_height,
+            layout_template=plan_layout_template,
             fps=req.fps,
             total_duration_seconds=round(sum(s.timeline_duration for s in segments), 3),
         )
@@ -1230,9 +2246,12 @@ class CoreStylePlannerService:
             plan=plan,
             timeline=timeline,
             music_analysis=music_analysis,
+            matched_music=matched_music_item,
+            music_mode_used=eff_music_mode,
             selected_character=selected_character,
             generated_script=generated_script,
             voiceover_asset_id=voiceover_asset_id,
             presenter_asset_id=presenter_asset_id,
+            diversity_info=diversity_info,
             warnings=warnings,
         )

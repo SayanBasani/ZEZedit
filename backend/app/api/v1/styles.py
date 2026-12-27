@@ -4,9 +4,28 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
+from app.core.storage import StorageLayout
+from app.services.viral_assets_service import (
+    StickerAssetRecord,
+    list_stickers,
+    resolve_sticker_file_path,
+    upload_custom_sticker,
+)
+from app.services.reference_style_analyzer import (
+    MAX_REFERENCE_BYTES,
+    CloneFromAssetRequest,
+    ReferenceStyleCloneResult,
+    clone_reference_video,
+)
+from app.services.creative_batch_service import (
+    CreativeBatchRequest,
+    CreativeBatchService,
+    CreativeBatchStatusResponse,
+)
 from app.services.creative_style_planner import (
     CoreStylePlannerService,
     CreativeGenerateRequest,
@@ -79,6 +98,136 @@ def list_styles(
     return registry.list_styles(category=category, modifiers_only=modifiers_only)
 
 
+@router.get("/stickers", response_model=List[StickerAssetRecord])
+def list_style_stickers(
+    request: Request,
+    project_id: Optional[str] = Query(default=None),
+) -> List[StickerAssetRecord]:
+    """List built-in royalty-free badges plus uploaded custom PNG stickers (ZE-15.5)."""
+    from app.core.config import get_settings
+    settings = getattr(request.app.state, "settings", None) or get_settings()
+    from app.core.storage import StorageLayout
+    db_path = StorageLayout.from_root(settings.storage_root).db_file
+    return list_stickers(settings, db_path, project_id=project_id)
+
+
+@router.post("/stickers/upload", response_model=StickerAssetRecord, status_code=201)
+async def upload_style_sticker(
+    request: Request,
+    project_id: str = Form(...),
+    label: Optional[str] = Form(default=None),
+    file: UploadFile = File(...),
+) -> StickerAssetRecord:
+    """Upload a custom PNG/WebP/JPG sticker badge for overlays (ZE-15.5)."""
+    from app.core.config import get_settings
+    settings = getattr(request.app.state, "settings", None) or get_settings()
+    from app.core.storage import StorageLayout
+    db_path = StorageLayout.from_root(settings.storage_root).db_file
+    raw = await file.read()
+    return upload_custom_sticker(
+        settings,
+        db_path,
+        project_id=project_id,
+        filename=file.filename or "sticker.png",
+        raw_bytes=raw,
+        label=label,
+    )
+
+
+@router.get("/stickers/{sticker_id}/file")
+def get_style_sticker_file(
+    sticker_id: str,
+    request: Request,
+) -> FileResponse:
+    """Serve a built-in or custom sticker PNG safely (ZE-15.5)."""
+    from app.core.config import get_settings
+    settings = getattr(request.app.state, "settings", None) or get_settings()
+    from app.core.storage import StorageLayout
+    db_path = StorageLayout.from_root(settings.storage_root).db_file
+    path = resolve_sticker_file_path(settings, db_path, sticker_id)
+    return FileResponse(path, media_type="image/png")
+
+
+@router.post("/clone-reference", response_model=ReferenceStyleCloneResult)
+async def clone_style_from_reference_upload(
+    request: Request,
+    file: UploadFile = File(...),
+    project_id: Optional[str] = Form(default=None),
+    preset_name: Optional[str] = Form(default=None),
+    save_preset: bool = Form(default=False),
+) -> ReferenceStyleCloneResult:
+    """Analyze a local reference Short (.mp4/.mkv/.mov/.webm) and optionally save as preset (ZE-15.6)."""
+    import tempfile
+    from app.core.config import get_settings
+    from app.core.errors import ValidationError
+    from app.core.storage import StorageLayout
+
+    settings = getattr(request.app.state, "settings", None) or get_settings()
+    db_path = StorageLayout.from_root(settings.storage_root).db_file
+    raw = await file.read()
+    if not raw:
+        raise ValidationError("Empty reference video upload.")
+    if len(raw) > MAX_REFERENCE_BYTES:
+        raise ValidationError("Reference video must be 120 MB or smaller.")
+
+    orig_name = Path_safe_name(file.filename or "reference.mp4")
+    suffix = orig_name[orig_name.rfind("."):] if "." in orig_name else ".mp4"
+    with tempfile.TemporaryDirectory(prefix="zezedit_ref_") as td:
+        from pathlib import Path
+        tmp_path = Path(td) / f"ref{suffix}"
+        tmp_path.write_bytes(raw)
+        return clone_reference_video(
+            settings,
+            db_path,
+            video_path=tmp_path,
+            source_name=orig_name,
+            project_id=project_id,
+            preset_name=preset_name,
+            save_preset=save_preset,
+        )
+
+
+def Path_safe_name(name: str) -> str:
+    clean = name.replace("\\", "/").split("/")[-1].strip()
+    return clean or "reference.mp4"
+
+
+@router.post("/clone-reference/from-asset", response_model=ReferenceStyleCloneResult)
+def clone_style_from_library_asset(
+    body: CloneFromAssetRequest,
+    request: Request,
+) -> ReferenceStyleCloneResult:
+    """Analyze an existing project media asset and optionally save as a reusable style preset (ZE-15.6)."""
+    import sqlite3
+    from pathlib import Path
+    from app.core.config import get_settings
+    from app.core.errors import NotFoundError
+    from app.core.storage import StorageLayout
+    from app.db.connection import sqlite_session
+
+    settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout = StorageLayout.from_root(settings.storage_root)
+    with sqlite_session(layout.db_file) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT original_filename, storage_path FROM media_assets WHERE id = ?",
+            (body.media_asset_id,),
+        ).fetchone()
+    if not row:
+        raise NotFoundError(f"Media asset '{body.media_asset_id}' not found.")
+    raw_p = str(row["storage_path"])
+    vid_path = Path(raw_p) if Path(raw_p).is_absolute() else (layout.media / raw_p)
+    return clone_reference_video(
+        settings,
+        layout.db_file,
+        video_path=vid_path,
+        source_name=str(row["original_filename"]),
+        project_id=body.project_id,
+        preset_name=body.preset_name,
+        save_preset=body.save_preset,
+    )
+
+
 @router.post("/generate", response_model=CreativeGenerateResponse)
 def generate_creative_style_edit(
     request: CreativeGenerateRequest,
@@ -86,6 +235,40 @@ def generate_creative_style_edit(
 ) -> CreativeGenerateResponse:
     """Discover, rank, sequence, and compile a creative style into an editable timeline."""
     return planner.generate(request)
+
+
+def _get_batch_service(request: Request) -> CreativeBatchService:
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout = StorageLayout.from_root(settings.storage_root)
+    return CreativeBatchService(settings=settings, db_path=layout.db_file)
+
+
+@router.post("/generate-batch", response_model=CreativeBatchStatusResponse, status_code=202)
+def generate_creative_style_batch(
+    batch_request: CreativeBatchRequest,
+    batches: CreativeBatchService = Depends(_get_batch_service),
+) -> CreativeBatchStatusResponse:
+    """Queue a persistent server-side batch of 1–100 diverse videos surviving browser refreshes."""
+    return batches.submit_batch(batch_request)
+
+
+@router.get("/batches", response_model=List[CreativeBatchStatusResponse])
+def list_creative_batches(
+    project_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    batches: CreativeBatchService = Depends(_get_batch_service),
+) -> List[CreativeBatchStatusResponse]:
+    """List recent or active server-side Creative Style batch jobs."""
+    return batches.list_batches(project_id=project_id, limit=limit)
+
+
+@router.get("/batches/{batch_job_id}", response_model=CreativeBatchStatusResponse)
+def get_creative_batch_status(
+    batch_job_id: str,
+    batches: CreativeBatchService = Depends(_get_batch_service),
+) -> CreativeBatchStatusResponse:
+    """Fetch live persisted progress for a server-side Creative Style batch job."""
+    return batches.get_batch_status(batch_job_id)
 
 
 @router.post("/resolve", response_model=ResolvedStyleConfig)

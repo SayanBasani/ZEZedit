@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
 
 from pydantic import BaseModel, Field
 
@@ -372,3 +375,96 @@ class UniversalMomentIndexService:
             conn.commit()
 
         return self.get_entity_timeline(media_asset_id)
+
+
+# ---------------------------------------------------------------------------
+# ZE-15.2: CPU-Fast Action-Impact Peak Window Extractor
+# ---------------------------------------------------------------------------
+
+def find_action_impact_peak(
+    video_path: Path,
+    start_time: float,
+    end_time: float,
+    *,
+    window_sec: float = 0.85,
+    sample_fps: float = 10.0,
+    ffmpeg_path: str = "ffmpeg",
+    max_scan_sec: float = 12.0,
+) -> Tuple[float, float, float]:
+    """Locate the highest-impact sub-second window inside [start_time, end_time].
+
+    Decodes a tiny 128x72 grayscale pipe at 10fps via FFmpeg and scores each step by:
+        impact = 0.55 * motion_mad + 0.30 * abs(luma_delta) + 0.15 * abs(contrast_delta)
+    Returns (best_in, best_out, peak_offset_sec_from_start) with 35% wind-up / 65% payoff.
+    """
+    s_t = max(0.0, float(start_time))
+    e_t = max(s_t + 0.1, float(end_time))
+    clip_dur = e_t - s_t
+    use_dur = min(clip_dur, max(0.25, float(window_sec)))
+    if clip_dur <= use_dur + 0.08 or not video_path.exists():
+        return round(s_t, 3), round(s_t + use_dur, 3), round(use_dur * 0.35, 3)
+
+    scan_dur = min(clip_dur, max(1.0, float(max_scan_sec)))
+    fw, fh = 128, 72
+    cmd = [
+        ffmpeg_path, "-v", "error",
+        "-ss", f"{s_t:.3f}",
+        "-t", f"{scan_dur:.3f}",
+        "-i", str(video_path),
+        "-an",
+        "-vf", f"fps={sample_fps:.2f},scale={fw}:{fh}",
+        "-f", "rawvideo", "-pix_fmt", "gray",
+        "-",
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, timeout=20)
+    except Exception:
+        return round(s_t, 3), round(s_t + use_dur, 3), round(use_dur * 0.35, 3)
+
+    frame_bytes = fw * fh
+    raw = res.stdout
+    n_frames = len(raw) // frame_bytes
+    if n_frames < 3:
+        return round(s_t, 3), round(s_t + use_dur, 3), round(use_dur * 0.35, 3)
+
+    prev = np.frombuffer(raw[:frame_bytes], dtype=np.uint8).astype(np.float32)
+    prev_luma = float(np.mean(prev))
+    prev_std = float(np.std(prev))
+
+    best_score = -1.0
+    best_idx = 1
+    for i in range(1, n_frames):
+        cur = np.frombuffer(raw[i * frame_bytes:(i + 1) * frame_bytes], dtype=np.uint8).astype(np.float32)
+        cur_luma = float(np.mean(cur))
+        cur_std = float(np.std(cur))
+        motion_mad = float(np.mean(np.abs(cur - prev)))
+        luma_d = abs(cur_luma - prev_luma)
+        std_d = abs(cur_std - prev_std)
+        score = 0.55 * motion_mad + 0.30 * luma_d + 0.15 * std_d
+        if score > best_score:
+            best_score = score
+            best_idx = i
+        prev, prev_luma, prev_std = cur, cur_luma, cur_std
+
+    peak_offset = best_idx / sample_fps
+    desired_in = s_t + max(0.0, peak_offset - use_dur * 0.35)
+    best_in = max(s_t, min(e_t - use_dur, desired_in))
+    best_out = best_in + use_dur
+    return round(best_in, 3), round(best_out, 3), round(peak_offset, 3)
+
+
+def extract_peak_subclip_bounds(
+    video_path: Path,
+    entry: MomentIndexEntry,
+    target_dur_sec: float,
+    *,
+    ffmpeg_path: str = "ffmpeg",
+) -> Tuple[float, float, float]:
+    """Convenience wrapper returning (best_in, best_out, peak_offset_sec) for a MomentIndexEntry."""
+    return find_action_impact_peak(
+        video_path,
+        entry.start_time,
+        entry.end_time,
+        window_sec=target_dur_sec,
+        ffmpeg_path=ffmpeg_path,
+    )

@@ -20,6 +20,7 @@ import {
   Loader2,
   Maximize2,
   Mic,
+  Music,
   Pause,
   Play,
   Plus,
@@ -70,6 +71,7 @@ import {
   fetchMediaHighlights,
   fetchProjectExports,
   fetchTimeline,
+  startCreativeBatchGeneration,
   generateCreativeStyle,
   generateMoreHighlights,
   getBulkDownloadInfo,
@@ -112,11 +114,11 @@ import { MediaRelinkModal } from '../media/MediaRelinkModal';
 import { CharacterStudio } from '../characters/CharacterStudio';
 import { ExportInspectionDrawer } from '../exports/ExportInspectionDrawer';
 import { MultiTargetExportModal } from '../exports/MultiTargetExportModal';
+import { SwapSongDrawer } from '../exports/SwapSongDrawer';
 
 export type VideoDashboardTab =
   | 'home'
   | 'short_generator'
-  | 'generated_shorts'
   | 'creative_studio'
   | 'timeline'
   | 'characters'
@@ -144,6 +146,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 }) => {
   // Navigation & Tab State
   const [activeTab, setActiveTab] = useState<VideoDashboardTab>('home');
+  const [generatedVideosSection, setGeneratedVideosSection] = useState<'all' | 'rendered' | 'candidates'>('all');
 
   // Media Asset State
   const [asset, setAsset] = useState<MediaAssetItem | null>(null);
@@ -199,6 +202,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const [batchExporting, setBatchExporting] = useState<boolean>(false);
   const [activePreviewVideo, setActivePreviewVideo] = useState<ExportItem | null>(null);
   const [inspectingExport, setInspectingExport] = useState<ExportItem | null>(null);
+  const [swappingExport, setSwappingExport] = useState<ExportItem | null>(null);
+  const [exportPreviewBust, setExportPreviewBust] = useState<Record<string, number>>({});
   const [isMultiTargetModalOpen, setIsMultiTargetModalOpen] = useState(false);
   const [multiTargetCandidate, setMultiTargetCandidate] = useState<CandidateItem | null>(null);
 
@@ -331,7 +336,13 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setRenderedVideos(exportsRes.items || []);
 
       const activeRun = runs.find((r) => r.status === 'completed') || runs[0];
-      if (runs.some((r: any) => r.status === 'running' || r.status === 'pending')) {
+      const hasPendingExport = (exportsRes.items || []).some(
+        (e: any) => e.status === 'queued' || e.status === 'rendering'
+      );
+      if (
+        runs.some((r: any) => r.status === 'running' || r.status === 'pending') ||
+        hasPendingExport
+      ) {
         setHasActiveVideoWork(true);
         hadActiveJobRef.current = true;
       }
@@ -378,14 +389,19 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       const runningJob = items.find((j: JobItem) => j.status === 'running' && j.media_asset_id === assetId);
       const queuedJob = items.find((j: JobItem) => j.status === 'queued' && j.media_asset_id === assetId);
       const activeRun = (runsRes || []).find((r: any) => r.status === 'running' || r.status === 'pending');
-      const hasActiveJob = Boolean(runningJob || queuedJob || activeRun);
+      const activeExport = (exportsRes?.items || []).find(
+        (e: any) => e.status === 'queued' || e.status === 'rendering'
+      );
+      const hasActiveJob = Boolean(runningJob || queuedJob || activeRun || activeExport);
       setActiveJob(runningJob || queuedJob || null);
       setHasActiveVideoWork(hasActiveJob);
 
       // Terminal state detection: trigger immediate reload upon job completion/failure
       if (hadActiveJobRef.current && !hasActiveJob) {
         void loadIntelligenceData();
-      } else if (includeDetails && (runningJob || (runsRes && runsRes[0] && runsRes[0].status === 'running'))) {
+        setExportSuccessToast('Background render/analysis finished — list updated automatically.');
+        setTimeout(() => setExportSuccessToast(null), 5000);
+      } else if (includeDetails && (runningJob || activeExport || (runsRes && runsRes[0] && runsRes[0].status === 'running'))) {
         void loadIntelligenceData();
       }
       hadActiveJobRef.current = hasActiveJob;
@@ -467,7 +483,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       };
     }
 
-    // Case 3: Generating Shorts / Discovery
+    // Case 3: Generating Shorts / Creative Style / Batch Compilation
     if (generatingShorts) {
       if (generationStage === 'analyzing_source') {
         return {
@@ -485,16 +501,44 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
           etaText: 'Filtering novelty ledger against previously discovered candidates',
         };
       }
+      const stageText = generationStage || '';
+      const isStep3 = stageText.includes('Step 3/3');
+      const isStep1 = stageText.includes('Step 1/3');
       return {
         isActive: true,
-        stage: 'Discovering Highlights',
-        percent: 60,
-        etaText: 'Evaluating multimodal audio/visual scoring moments',
+        stage: stageText || 'Generating Video...',
+        percent: isStep3 ? 85 : isStep1 ? 20 : 50,
+        etaText: 'Running in background — you can switch tabs safely.',
+      };
+    }
+
+    // Case 4: Active Queued / Rendering MP4 Export (no job matched assetId yet)
+    const activeExports = renderedVideos.filter(
+      (v) => v.status === 'rendering' || v.status === 'queued'
+    );
+    if (activeExports.length > 0) {
+      const first = activeExports[0];
+      const pct =
+        typeof (first as any).progress_pct === 'number'
+          ? (first as any).progress_pct
+          : first.status === 'rendering'
+          ? 55
+          : 15;
+      return {
+        isActive: true,
+        stage:
+          activeExports.length > 1
+            ? `Rendering ${activeExports.length} MP4 videos...`
+            : first.status === 'rendering'
+            ? `Rendering '${first.title || 'video'}'...`
+            : `Queued '${first.title || 'video'}' for rendering...`,
+        percent: Math.min(99, Math.max(5, pct)),
+        etaText: 'Auto-updating every 2.5s — no page refresh needed.',
       };
     }
 
     return { isActive: false, stage: 'Idle', percent: 100, etaText: '' };
-  }, [activeJob, analysisRuns, generationStage, generatingShorts]);
+  }, [activeJob, analysisRuns, generationStage, generatingShorts, renderedVideos]);
 
   // Video Player Controls
   const togglePlay = () => {
@@ -529,7 +573,10 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     try {
       const run = await startMediaAnalysis(effPid, asset.id, 'balanced', {}, false, forceReanalysis);
       setAnalysisRuns((prev) => [run, ...prev.filter((p) => p.id !== run.id)]);
+      setHasActiveVideoWork(true);
+      hadActiveJobRef.current = true;
       await loadIntelligenceData();
+      void pollJobs(true);
     } catch (err: any) {
       alert(`Failed to start analysis: ${err.message || 'Unknown error'}`);
     } finally {
@@ -604,64 +651,204 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             : 'Step 2/3: Compiling 25-Style Creative Sequence...'
         );
 
-        const res =
-          mode === 'preset' && config.presetId
-            ? await applyCreativePreset(config.presetId, {
-                project_id: effPid,
-                media_asset_ids: [asset.id],
-                music_track_id: config.musicTrackId || undefined,
-                target_duration_sec: config.targetDurationSec || 30,
-                overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
-                canvas_width: canvas.w,
-                canvas_height: canvas.h,
-                compile_timeline: true,
-                save_to_db: true,
-              })
-            : await generateCreativeStyle({
-                project_id: effPid,
-                media_asset_ids: [asset.id],
-                primary_style_id:
-                  mode === 'custom_prompt' ? 'custom_prompt_edit' : config.primaryStyleId || 'multi_clip_storytelling',
-                modifier_ids: config.modifierIds || [],
-                overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
-                theme: config.theme || undefined,
-                highlight_category: config.highlightCategory || undefined,
-                mood_preset: config.moodPreset || undefined,
-                layout_mode: config.layoutMode,
-                cut_density: config.cutDensity,
-                script_text: config.scriptText || undefined,
-                delivery_style: config.deliveryStyle,
-                presenter_id: config.presenterId,
-                presenter_profile_id: config.presenterProfileId || undefined,
-                voice_profile_id: config.voiceProfileId || undefined,
-                presenter_layout: config.presenterLayout,
-                music_track_id: config.musicTrackId || undefined,
-                prompt_text: mode === 'custom_prompt' ? config.promptText : undefined,
-                target_duration_sec: config.targetDurationSec || 30,
-                canvas_width: canvas.w,
-                canvas_height: canvas.h,
-                compile_timeline: true,
-                save_to_db: true,
-              });
+        const count =
+          mode === 'preset' ? 1 : Math.max(1, Math.min(100, Math.round(Number(config.outputCount || 1))));
+        const usedWindows: Array<{ source_media_id: string; source_in: number; source_out: number }> = [];
+        const usedCombos: Array<Array<{ source_media_id: string; source_in: number; source_out: number }>> = [];
+        const usedMusicTrackIds: string[] = [];
+        const effMusicMode: 'none' | 'auto' | 'specific' =
+          config.musicMode || (config.musicTrackId ? 'specific' : 'none');
+        let lastRes: Awaited<ReturnType<typeof generateCreativeStyle>> | null = null;
+        let queuedCount = 0;
 
-        if (config.autoRender !== false && res.plan.timeline_id) {
-          setGenerationStage('Step 3/3: Queueing MP4 render into Generated Videos...');
-          await renderTimeline(effPid, res.plan.timeline_id, {
-            preset_id: canvas.preset,
-            title: res.plan.title,
-            include_audio: true,
+        const targetMediaIds = [
+          asset.id,
+          ...(config.extraMediaAssetIds || []).filter((id) => id && id !== asset.id),
+        ];
+
+        // ZE-18.5: Multi-video batches (2–100) run as a persistent server-side background job
+        // so refreshing or closing the browser never drops video #2, #3, ..., #100.
+        if (mode !== 'preset' && count > 1) {
+          setGenerationStage(`Step 2/3: Queueing persistent server batch for ${count} diverse videos...`);
+          const batchRes = await startCreativeBatchGeneration({
+            request: {
+              project_id: effPid,
+              media_asset_ids: targetMediaIds,
+              primary_style_id:
+                mode === 'custom_prompt' ? 'custom_prompt_edit' : config.primaryStyleId || 'multi_clip_storytelling',
+              modifier_ids: config.modifierIds || [],
+              overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
+              theme: config.theme || undefined,
+              highlight_category: config.highlightCategory || undefined,
+              mood_preset: config.moodPreset || undefined,
+              layout_mode: config.layoutMode,
+              cut_density: config.cutDensity,
+              script_text: config.scriptText || undefined,
+              delivery_style: config.deliveryStyle,
+              avatar_enabled: config.avatarEnabled,
+              presenter_id: config.presenterId,
+              presenter_profile_id: config.presenterProfileId || undefined,
+              voice_profile_id: config.voiceProfileId || undefined,
+              presenter_layout: config.presenterLayout,
+              avatar_mode: config.avatarMode || '2d',
+              avatar_3d_preset_id: config.avatar3dPresetId || undefined,
+              avatar_3d_silent_observer: config.avatar3dSilentObserver ?? false,
+              music_mode: effMusicMode,
+              music_track_id: effMusicMode === 'specific' ? config.musicTrackId || undefined : undefined,
+              music_hook_id: effMusicMode === 'specific' ? config.musicHookId || undefined : undefined,
+              music_start_time: effMusicMode === 'specific' ? config.musicStartTime : undefined,
+              music_end_time: effMusicMode === 'specific' ? config.musicEndTime : undefined,
+              hook_text: config.hookText || undefined,
+              sticker_id: config.stickerId || undefined,
+              sticker_position: config.stickerPosition || undefined,
+              prompt_text: mode === 'custom_prompt' ? config.promptText : undefined,
+              target_duration_sec: config.targetDurationSec || 30,
+              canvas_width: canvas.w,
+              canvas_height: canvas.h,
+              compile_timeline: true,
+              save_to_db: true,
+              avoid_prior_segments: true,
+              diversity_max_jaccard: 0.6,
+              diversity_min_clip_diff: 2,
+            },
+            output_count: count,
+            auto_render: config.autoRender !== false,
+            render_preset_id: canvas.preset,
             target_aspect_ratio: aspectKey,
           });
+          setHasActiveVideoWork(true);
+          hadActiveJobRef.current = true;
           await loadIntelligenceData();
+          void pollJobs(true);
           setExportSuccessToast(
-            `Compiled '${res.plan.title}' (${res.plan.segments.length} segs) and queued MP4 render in Generated Videos.`
+            `Started persistent server batch '${batchRes.batch_job_id}' for ${count} diverse videos (safe to refresh or browse away).`
+          );
+          setTimeout(() => setExportSuccessToast(null), 7000);
+          setActiveTab('rendered_videos');
+          return;
+        }
+
+        for (let i = 0; i < count; i++) {
+          if (count > 1) {
+            setGenerationStage(`Step 2/3: Generating diverse video ${i + 1} of ${count}...`);
+          }
+          const res =
+            mode === 'preset' && config.presetId
+              ? await applyCreativePreset(config.presetId, {
+                  project_id: effPid,
+                  media_asset_ids: targetMediaIds,
+                  music_mode: effMusicMode,
+                  music_track_id: effMusicMode === 'specific' ? config.musicTrackId || undefined : undefined,
+                  music_hook_id: effMusicMode === 'specific' ? config.musicHookId || undefined : undefined,
+                  exclude_music_track_ids: usedMusicTrackIds.length > 0 ? [...usedMusicTrackIds] : undefined,
+                  target_duration_sec: config.targetDurationSec || 30,
+                  overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
+                  canvas_width: canvas.w,
+                  canvas_height: canvas.h,
+                  compile_timeline: true,
+                  save_to_db: true,
+                })
+              : await generateCreativeStyle({
+                  project_id: effPid,
+                  media_asset_ids: targetMediaIds,
+                  primary_style_id:
+                    mode === 'custom_prompt' ? 'custom_prompt_edit' : config.primaryStyleId || 'multi_clip_storytelling',
+                  modifier_ids: config.modifierIds || [],
+                  overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
+                  theme: config.theme || undefined,
+                  highlight_category: config.highlightCategory || undefined,
+                  mood_preset: config.moodPreset || undefined,
+                  layout_mode: config.layoutMode,
+                  cut_density: config.cutDensity,
+                  script_text: config.scriptText || undefined,
+                  delivery_style: config.deliveryStyle,
+                  avatar_enabled: config.avatarEnabled,
+                  presenter_id: config.presenterId,
+                  presenter_profile_id: config.presenterProfileId || undefined,
+                  voice_profile_id: config.voiceProfileId || undefined,
+                  presenter_layout: config.presenterLayout,
+                  avatar_mode: config.avatarMode || '2d',
+                  avatar_3d_preset_id: config.avatar3dPresetId || undefined,
+                  avatar_3d_silent_observer: config.avatar3dSilentObserver ?? false,
+                  music_mode: effMusicMode,
+                  music_track_id: effMusicMode === 'specific' ? config.musicTrackId || undefined : undefined,
+                  music_hook_id: effMusicMode === 'specific' ? config.musicHookId || undefined : undefined,
+                  music_start_time: effMusicMode === 'specific' ? config.musicStartTime : undefined,
+                  music_end_time: effMusicMode === 'specific' ? config.musicEndTime : undefined,
+                  exclude_music_track_ids: usedMusicTrackIds.length > 0 ? [...usedMusicTrackIds] : undefined,
+                  hook_text: config.hookText || undefined,
+                  sticker_id: config.stickerId || undefined,
+                  sticker_position: config.stickerPosition || undefined,
+                  prompt_text: mode === 'custom_prompt' ? config.promptText : undefined,
+                  target_duration_sec: config.targetDurationSec || 30,
+                  canvas_width: canvas.w,
+                  canvas_height: canvas.h,
+                  compile_timeline: true,
+                  save_to_db: true,
+                  avoid_prior_segments: true,
+                  exclude_windows: usedWindows.length > 0 ? [...usedWindows] : undefined,
+                  exclude_combos: usedCombos.length > 0 ? [...usedCombos] : undefined,
+                  batch_index: i,
+                  diversity_max_jaccard: 0.6,
+                  diversity_min_clip_diff: 2,
+                });
+
+          lastRes = res;
+          if (res.matched_music?.track_id) {
+            usedMusicTrackIds.push(res.matched_music.track_id);
+          }
+          const thisCombo: Array<{ source_media_id: string; source_in: number; source_out: number }> = [];
+          for (const seg of res.plan.segments || []) {
+            if (seg.track_slot === 'secondary') continue;
+            const win = {
+              source_media_id: seg.source_media_id,
+              source_in: seg.source_in,
+              source_out: seg.source_out,
+            };
+            thisCombo.push(win);
+            usedWindows.push(win);
+          }
+          if (thisCombo.length > 0) {
+            usedCombos.push(thisCombo);
+            if (usedCombos.length > 100) {
+              usedCombos.shift();
+            }
+          }
+
+          if (config.autoRender !== false && res.plan.timeline_id) {
+            setGenerationStage(
+              count > 1
+                ? `Step 3/3: Queueing MP4 render ${i + 1} of ${count} into Generated Videos...`
+                : 'Step 3/3: Queueing MP4 render into Generated Videos...'
+            );
+            await renderTimeline(effPid, res.plan.timeline_id, {
+              preset_id: canvas.preset,
+              title: count > 1 ? `${res.plan.title} (#${i + 1})` : res.plan.title,
+              include_audio: true,
+              target_aspect_ratio: aspectKey,
+            });
+            queuedCount += 1;
+          }
+        }
+
+        if (config.autoRender !== false && queuedCount > 0) {
+          setHasActiveVideoWork(true);
+          hadActiveJobRef.current = true;
+          await loadIntelligenceData();
+          void pollJobs(true);
+          setExportSuccessToast(
+            count > 1
+              ? `Compiled and queued ${queuedCount} distinct MP4 renders in Generated Videos${effMusicMode === 'auto' ? ` (${usedMusicTrackIds.length} auto-matched song${usedMusicTrackIds.length === 1 ? '' : 's'})` : ''}.`
+              : `Compiled '${lastRes?.plan.title}' (${lastRes?.plan.segments.length ?? 0} segs)${lastRes?.matched_music ? ` with '${lastRes.matched_music.title}'` : ''} and queued MP4 render in Generated Videos.`
           );
           setTimeout(() => setExportSuccessToast(null), 6000);
           setActiveTab('rendered_videos');
         } else {
           await loadIntelligenceData();
           setExportSuccessToast(
-            `Compiled '${res.plan.title}' (${res.plan.segments.length} segs) onto Timeline Editor.`
+            count > 1
+              ? `Compiled ${count} distinct sequences onto Timeline Editor.`
+              : `Compiled '${lastRes?.plan.title}' (${lastRes?.plan.segments.length ?? 0} segs) onto Timeline Editor.`
           );
           setTimeout(() => setExportSuccessToast(null), 6000);
           setActiveTab('timeline');
@@ -723,7 +910,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         setTimeout(() => setExportSuccessToast(null), 4000);
       }
 
-      setActiveTab('generated_shorts');
+      setActiveTab('rendered_videos');
     } catch (err: any) {
       alert(`Failed to generate shorts: ${err.message || 'Unknown error'}`);
     } finally {
@@ -1269,16 +1456,6 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {onOpenCreativeStudio && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onOpenCreativeStudio(asset.id, asset.project_id)}
-                leftIcon={<Sliders className="w-3.5 h-3.5 text-text-muted" />}
-              >
-                Multi-Video Studio
-              </Button>
-            )}
             <Button
               variant="outline"
               size="sm"
@@ -1287,18 +1464,6 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               leftIcon={<Sparkles className="w-3.5 h-3.5 text-text-muted" />}
             >
               {analysisRuns.length > 0 ? 'Re-Analyze Video' : 'Analyze Full Video'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setIsGenerateMoreModal(false);
-                setGenerateModalInitialMode('creative_style');
-                setIsGenerateModalOpen(true);
-              }}
-              leftIcon={<Film className="w-3.5 h-3.5" />}
-            >
-              Generate Videos
             </Button>
             <Button
               variant="primary"
@@ -1310,7 +1475,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               }}
               leftIcon={<Scissors className="w-3.5 h-3.5" />}
             >
-              Generate Shorts
+              Generate Video / Short
             </Button>
           </div>
         </div>
@@ -1363,33 +1528,39 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             renderedVideosLabel = `Generated Videos (0 completed, ${failedVideosCount} failed)`;
           }
 
+          const isInspectionTab =
+            activeTab === 'frames' ||
+            activeTab === 'transcript' ||
+            activeTab === 'scenes' ||
+            activeTab === 'details';
+
           return (
             <nav className="flex flex-wrap items-center gap-1 pt-1 border-t border-border">
               {[
                 { id: 'home', label: 'Home' },
-                { id: 'generated_shorts', label: `Generated Shorts (${candidates.length})` },
                 { id: 'creative_studio', label: 'Creative Studio' },
                 { id: 'timeline', label: 'Timeline Editor' },
                 { id: 'characters', label: 'Character Studio' },
                 { id: 'rendered_videos', label: renderedVideosLabel },
                 { id: 'scripts', label: `Generated Scripts (${synthesizedScripts.length})` },
-                { id: 'frames', label: 'Analyzed Frames' },
-                { id: 'transcript', label: 'Voice & Transcript Analysis' },
-                { id: 'scenes', label: `Scene Analysis (${scenes.length})` },
                 { id: 'details', label: 'Video Analysis Details' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id as VideoDashboardTab)}
-                  className={`h-[34px] px-3 text-xs font-medium rounded-md shrink-0 transition select-none flex items-center ${
-                    activeTab === tab.id
-                      ? 'bg-surface-active text-text-primary border border-border shadow-2xs'
-                      : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover border border-transparent'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+              ].map((tab) => {
+                const isActive =
+                  tab.id === 'details' ? isInspectionTab : activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id as VideoDashboardTab)}
+                    className={`h-[34px] px-3 text-xs font-medium rounded-md shrink-0 transition select-none flex items-center ${
+                      isActive
+                        ? 'bg-surface-active text-text-primary border border-border shadow-2xs'
+                        : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover border border-transparent'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </nav>
           );
         })()}
@@ -1625,7 +1796,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             </div>
 
             {/* Reusable Video Intelligence Summary & Primary CTAs */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
               {/* Intelligence Summary Card */}
               <Card className="p-5 rounded-2xl border-border bg-surface space-y-3">
                 <div className="flex items-center justify-between border-b border-border pb-2.5">
@@ -1657,40 +1828,15 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 </div>
               </Card>
 
-              {/* CTA 1: Generate Videos */}
-              <Card className="p-5 rounded-2xl border-border bg-surface hover:border-indigo-500/40 transition flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-                    <Film className="w-5 h-5" />
-                  </div>
-                  <h3 className="text-sm font-bold text-text-primary">Generate Videos</h3>
-                  <p className="text-xs text-text-secondary leading-relaxed">
-                    AI-powered video clipping with custom aspect ratios, smart framing, and instant rendering.
-                  </p>
-                </div>
-                <Button
-                  variant="primary"
-                  size="md"
-                  className="w-full text-xs font-semibold"
-                  onClick={() => {
-                    setIsGenerateMoreModal(false);
-                    setIsGenerateModalOpen(true);
-                  }}
-                  leftIcon={<Film className="w-4 h-4" />}
-                >
-                  Generate Videos
-                </Button>
-              </Card>
-
-              {/* CTA 2: Generate Shorts */}
+              {/* Unified CTA: Generate Video / Short */}
               <Card className="p-5 rounded-2xl border-border bg-surface hover:border-indigo-500/40 transition flex flex-col justify-between space-y-4">
                 <div className="space-y-2">
                   <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
                     <Scissors className="w-5 h-5" />
                   </div>
-                  <h3 className="text-sm font-bold text-text-primary">Generate Shorts</h3>
+                  <h3 className="text-sm font-bold text-text-primary">Generate Video / Short</h3>
                   <p className="text-xs text-text-secondary leading-relaxed">
-                    Discover high-engagement hook-driven short clips optimized for vertical 9:16 reels, TikTok & YouTube Shorts.
+                    Create videos with 33 Creative Styles, Discovery Batch, Custom Prompts, and Saved Presets in 9:16, 1:1, or 16:9.
                   </p>
                 </div>
                 <Button
@@ -1699,11 +1845,12 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   className="w-full text-xs font-semibold"
                   onClick={() => {
                     setIsGenerateMoreModal(false);
+                    setGenerateModalInitialMode('creative_style');
                     setIsGenerateModalOpen(true);
                   }}
                   leftIcon={<Scissors className="w-4 h-4" />}
                 >
-                  Generate Shorts
+                  Generate Video / Short
                 </Button>
               </Card>
             </div>
@@ -1733,8 +1880,91 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             </Button>
           </div>
         )}
-        {/* TAB 3: DISCOVERED CANDIDATES (BATCH SELECTION, PREVIEW, EDIT & RENDER) */}
-        {activeTab === 'generated_shorts' && (
+
+        {/* TAB: EMBEDDED CREATIVE STUDIO & PRE-RENDER STAGE (ZE-12.3) */}
+        {activeTab === 'creative_studio' && (
+          <div className="rounded-2xl overflow-hidden border border-border bg-surface">
+            <CreativeStudioView
+              projects={[timelineProject]}
+              selectedProjectId={timelineProject.id}
+              initialAssetId={asset.id}
+              embedded
+              fallbackMediaAssets={[asset]}
+              isVideoAnalyzed={isVideoAnalyzed}
+              onAnalyzeVideo={() => handleStartAnalysis(false)}
+              onSelectProject={() => {}}
+              onOpenTimeline={() => setActiveTab('timeline')}
+              onOpenFullStudio={
+                onOpenCreativeStudio
+                  ? () => onOpenCreativeStudio(asset.id, asset.project_id)
+                  : undefined
+              }
+              onOpenGeneratedVideos={() => setActiveTab('rendered_videos')}
+              onRenderQueued={() => {
+                setHasActiveVideoWork(true);
+                hadActiveJobRef.current = true;
+                void loadIntelligenceData();
+                void pollJobs(true);
+              }}
+              onRenderComplete={() => {
+                void loadIntelligenceData();
+                setExportSuccessToast('Creative Studio MP4 render completed and saved to Generated Videos.');
+                setTimeout(() => setExportSuccessToast(null), 6000);
+              }}
+            />
+          </div>
+        )}
+
+        {/* TAB: INTERACTIVE TIMELINE & CLIP SEQUENCING EDITOR (P2.4) */}
+        {activeTab === 'timeline' && (
+          <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
+            <TimelineEditor
+              currentProject={timelineProject}
+            />
+          </div>
+        )}
+
+        {/* TAB: CHARACTER EXTRACTION STUDIO & LIBRARY (P2.6 / Module H) */}
+        {activeTab === 'characters' && (
+          <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
+            <CharacterStudio
+              projectId={projectId}
+              mediaAssetId={assetId}
+              mediaAssets={asset ? [asset] : []}
+            />
+          </div>
+        )}
+
+        {/* TAB 4: GENERATED VIDEOS LIBRARY (INLINE PLAYBACK, CONTROLS, SCALABLE SEARCH & FILTER) */}
+        {activeTab === 'rendered_videos' && (
+          <div className="max-w-6xl mx-auto space-y-5">
+            {/* Sub-view Toggle: All / Rendered Videos / Discovered Candidates (ZE-14.2) */}
+            <div className="flex flex-wrap items-center gap-2 pb-1 border-b border-border">
+              <button
+                type="button"
+                onClick={() => setGeneratedVideosSection('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${generatedVideosSection === 'all' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-surface border-border text-text-secondary hover:text-text-primary'}`}
+              >
+                All Outputs ({renderedVideos.length + candidates.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setGeneratedVideosSection('rendered')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${generatedVideosSection === 'rendered' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-surface border-border text-text-secondary hover:text-text-primary'}`}
+              >
+                Rendered Videos ({renderedVideos.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setGeneratedVideosSection('candidates')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${generatedVideosSection === 'candidates' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-surface border-border text-text-secondary hover:text-text-primary'}`}
+              >
+                Discovered Candidates ({candidates.length})
+              </button>
+            </div>
+
+            {((generatedVideosSection === 'all' && candidates.length > 0) || generatedVideosSection === 'candidates') && (
+              <div className="space-y-4 pb-6 border-b border-border">
           <div className="max-w-6xl mx-auto space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -2043,62 +2273,11 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               </div>
             )}
           </div>
-        )}
+              </div>
+            )}
 
-        {/* TAB: EMBEDDED CREATIVE STUDIO & PRE-RENDER STAGE (ZE-12.3) */}
-        {activeTab === 'creative_studio' && (
-          <div className="rounded-2xl overflow-hidden border border-border bg-surface">
-            <CreativeStudioView
-              projects={[timelineProject]}
-              selectedProjectId={timelineProject.id}
-              initialAssetId={asset.id}
-              embedded
-              fallbackMediaAssets={[asset]}
-              isVideoAnalyzed={isVideoAnalyzed}
-              onAnalyzeVideo={() => handleStartAnalysis(false)}
-              onSelectProject={() => {}}
-              onOpenTimeline={() => setActiveTab('timeline')}
-              onOpenFullStudio={
-                onOpenCreativeStudio
-                  ? () => onOpenCreativeStudio(asset.id, asset.project_id)
-                  : undefined
-              }
-              onOpenGeneratedVideos={() => setActiveTab('rendered_videos')}
-              onRenderQueued={() => {
-                void loadIntelligenceData();
-              }}
-              onRenderComplete={() => {
-                void loadIntelligenceData();
-                setExportSuccessToast('Creative Studio MP4 render completed and saved to Generated Videos.');
-                setTimeout(() => setExportSuccessToast(null), 6000);
-              }}
-            />
-          </div>
-        )}
-
-        {/* TAB: INTERACTIVE TIMELINE & CLIP SEQUENCING EDITOR (P2.4) */}
-        {activeTab === 'timeline' && (
-          <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
-            <TimelineEditor
-              currentProject={timelineProject}
-            />
-          </div>
-        )}
-
-        {/* TAB: CHARACTER EXTRACTION STUDIO & LIBRARY (P2.6 / Module H) */}
-        {activeTab === 'characters' && (
-          <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
-            <CharacterStudio
-              projectId={projectId}
-              mediaAssetId={assetId}
-              mediaAssets={asset ? [asset] : []}
-            />
-          </div>
-        )}
-
-        {/* TAB 4: GENERATED VIDEOS LIBRARY (INLINE PLAYBACK, CONTROLS, SCALABLE SEARCH & FILTER) */}
-        {activeTab === 'rendered_videos' && (
-          <div className="max-w-6xl mx-auto space-y-5">
+            {(generatedVideosSection === 'all' || generatedVideosSection === 'rendered') && (
+              <div className="space-y-5">
             {/* Archive Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -2399,7 +2578,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                                 ref={(el) => {
                                   inlineVideoRefs.current[video.id] = el;
                                 }}
-                                src={getExportVideoUrl(asset.project_id || projectId || 'default', video.id)}
+                                src={`${getExportVideoUrl(asset.project_id || projectId || 'default', video.id)}${exportPreviewBust[video.id] ? `?v=${exportPreviewBust[video.id]}` : ''}`}
                                 controls
                                 autoPlay
                                 playsInline
@@ -2521,15 +2700,26 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                               <h3 className="text-xs font-bold text-text-primary line-clamp-1" title={video.title}>
                                 {video.title || video.output_filename}
                               </h3>
-                              <span
-                                className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono border ${
-                                  !video.candidate_id && video.timeline_id
-                                    ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
-                                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                                }`}
-                              >
-                                {!video.candidate_id && video.timeline_id ? 'Studio Sequence' : 'Batch Short'}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                                    !video.candidate_id && video.timeline_id
+                                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
+                                      : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                  }`}
+                                >
+                                  {!video.candidate_id && video.timeline_id ? 'Studio Sequence' : 'Batch Short'}
+                                </span>
+                                {video.audio_config?.music_title && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 max-w-[140px] truncate"
+                                    title={video.audio_config.music_title}
+                                  >
+                                    <Music className="w-2.5 h-2.5 shrink-0" />
+                                    <span className="truncate">{video.audio_config.music_title}</span>
+                                  </span>
+                                )}
+                              </div>
                             </div>
                             <Badge
                               variant={
@@ -2643,6 +2833,18 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                             )}
 
                             <Button
+                              variant="outline"
+                              size="sm"
+                              className="text-xs text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/10 px-2"
+                              onClick={() => setSwappingExport(video)}
+                              title="Instant Swap Song (-c:v copy remux)"
+                              aria-label="Swap Song"
+                              leftIcon={<Music className="w-3.5 h-3.5" />}
+                            >
+                              Swap Song
+                            </Button>
+
+                            <Button
                               variant="ghost"
                               size="sm"
                               className="text-xs text-text-muted hover:text-text-primary px-2"
@@ -2714,25 +2916,34 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 </div>
               </div>
             )}
+              </div>
+            )}
           </div>
         )}
 
         {/* TAB 5: GENERATED SCRIPTS (CARDS & 1-CLICK REGENERATE VIDEO) */}
         {activeTab === 'scripts' && (
-          <div className="max-w-4xl mx-auto space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-bold text-text-primary">Generated Short Scripts Archive</h2>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  Extracted narrative hooks, dialogue pacing, and 1-click video conversion.
+          <div className="max-w-5xl mx-auto space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-base font-semibold text-text-primary tracking-tight">
+                    Generated Scripts
+                  </h2>
+                  <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-full bg-surface-hover border border-border text-text-secondary">
+                    {synthesizedScripts.length} total
+                  </span>
+                </div>
+                <p className="text-xs text-text-secondary">
+                  Review hooks, dialogue pacing, and story beats—then edit or render straight to MP4.
                 </p>
               </div>
 
               {candidatesEligibleForBatchRender.length > 0 && (
                 <Button
-                  variant="outline"
+                  variant="primary"
                   size="sm"
-                  className="text-xs text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
+                  className="text-xs shrink-0"
                   disabled={isBatchRenderingMissing}
                   onClick={handleBatchRenderMissingVideos}
                   leftIcon={isBatchRenderingMissing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
@@ -2751,39 +2962,59 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 onAction={handleStartAnalysis}
               />
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 {synthesizedScripts.map((scr, idx) => (
-                  <Card key={scr.id} className="p-5 space-y-4 rounded-2xl border-border bg-surface">
-                    <div className="flex items-center justify-between border-b border-border pb-3">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="info" className="text-xs">Script #{idx + 1}</Badge>
-                        <h3 className="text-xs font-bold text-text-primary">{scr.title}</h3>
+                  <Card
+                    key={scr.id}
+                    className="p-5 sm:p-6 space-y-4 rounded-2xl border-border bg-surface hover:border-border-focus/70 transition-colors"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-[11px] font-mono font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-indigo-300 shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <h3 className="text-sm font-semibold text-text-primary truncate">{scr.title}</h3>
                       </div>
-                      <div className="flex items-center gap-3 text-xs font-mono text-text-muted">
-                        <span>{formatSeconds(scr.startTime)} → {formatSeconds(scr.endTime)}</span>
-                        <Badge variant="success">Potential: {scr.score}%</Badge>
+                      <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-text-secondary shrink-0">
+                        <span className="px-2 py-0.5 rounded bg-canvas-subtle border border-border">
+                          {formatSeconds(Math.max(0, scr.endTime - scr.startTime))} · {formatSeconds(scr.startTime)} → {formatSeconds(scr.endTime)}
+                        </span>
+                        <Badge variant="success">Score {scr.score}%</Badge>
                       </div>
                     </div>
 
-                    <div className="space-y-2 text-xs">
-                      <div className="p-3 bg-surface-active/50 border border-border rounded-xl">
-                        <span className="text-[10px] font-medium text-text-muted uppercase tracking-wider block">Hook sentence</span>
-                        <p className="text-text-primary font-medium mt-0.5">"{scr.hook}"</p>
+                    <div className="space-y-3">
+                      <div className="pl-3.5 pr-3 py-2.5 bg-indigo-500/5 border border-indigo-500/15 border-l-2 border-l-indigo-400 rounded-r-xl">
+                        <span className="text-[11px] font-medium text-indigo-300 block mb-0.5">Opening hook</span>
+                        <p className="text-[13px] text-text-primary font-medium leading-snug">"{scr.hook}"</p>
                       </div>
 
-                      <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
-                        <span className="text-[10px] font-medium text-text-muted uppercase tracking-wider block">Dialogue excerpt</span>
-                        <p className="text-text-secondary mt-1 leading-relaxed">{scr.dialogue}</p>
+                      <div className="p-3.5 bg-canvas-subtle rounded-xl border border-border">
+                        <span className="text-[11px] font-medium text-text-muted block mb-1">Dialogue excerpt</span>
+                        <p className="text-[13px] text-text-secondary leading-relaxed">{scr.dialogue}</p>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
-                        {scr.narrativeArc.map((arc, aIdx) => (
-                          <div key={aIdx} className="p-2.5 bg-surface border border-border rounded-lg">
-                            <span className="text-[9px] font-medium text-text-muted uppercase block">{arc.phase}</span>
-                            <span className="text-[11px] text-text-primary line-clamp-2 mt-0.5">{arc.text}</span>
-                          </div>
-                        ))}
-                      </div>
+                      {scr.narrativeArc.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                          {scr.narrativeArc.map((arc, aIdx) => (
+                            <div
+                              key={aIdx}
+                              title={arc.text}
+                              className="p-3 bg-surface-hover/50 border border-border rounded-xl space-y-1"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-4 h-4 rounded-full bg-surface border border-border text-[10px] font-mono tabular-nums text-text-secondary flex items-center justify-center shrink-0">
+                                  {aIdx + 1}
+                                </span>
+                                <span className="text-[11px] font-medium text-text-secondary capitalize truncate">
+                                  {arc.phase}
+                                </span>
+                              </div>
+                              <p className="text-xs text-text-primary line-clamp-2 leading-relaxed">{arc.text}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {(() => {
@@ -2909,6 +3140,42 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* GROUPED INSPECTION SUB-NAVIGATION (ZE-20.1) */}
+        {(activeTab === 'frames' ||
+          activeTab === 'transcript' ||
+          activeTab === 'scenes' ||
+          activeTab === 'details') && (
+          <div
+            data-testid="analysis-details-subnav"
+            className="max-w-6xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl border border-border bg-surface"
+          >
+            <span className="text-[11px] font-medium text-text-secondary px-2">
+              Inspection Views
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'details', label: 'Video Analysis Details' },
+                { id: 'frames', label: 'Analyzed Frames' },
+                { id: 'transcript', label: 'Voice & Transcript Analysis' },
+                { id: 'scenes', label: `Scene Analysis (${scenes.length})` },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => setActiveTab(sub.id as VideoDashboardTab)}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium transition ${
+                    activeTab === sub.id
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'bg-canvas border border-border text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -3608,7 +3875,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             </div>
             <div className="flex justify-center bg-black rounded-xl p-2 max-h-[60vh] overflow-hidden">
               <video
-                src={getExportVideoUrl(asset?.project_id || projectId || 'default', activePreviewVideo.id)}
+                src={`${getExportVideoUrl(asset?.project_id || projectId || 'default', activePreviewVideo.id)}${exportPreviewBust[activePreviewVideo.id] ? `?v=${exportPreviewBust[activePreviewVideo.id]}` : ''}`}
                 controls
                 autoPlay
                 className="max-h-[58vh] object-contain rounded"
@@ -3633,6 +3900,22 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         exportItem={inspectingExport}
         projectId={asset?.project_id || projectId || 'default'}
         onRetry={(item) => handleRetryRender(item)}
+      />
+
+      {/* Instant Song Swap Drawer (ZE-16.6) */}
+      <SwapSongDrawer
+        isOpen={!!swappingExport}
+        onClose={() => setSwappingExport(null)}
+        exportItem={swappingExport}
+        projectId={asset?.project_id || projectId || 'default'}
+        onSwapped={(res) => {
+          setExportPreviewBust((prev) => ({ ...prev, [res.export_id]: Date.now() }));
+          setExportSuccessToast(
+            `Audio updated in ${(res.elapsed_ms / 1000).toFixed(2)}s (video frames copied untouched).`
+          );
+          setTimeout(() => setExportSuccessToast(null), 5000);
+          void loadIntelligenceData();
+        }}
       />
 
       {/* Multi-Target Export Modal (P2.7) */}

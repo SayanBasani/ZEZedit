@@ -125,22 +125,31 @@ describe('Product Restructure — Video-Centric Workflows', () => {
       expect(screen.getByText('Action Movie Scene')).toBeDefined();
     });
 
-    // Verify 8 horizontal tabs are rendered (Session 11 unified structure)
+    // Verify unified 7-tab horizontal nav (ZE-20.1 grouped 4 inspection tabs under Video Analysis Details)
     expect(screen.getByRole('button', { name: 'Home' })).toBeDefined();
-    expect(screen.getByRole('button', { name: /Generated Shorts/i })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Generated Shorts/i })).toBeNull();
     expect(screen.getByRole('button', { name: /Generated Videos/i })).toBeDefined();
     expect(screen.getByRole('button', { name: /Generated Scripts/i })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Analyzed Frames' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Voice & Transcript Analysis' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Scene Analysis/i })).toBeNull();
+    const detailsTab = screen.getByRole('button', { name: 'Video Analysis Details' });
+    expect(detailsTab).toBeDefined();
+
+    // Clicking Video Analysis Details reveals the 4 grouped inspection sub-buttons
+    fireEvent.click(detailsTab);
+    expect(screen.getByTestId('analysis-details-subnav')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Analyzed Frames' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Voice & Transcript Analysis' })).toBeDefined();
     expect(screen.getByRole('button', { name: /Scene Analysis/i })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Video Analysis Details' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
 
     // In Home tab: technical specs table
     expect(screen.getByText('Technical Video Specifications')).toBeDefined();
     expect(screen.getByText('1920 x 1080')).toBeDefined();
 
-    // Generate Shorts modal opens on CTA click (Session 11 modal requirement)
-    const genBtns = screen.getAllByRole('button', { name: /Generate Shorts/i });
+    // Unified Generate Video / Short modal opens on CTA click
+    const genBtns = screen.getAllByRole('button', { name: /Generate Video \/ Short/i });
     expect(genBtns.length).toBeGreaterThanOrEqual(1);
     fireEvent.click(genBtns[0]);
 

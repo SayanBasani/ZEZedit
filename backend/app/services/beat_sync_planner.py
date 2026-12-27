@@ -39,6 +39,7 @@ class BeatSyncClipInput(BaseModel):
     label: str = ""
     motion_score: float = Field(default=0.5, ge=0.0, le=1.0)
     emotional_score: float = Field(default=0.4, ge=0.0, le=1.0)
+    peak_offset_sec: Optional[float] = Field(default=None, ge=0.0)  # ZE-15.2 action-impact peak relative to source_in
 
 
 class BeatSyncPlanRequest(BaseModel):
@@ -79,10 +80,14 @@ def _pick_beat_anchor_grid(
     """
     local_beats = [b for b in analysis.beats if win_start - 0.05 <= b <= win_end + 0.05]
     if len(local_beats) < 2 or beat_sensitivity <= 0.05:
-        step = 4.0 if cut_density == "low" else (2.5 if cut_density == "medium" else 1.5)
+        step = (
+            0.65
+            if cut_density == "micro"
+            else (4.0 if cut_density == "low" else (2.5 if cut_density == "medium" else 1.5))
+        )
         pts = [round(win_start, 3)]
         t = win_start + step
-        while t < win_end - 0.5:
+        while t < win_end - 0.35:
             pts.append(round(t, 3))
             t += step
         pts.append(round(win_end, 3))
@@ -98,13 +103,18 @@ def _pick_beat_anchor_grid(
         return "verse"
 
     # Decide beat stride based on density + sensitivity + section energy
-    base_stride = {"low": 8, "medium": 4, "high": 2}.get(cut_density, 4)
-    min_gap = 1.6 if cut_density == "low" else (0.9 if cut_density == "medium" else 0.55)
+    if cut_density == "micro":
+        # ZE-15.2: Viral sub-second pacing (0.35s - 0.85s median cuts locked to beats/drops)
+        base_stride = 1 if beat_sensitivity >= 0.65 else 2
+        min_gap = 0.35
+    else:
+        base_stride = {"low": 8, "medium": 4, "high": 2}.get(cut_density, 4)
+        min_gap = 1.6 if cut_density == "low" else (0.9 if cut_density == "medium" else 0.55)
 
     anchors = [round(win_start, 3)]
     beats_since_last = 0
     for bt in local_beats:
-        if bt - win_start < 0.45 or win_end - bt < 0.45:
+        if bt - win_start < (0.35 if cut_density == "micro" else 0.45) or win_end - bt < 0.35:
             continue
         beats_since_last += 1
         r_bt = round(bt, 3)
@@ -116,18 +126,20 @@ def _pick_beat_anchor_grid(
 
         sec_stride = base_stride
         if sec_lbl in {"drop", "chorus"} and beat_sensitivity >= 0.5:
-            sec_stride = max(1, base_stride // 2)
+            sec_stride = 1 if cut_density == "micro" else max(1, base_stride // 2)
         elif sec_lbl in {"intro", "breakdown", "outro"}:
-            sec_stride = max(base_stride, 4)
+            sec_stride = max(base_stride, 2 if cut_density == "micro" else 4)
 
         elapsed = r_bt - anchors[-1]
         if (is_drop and elapsed >= min_gap) or (
-            beats_since_last >= sec_stride and elapsed >= min_gap and (is_down or beat_sensitivity >= 0.4)
+            beats_since_last >= sec_stride
+            and elapsed >= min_gap
+            and (is_down or beat_sensitivity >= 0.4 or cut_density == "micro")
         ):
             anchors.append(r_bt)
             beats_since_last = 0
 
-    if win_end - anchors[-1] < 0.5 and len(anchors) >= 2:
+    if win_end - anchors[-1] < 0.35 and len(anchors) >= 2:
         anchors[-1] = round(win_end, 3)
     else:
         anchors.append(round(win_end, 3))
@@ -220,22 +232,35 @@ def match_clips_to_music_sections(
         assigned[slot_idx] = chosen
 
     segments: List[EditingPlanSegment] = []
+    beats_list = analysis.beats or []
     for slot_idx, s_t, e_t, en, is_drop in slots:
         clip = assigned[slot_idx]
         slot_dur = round(e_t - s_t, 3)
         avail = max(0.2, clip.source_out - clip.source_in)
         use_dur = round(min(slot_dur, avail), 3)
+
+        # ZE-15.2: Anchor cut onto action-impact peak when clip is longer than target slot
+        seg_in = clip.source_in
+        if clip.peak_offset_sec is not None and avail > use_dur + 0.05:
+            # 35% wind-up before peak, 65% payoff after peak
+            desired_in = clip.source_in + max(0.0, clip.peak_offset_sec - use_dur * 0.35)
+            seg_in = max(clip.source_in, min(clip.source_out - use_dur, desired_in))
+
+        beat_locked = any(abs(s_t - bt) <= 0.12 for bt in beats_list)
         segments.append(
             EditingPlanSegment(
                 source_media_id=clip.source_media_id,
-                source_in=round(clip.source_in, 3),
-                source_out=round(clip.source_in + use_dur, 3),
+                source_in=round(seg_in, 3),
+                source_out=round(seg_in + use_dur, 3),
                 label=clip.label or f"Beat Slot {slot_idx + 1}",
                 metadata={
                     "music_offset": round(s_t - m_start, 3),
                     "music_timestamp": round(s_t, 3),
                     "slot_energy": round(en, 3),
                     "on_drop": is_drop,
+                    "beat_locked": beat_locked,
+                    "micro_paced": cut_density == "micro",
+                    "should_flash": bool(is_drop or (cut_density == "micro" and en >= 0.68)),
                 },
             )
         )

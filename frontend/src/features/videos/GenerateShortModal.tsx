@@ -22,6 +22,7 @@ import {
   Smartphone,
   Smile,
   Sparkles,
+  Film,
   Square,
   Star,
   User,
@@ -40,30 +41,46 @@ import {
   STORY_THEMES,
   STYLE_CREATOR_GUIDE,
   StyleFilterId,
+  formatPresenterOptionLabel,
   matchesStyleFilterAndQuery,
 } from '../../constants/creativeStyles';
 import {
   analyzeReferenceVoice,
+  cloneReferenceStyle,
   createCreativePreset,
   createPresenterProfile,
+  deletePresenterProfile,
   fetchCreativePresets,
   fetchCreativeStyles,
+  fetchMusicHooks,
+  fetchOfflineVoiceModelsStatus,
   fetchPresenterPresets,
   fetchPresenterProfiles,
+  fetchProjectMedia,
   fetchProjectMusicTracks,
+  fetchStyleStickers,
+  getPresenterReferenceImageUrl,
+  matchMusicForStyle,
   previewCustomPrompt,
   uploadPresenterReferenceImage,
+  uploadStyleSticker,
 } from '../../services/apiClient';
+import { MediaAssetItem } from '../../types/projects';
 import {
   CreativePresetRecord,
+  MusicHookRecord,
   MusicTrackRecord,
   ParsedPromptPlan,
   PresenterPreset,
   PresenterProfileRecord,
+  ReferenceStyleCloneResult,
   ReferenceVoiceAnalysisResult,
+  StickerAssetRecord,
+  StyleMusicMatchItem,
   StyleSpec,
 } from '../../types/creativeStudio';
 import { humanizeToken } from '../../utils/formatters';
+import { AVATAR_3D_MODULE_ENABLED, Avatar3DMood, Avatar3DPickerCard } from '../avatar3d';
 
 export type GenerateModalMode = 'discovery' | 'creative_style' | 'custom_prompt' | 'preset';
 
@@ -90,17 +107,30 @@ export interface GenerateShortsModalConfig {
   layoutMode?: string;
   cutDensity?: 'low' | 'medium' | 'high';
   targetDurationSec?: number;
+  musicMode?: 'none' | 'auto' | 'specific';
   musicTrackId?: string;
+  musicHookId?: string;
+  musicStartTime?: number;
+  musicEndTime?: number;
+  hookText?: string;
+  stickerId?: string;
+  stickerPosition?: string;
   scriptText?: string;
   deliveryStyle?: string;
+  avatarEnabled?: boolean;
   presenterId?: string;
   presenterProfileId?: string;
   voiceProfileId?: string;
   presenterLayout?: string;
+  avatarMode?: '2d' | '3d';
+  avatar3dPresetId?: string;
+  avatar3dSilentObserver?: boolean;
   promptText?: string;
   presetId?: string;
   presetName?: string;
   autoRender?: boolean;
+  outputCount?: number;
+  extraMediaAssetIds?: string[];
 }
 
 export interface GenerateShortModalProps {
@@ -192,7 +222,7 @@ const DURATION_PREFERENCES = [
 ];
 
 const MODE_TABS: Array<{ id: GenerateModalMode; label: string; sub: string; icon: React.FC<{ className?: string }> }> = [
-  { id: 'creative_style', label: '25 Creative Styles', sub: 'Music, FX & avatar', icon: Wand2 },
+  { id: 'creative_style', label: '33 Creative Styles', sub: 'Music, FX & avatar', icon: Wand2 },
   { id: 'discovery', label: 'Discovery Batch', sub: '5–6+ ranked clips', icon: Scissors },
   { id: 'custom_prompt', label: 'Custom Prompt', sub: 'Describe any edit', icon: Sparkles },
   { id: 'preset', label: 'Saved Presets', sub: 'Reuse recipes', icon: Bookmark },
@@ -246,11 +276,14 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [presets, setPresets] = useState<CreativePresetRecord[]>([]);
   const [musicTracks, setMusicTracks] = useState<MusicTrackRecord[]>([]);
   const [presenterPresets, setPresenterPresets] = useState<PresenterPreset[]>([]);
+  const [kokoroReady, setKokoroReady] = useState<boolean | null>(null);
   const [presenterProfiles, setPresenterProfiles] = useState<PresenterProfileRecord[]>([]);
   const [selectedPresenterProfileId, setSelectedPresenterProfileId] = useState<string>('');
   const [selectedVoiceProfileId, setSelectedVoiceProfileId] = useState<string>('');
   const [photoConsent, setPhotoConsent] = useState<boolean>(false);
   const [photoBusy, setPhotoBusy] = useState<boolean>(false);
+  const [confirmDeleteProfileId, setConfirmDeleteProfileId] = useState<string | null>(null);
+  const [deletingProfile, setDeletingProfile] = useState<boolean>(false);
   const [voiceConsent, setVoiceConsent] = useState<boolean>(false);
   const [voiceAuthNote, setVoiceAuthNote] = useState<string>('');
   const [voiceBusy, setVoiceBusy] = useState<boolean>(false);
@@ -270,13 +303,33 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [moodPreset, setMoodPreset] = useState<string>('dark_cinematic');
   const [layoutMode, setLayoutMode] = useState<string>('split_vertical');
   const [cutDensity, setCutDensity] = useState<'low' | 'medium' | 'high'>('medium');
+  const [musicMode, setMusicMode] = useState<'none' | 'auto' | 'specific'>('none');
   const [selectedMusicId, setSelectedMusicId] = useState<string>('');
+  const [trackHooks, setTrackHooks] = useState<MusicHookRecord[]>([]);
+  const [selectedHookId, setSelectedHookId] = useState<string>('');
+  const [matchedMusicWindow, setMatchedMusicWindow] = useState<{ start: number; end: number; reason: string; score: number } | null>(null);
+  const [matchingMusic, setMatchingMusic] = useState<boolean>(false);
+  const [hookText, setHookText] = useState<string>('');
+  const [stickers, setStickers] = useState<StickerAssetRecord[]>([]);
+  const [selectedStickerId, setSelectedStickerId] = useState<string>('');
+  const [stickerPosition, setStickerPosition] = useState<string>('top_right');
+  const [stickerUploading, setStickerUploading] = useState<boolean>(false);
+  const stickerInputRef = useRef<HTMLInputElement | null>(null);
   const [scriptText, setScriptText] = useState<string>('');
   const [deliveryStyle, setDeliveryStyle] = useState<string>('storytelling');
+  const [avatarEnabled, setAvatarEnabled] = useState<boolean>(true);
   const [presenterId, setPresenterId] = useState<string>('alex_studio');
   const [presenterLayout, setPresenterLayout] = useState<string>('pip_br');
+  const [use3dPreview, setUse3dPreview] = useState<boolean>(false);
+  const [avatar3dPresetId, setAvatar3dPresetId] = useState<string>('neo_3d');
+  const [avatar3dMood, setAvatar3dMood] = useState<Avatar3DMood>('neutral');
+  const [avatar3dSilent, setAvatar3dSilent] = useState<boolean>(false);
   const [showStudioExtras, setShowStudioExtras] = useState<boolean>(false);
   const [autoRender, setAutoRender] = useState<boolean>(true);
+  const [styleOutputCount, setStyleOutputCount] = useState<number>(1);
+  const [projectVideos, setProjectVideos] = useState<MediaAssetItem[]>([]);
+  const [extraAssetIds, setExtraAssetIds] = useState<string[]>([]);
+  const [showMultiVideoPicker, setShowMultiVideoPicker] = useState<boolean>(false);
 
   // Prompt & Save Preset State
   const [promptText, setPromptText] = useState<string>('');
@@ -287,6 +340,11 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [savingPreset, setSavingPreset] = useState<boolean>(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+  const [cloneBusy, setCloneBusy] = useState<boolean>(false);
+  const [cloneResult, setCloneResult] = useState<ReferenceStyleCloneResult | null>(null);
+  const [cloneName, setCloneName] = useState<string>('');
+  const [cloneFile, setCloneFile] = useState<File | null>(null);
+  const cloneInputRef = useRef<HTMLInputElement | null>(null);
   const presetInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -311,18 +369,31 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
     Promise.all([
       Promise.resolve(fetchCreativeStyles()).catch(() => []),
       Promise.resolve(fetchCreativePresets(projectId)).catch(() => []),
-      projectId ? Promise.resolve(fetchProjectMusicTracks(projectId)).catch(() => []) : Promise.resolve([]),
+      projectId ? Promise.resolve(fetchProjectMusicTracks(projectId, true)).catch(() => []) : Promise.resolve([]),
       Promise.resolve(fetchPresenterPresets()).catch(() => []),
+      Promise.resolve(fetchOfflineVoiceModelsStatus()).catch(() => null),
       Promise.resolve(fetchPresenterProfiles(projectId)).catch(() => []),
+      Promise.resolve(fetchStyleStickers(projectId)).catch(() => []),
+      projectId ? Promise.resolve(fetchProjectMedia(projectId)).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
     ])
-      .then(([styles, presetList, tracks, presenters, savedProfiles]) => {
+      .then(([styles, presetList, tracks, presenters, ttsModels, savedProfiles, stickerList, mediaRes]) => {
         catalogInFlightRef.current = false;
         if (!mountedRef.current) return;
         setStylesCatalog(Array.isArray(styles) ? styles : []);
         setPresets(Array.isArray(presetList) ? presetList : []);
         setMusicTracks(Array.isArray(tracks) ? tracks : []);
         setPresenterPresets(Array.isArray(presenters) ? presenters : []);
+        setKokoroReady(ttsModels && ttsModels.kokoro ? Boolean(ttsModels.kokoro.ready) : null);
         setPresenterProfiles(Array.isArray(savedProfiles) ? savedProfiles : []);
+        setStickers(Array.isArray(stickerList) ? stickerList : []);
+        const rawItems = Array.isArray((mediaRes as any)?.items)
+          ? ((mediaRes as any).items as MediaAssetItem[])
+          : Array.isArray(mediaRes)
+          ? (mediaRes as unknown as MediaAssetItem[])
+          : [];
+        setProjectVideos(
+          rawItems.filter((m) => m && m.media_type === 'video' && m.id !== assetId)
+        );
         catalogLoadedForProjectRef.current = normalizedProjectKey;
         setCatalogLoading(false);
       })
@@ -331,6 +402,26 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
         if (mountedRef.current) setCatalogLoading(false);
       });
   }, [shouldLoadCatalog, normalizedProjectKey, projectId]);
+
+  useEffect(() => {
+    if (!isOpen || musicMode !== 'specific' || !selectedMusicId) {
+      setTrackHooks([]);
+      setSelectedHookId('');
+      return;
+    }
+    let active = true;
+    Promise.resolve(fetchMusicHooks(selectedMusicId))
+      .then((list) => {
+        if (!active || !mountedRef.current) return;
+        setTrackHooks(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (active && mountedRef.current) setTrackHooks([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, musicMode, selectedMusicId]);
 
   const currentStyleSpec = useMemo(
     () => stylesCatalog.find((s) => s.id === selectedStyleId) || null,
@@ -380,7 +471,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
         prompt_text: promptText.trim(),
         project_id: projectId,
         media_asset_ids: assetId ? [assetId] : [],
-        has_music: Boolean(selectedMusicId),
+        has_music: musicMode === 'auto' || Boolean(selectedMusicId && musicMode === 'specific'),
         target_duration_sec: targetDurationSec,
       });
       setPromptPreview(parsed);
@@ -454,9 +545,13 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       noveltyMode,
       trackingMode,
       targetDurationSec,
-      musicTrackId: selectedMusicId || undefined,
+      musicMode,
+      musicTrackId: musicMode === 'specific' ? selectedMusicId || undefined : undefined,
+      musicHookId: musicMode === 'specific' ? selectedHookId || undefined : undefined,
       subtitlesEnabled,
       autoRender,
+      outputCount: styleOutputCount,
+      extraMediaAssetIds: extraAssetIds,
     });
   };
 
@@ -471,6 +566,10 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
     }
     if (modalMode === 'preset') {
       setInlineError('Choose a saved preset below to apply and generate.');
+      return;
+    }
+    if (modalMode !== 'discovery' && musicMode === 'specific' && !selectedMusicId) {
+      setInlineError('Select a specific music track or switch to Auto-Attach / No Song.');
       return;
     }
 
@@ -496,15 +595,28 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       layoutMode,
       cutDensity,
       targetDurationSec,
-      musicTrackId: selectedMusicId || undefined,
+      musicMode,
+      musicTrackId: musicMode === 'specific' ? selectedMusicId || undefined : undefined,
+      musicHookId: musicMode === 'specific' ? selectedHookId || undefined : undefined,
+      musicStartTime: musicMode === 'specific' ? matchedMusicWindow?.start : undefined,
+      musicEndTime: musicMode === 'specific' ? matchedMusicWindow?.end : undefined,
+      hookText: hookText.trim() || undefined,
+      stickerId: selectedStickerId || undefined,
+      stickerPosition: selectedStickerId ? stickerPosition : undefined,
       scriptText: scriptText.trim() || undefined,
       deliveryStyle,
+      avatarEnabled: currentStyleSpec?.requires_avatar ? avatarEnabled : undefined,
       presenterId,
       presenterProfileId: selectedPresenterProfileId || undefined,
       voiceProfileId: selectedVoiceProfileId || undefined,
       presenterLayout,
+      avatarMode: use3dPreview ? '3d' : '2d',
+      avatar3dPresetId: use3dPreview ? avatar3dPresetId : undefined,
+      avatar3dSilentObserver: use3dPreview ? avatar3dSilent : undefined,
       promptText: modalMode === 'custom_prompt' ? promptText.trim() : undefined,
       autoRender,
+      outputCount: modalMode === 'creative_style' || modalMode === 'custom_prompt' ? styleOutputCount : undefined,
+      extraMediaAssetIds: extraAssetIds.length > 0 ? extraAssetIds : undefined,
     };
 
     onClose();
@@ -537,7 +649,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                   {isGenerateMore ? 'Generate More Unique Shorts' : 'Generate Short Videos'}
                 </h2>
                 <p className="text-[11px] text-text-secondary mt-0.5">
-                  Run batch AI discovery or craft a styled sequence using 25 styles, custom prompts, music sync &amp; avatars.
+                  Run batch AI discovery or craft a styled sequence using 33 styles, custom prompts, music sync &amp; avatars.
                 </p>
               </div>
             </div>
@@ -1009,13 +1121,13 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
             </>
           )}
 
-          {/* ==================== MODE 2: 25 CREATIVE STYLES ==================== */}
+          {/* ==================== MODE 2: 33 CREATIVE STYLES ==================== */}
           {modalMode === 'creative_style' && (
             <div className="space-y-4">
               {catalogLoading ? (
                 <div className="py-10 flex items-center justify-center gap-2 text-xs text-text-secondary">
                   <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
-                  <span>Loading 25 creative styles...</span>
+                  <span>Loading 33 creative styles...</span>
                 </div>
               ) : (
                 <>
@@ -1247,15 +1359,45 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                               Avatar Presenter &amp; Face Commentary Setup
                             </h4>
                             <p className="text-[11px] text-text-secondary">
-                              Locked corner presenter identity &amp; commentary controls (shown only for this style).
+                              {avatarEnabled
+                                ? 'Locked corner/split presenter identity & balanced B-roll audio.'
+                                : 'Avatar face is OFF — full-frame B-roll + grounded voiceover & original audio.'}
                             </p>
                           </div>
                         </div>
-                        <Badge variant="info">Identity Locked</Badge>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid="toggle-avatar-enabled"
+                            aria-pressed={avatarEnabled}
+                            onClick={() => setAvatarEnabled((prev) => !prev)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                              avatarEnabled
+                                ? 'bg-indigo-500/20 border-indigo-400/60 text-indigo-200 hover:bg-indigo-500/30'
+                                : 'bg-surface border-border text-text-secondary hover:text-text-primary'
+                            }`}
+                          >
+                            {avatarEnabled ? 'AI Avatar: ON' : 'AI Avatar: OFF (Voice Only)'}
+                          </button>
+                          <Badge variant={avatarEnabled ? 'info' : 'default'}>
+                            {avatarEnabled ? 'Identity Locked' : 'Full-Frame B-Roll'}
+                          </Badge>
+                        </div>
                       </div>
 
-                      {/* Presenter Source Tiers (Live CPU Photo Rig & Locked Profile Selector) */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {!avatarEnabled && (
+                        <div
+                          className="px-3 py-2 rounded-lg bg-surface border border-border text-[11px] text-text-secondary"
+                          data-testid="avatar-disabled-notice"
+                        >
+                          Presenter overlay is disabled. Your video will keep clean full-frame B-roll, expressive AI voiceover, balanced original video audio, and any selected music.
+                        </div>
+                      )}
+
+                      {avatarEnabled && (
+                        <>
+                          {/* Presenter Source Tiers (Live CPU Photo Rig, Modular 3D & Locked Profile Selector) */}
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div className="p-2.5 rounded-lg bg-indigo-500/15 border border-indigo-500/50 space-y-0.5">
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-medium text-text-primary">Built-in 2D Host</span>
@@ -1270,17 +1412,48 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                           </div>
                           <p className="text-[10px] text-text-secondary">Exact SHA-256 locked photo rig</p>
                         </div>
-                        <div
-                          className="p-2.5 rounded-lg bg-surface border border-border opacity-75 space-y-0.5"
-                          title="Requires NVIDIA GPU (>=8 GB VRAM) or BYO Cloud API"
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-medium text-text-secondary">AI Motion / Clone</span>
-                            <span className="text-[10px] font-mono text-text-muted">GPU / API</span>
+                        {AVATAR_3D_MODULE_ENABLED ? (
+                          <button
+                            type="button"
+                            onClick={() => setUse3dPreview((v) => !v)}
+                            className={`text-left p-2.5 rounded-lg border space-y-0.5 transition-colors ${
+                              use3dPreview
+                                ? 'bg-indigo-500/20 border-indigo-400'
+                                : 'bg-surface border-border hover:border-indigo-500/40'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-medium text-text-primary">3D Avatar (Modular)</span>
+                              <span className="text-[10px] font-mono text-indigo-300">
+                                {use3dPreview ? 'Open' : 'Plug-in'}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-text-secondary">Three.js preview, gestures &amp; reactions</p>
+                          </button>
+                        ) : (
+                          <div
+                            className="p-2.5 rounded-lg bg-surface border border-border opacity-75 space-y-0.5"
+                            title="Requires NVIDIA GPU (>=8 GB VRAM) or BYO Cloud API"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-medium text-text-secondary">AI Motion / Clone</span>
+                              <span className="text-[10px] font-mono text-text-muted">GPU / API</span>
+                            </div>
+                            <p className="text-[10px] text-text-muted">Optional slot — off by default</p>
                           </div>
-                          <p className="text-[10px] text-text-muted">Optional slot — off by default</p>
-                        </div>
+                        )}
                       </div>
+
+                      {AVATAR_3D_MODULE_ENABLED && use3dPreview && (
+                        <Avatar3DPickerCard
+                          selectedPresetId={avatar3dPresetId}
+                          onSelectPreset={setAvatar3dPresetId}
+                          mood={avatar3dMood}
+                          onChangeMood={setAvatar3dMood}
+                          silentObserver={avatar3dSilent}
+                          onToggleSilentObserver={setAvatar3dSilent}
+                        />
+                      )}
 
                       {/* Locked Custom Presenter Profile Picker + Upload Exact Photo */}
                       <div className="p-2.5 rounded-lg bg-surface border border-border space-y-2">
@@ -1343,29 +1516,147 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                           </Button>
                         </div>
 
-                        {presenterProfiles.length > 0 && (
-                          <label className="space-y-1 block">
-                            <span className="text-text-secondary block">Locked presenter profile</span>
-                            <select
-                              value={selectedPresenterProfileId}
-                              onChange={(e) => setSelectedPresenterProfileId(e.target.value)}
-                              className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
-                              data-testid="conditional-profile-select"
-                            >
-                              <option value="">Use Built-in 2D Host below</option>
-                              {presenterProfiles.map((pr) => (
-                                <option key={pr.id} value={pr.id}>
-                                  {pr.name} ({pr.provider_id === 'cpu_photo_rig' ? 'Exact Photo' : '2D Host'})
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
+                        {presenterProfiles.length > 0 && (() => {
+                          const activeProfile = presenterProfiles.find((p) => p.id === selectedPresenterProfileId) || null;
+                          return (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-text-secondary">Locked presenter profile</span>
+                                <span
+                                  data-testid="presenter-active-mode-pill"
+                                  className={`px-2 py-0.5 rounded-full border text-[10px] font-medium ${
+                                    activeProfile
+                                      ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200'
+                                      : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                                  }`}
+                                >
+                                  {activeProfile ? `Using Custom Photo: ${activeProfile.name}` : 'Using Built-in 2D Host'}
+                                </span>
+                              </div>
+                              <select
+                                value={selectedPresenterProfileId}
+                                onChange={(e) => {
+                                  setSelectedPresenterProfileId(e.target.value);
+                                  setConfirmDeleteProfileId(null);
+                                }}
+                                className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
+                                data-testid="conditional-profile-select"
+                              >
+                                <option value="">Use Built-in 2D Host below</option>
+                                {presenterProfiles.map((pr) => (
+                                  <option key={pr.id} value={pr.id}>
+                                    {pr.name} ({pr.provider_id === 'cpu_photo_rig' ? 'Exact Photo' : '2D Host'})
+                                  </option>
+                                ))}
+                              </select>
+
+                              {activeProfile && (
+                                <div className="p-2 rounded-lg bg-canvas border border-border flex flex-wrap items-center justify-between gap-2.5">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    {activeProfile.reference_image_url || activeProfile.reference_image_sha256 ? (
+                                      <img
+                                        src={getPresenterReferenceImageUrl(activeProfile.id)}
+                                        alt={`Uploaded presenter ${activeProfile.name}`}
+                                        data-testid="presenter-photo-preview"
+                                        className="w-11 h-11 rounded-lg object-cover border border-border shrink-0 bg-surface"
+                                      />
+                                    ) : (
+                                      <div className="w-11 h-11 rounded-lg border border-border bg-surface flex items-center justify-center text-[10px] text-text-muted shrink-0">
+                                        2D
+                                      </div>
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="text-[11px] font-medium text-text-primary truncate">
+                                        {activeProfile.name}
+                                      </p>
+                                      <p className="text-[10px] font-mono text-text-muted truncate">
+                                        {activeProfile.reference_image_sha256
+                                          ? `SHA-256 ${activeProfile.reference_image_sha256.slice(0, 8)}`
+                                          : activeProfile.provider_id}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedPresenterProfileId('');
+                                        setConfirmDeleteProfileId(null);
+                                      }}
+                                      className="h-7 px-2 rounded-md border border-border bg-surface text-[10px] text-text-secondary hover:text-text-primary"
+                                    >
+                                      Use Built-in Host
+                                    </button>
+                                    {confirmDeleteProfileId === activeProfile.id ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={deletingProfile}
+                                          onClick={async () => {
+                                            setDeletingProfile(true);
+                                            setInlineError(null);
+                                            try {
+                                              await deletePresenterProfile(activeProfile.id);
+                                              setPresenterProfiles((prev) =>
+                                                prev.filter((p) => p.id !== activeProfile.id)
+                                              );
+                                              setSelectedPresenterProfileId('');
+                                              setConfirmDeleteProfileId(null);
+                                              setInlineNotice(
+                                                `Deleted custom presenter '${activeProfile.name}'. Switched back to Built-in 2D Host.`
+                                              );
+                                            } catch (err: any) {
+                                              setInlineError(err?.message || 'Could not delete presenter profile.');
+                                            } finally {
+                                              setDeletingProfile(false);
+                                            }
+                                          }}
+                                          className="h-7 px-2 rounded-md bg-red-600 hover:bg-red-500 text-white text-[10px] font-medium"
+                                        >
+                                          {deletingProfile ? 'Deleting...' : 'Confirm Delete'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteProfileId(null)}
+                                          className="h-7 px-2 rounded-md border border-border bg-surface text-[10px] text-text-secondary"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteProfileId(activeProfile.id)}
+                                        className="h-7 px-2 rounded-md border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-red-300 text-[10px] font-medium"
+                                      >
+                                        Delete Photo
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <label className="space-y-1">
-                          <span className="text-text-secondary block">Presenter host</span>
+                          <span className="text-text-secondary flex items-center justify-between gap-1">
+                            <span>Presenter host</span>
+                            {kokoroReady !== null && (
+                              <span
+                                data-testid="voice-engine-status-pill"
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-medium border ${
+                                  kokoroReady
+                                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                                    : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                }`}
+                              >
+                                {kokoroReady ? 'Kokoro Neural' : 'SAPI Fallback'}
+                              </span>
+                            )}
+                          </span>
                           <select
                             value={presenterId}
                             onChange={(e) => setPresenterId(e.target.value)}
@@ -1375,14 +1666,29 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                             {presenterPresets.length > 0 ? (
                               presenterPresets.map((ap) => (
                                 <option key={ap.presenter_id} value={ap.presenter_id}>
-                                  {ap.role ? `${ap.name} (${ap.role})` : ap.name}
+                                  {formatPresenterOptionLabel(ap, kokoroReady)}
                                 </option>
                               ))
                             ) : (
                               <>
-                                <option value="alex_studio">Alex (Studio Host)</option>
-                                <option value="maya_creator">Maya (Tech &amp; Explainer)</option>
-                                <option value="nova_cyber">Nova (Synthetic Stylized)</option>
+                                <option value="alex_studio">
+                                  {formatPresenterOptionLabel(
+                                    { presenter_id: 'alex_studio', name: 'Alex', role: 'Studio Host', gender: 'male' },
+                                    kokoroReady
+                                  )}
+                                </option>
+                                <option value="maya_creator">
+                                  {formatPresenterOptionLabel(
+                                    { presenter_id: 'maya_creator', name: 'Maya', role: 'Tech & Explainer', gender: 'female' },
+                                    kokoroReady
+                                  )}
+                                </option>
+                                <option value="nova_cyber">
+                                  {formatPresenterOptionLabel(
+                                    { presenter_id: 'nova_cyber', name: 'Nova', role: 'Synthetic Stylized', gender: 'female' },
+                                    kokoroReady
+                                  )}
+                                </option>
                               </>
                             )}
                           </select>
@@ -1395,8 +1701,11 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                             className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
                             data-testid="conditional-layout-select"
                           >
-                            <option value="pip_br">PiP bottom-right</option>
-                            <option value="pip_bl">PiP bottom-left</option>
+                            <option value="pip_br">Compact corner (bottom-right)</option>
+                            <option value="pip_bl">Compact corner (bottom-left)</option>
+                            <option value="pip_tr">Compact corner (top-right)</option>
+                            <option value="pip_tl">Compact corner (top-left)</option>
+                            <option value="split_50_50">50/50 split</option>
                             <option value="side_by_side">Side by side</option>
                             <option value="fullscreen_intro">Fullscreen intro</option>
                             <option value="fullscreen">Fullscreen presenter</option>
@@ -1417,34 +1726,36 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                           </select>
                         </label>
                       </div>
+                        </>
+                      )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <label className="space-y-1 sm:col-span-2">
-                          <span className="text-text-secondary block">Commentary script</span>
-                          <textarea
-                            rows={2}
-                            value={scriptText}
-                            onChange={(e) => setScriptText(e.target.value)}
-                            placeholder="Leave blank to auto-generate commentary script from analyzed scenes..."
-                            className="w-full rounded-lg bg-surface border border-border p-2 text-xs text-text-primary resize-none"
-                          />
-                        </label>
-                        <label className="space-y-1">
-                          <span className="text-text-secondary block">Background music</span>
+                      {!avatarEnabled && (
+                        <label className="space-y-1 block max-w-[220px]">
+                          <span className="text-text-secondary block">Voice delivery</span>
                           <select
-                            value={selectedMusicId}
-                            onChange={(e) => setSelectedMusicId(e.target.value)}
+                            value={deliveryStyle}
+                            onChange={(e) => setDeliveryStyle(e.target.value)}
                             className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
                           >
-                            <option value="">None (use video audio)</option>
-                            {musicTracks.map((tr) => (
-                              <option key={tr.id} value={tr.id}>
-                                {tr.title}
-                              </option>
-                            ))}
+                            <option value="storytelling">Storytelling</option>
+                            <option value="dramatic">Dramatic</option>
+                            <option value="conversational">Conversational</option>
+                            <option value="explanatory">Explanatory</option>
+                            <option value="hype">Energetic</option>
                           </select>
                         </label>
-                      </div>
+                      )}
+
+                      <label className="space-y-1 block">
+                        <span className="text-text-secondary block">Commentary script</span>
+                        <textarea
+                          rows={2}
+                          value={scriptText}
+                          onChange={(e) => setScriptText(e.target.value)}
+                          placeholder="Leave blank to auto-generate commentary script from analyzed scenes..."
+                          className="w-full rounded-lg bg-surface border border-border p-2 text-xs text-text-primary resize-none"
+                        />
+                      </label>
                     </div>
                   )}
 
@@ -1559,37 +1870,20 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                         />
                       </label>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <label className="space-y-1">
-                          <span className="text-text-secondary block">Voice delivery</span>
-                          <select
-                            value={deliveryStyle}
-                            onChange={(e) => setDeliveryStyle(e.target.value)}
-                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
-                          >
-                            <option value="storytelling">Storytelling</option>
-                            <option value="dramatic">Dramatic</option>
-                            <option value="conversational">Conversational</option>
-                            <option value="explanatory">Explanatory</option>
-                            <option value="hype">Energetic</option>
-                          </select>
-                        </label>
-                        <label className="space-y-1">
-                          <span className="text-text-secondary block">Background music</span>
-                          <select
-                            value={selectedMusicId}
-                            onChange={(e) => setSelectedMusicId(e.target.value)}
-                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
-                          >
-                            <option value="">None (use video audio)</option>
-                            {musicTracks.map((tr) => (
-                              <option key={tr.id} value={tr.id}>
-                                {tr.title}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
+                      <label className="space-y-1 block">
+                        <span className="text-text-secondary block">Voice delivery</span>
+                        <select
+                          value={deliveryStyle}
+                          onChange={(e) => setDeliveryStyle(e.target.value)}
+                          className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary max-w-xs"
+                        >
+                          <option value="storytelling">Storytelling</option>
+                          <option value="dramatic">Dramatic</option>
+                          <option value="conversational">Conversational</option>
+                          <option value="explanatory">Explanatory</option>
+                          <option value="hype">Energetic</option>
+                        </select>
+                      </label>
                     </div>
                   )}
 
@@ -1806,6 +2100,123 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                   ))}
                 </div>
               )}
+
+              {/* ZE-15.6: Reference Style Cloner (drop local Short -> extract recipe & save preset) */}
+              <div className="p-3.5 rounded-xl bg-canvas border border-indigo-500/25 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-text-primary flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                      Clone Style from Reference Video
+                    </p>
+                    <p className="text-[11px] text-text-secondary">
+                      Analyze any local Short (.mp4/.mkv/.webm) to extract cut rhythm, BPM, flashes &amp; framing as a reusable preset.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      isLoading={cloneBusy}
+                      onClick={() => cloneInputRef.current?.click()}
+                    >
+                      {cloneFile ? 'Change Video' : 'Upload Reference'}
+                    </Button>
+                    <input
+                      ref={cloneInputRef}
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,.mp4,.mkv,.mov,.webm"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setCloneFile(file);
+                        setCloneBusy(true);
+                        setInlineError(null);
+                        try {
+                          const res = await cloneReferenceStyle(file, {
+                            projectId,
+                            savePreset: false,
+                          });
+                          if (!mountedRef.current) return;
+                          setCloneResult(res);
+                          setCloneName(res.suggested_name);
+                        } catch {
+                          if (mountedRef.current) {
+                            setInlineError('Could not analyze reference video. Ensure it is a valid MP4/MKV/WebM clip.');
+                          }
+                        } finally {
+                          if (mountedRef.current) setCloneBusy(false);
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {cloneResult && (
+                  <div className="p-3 rounded-lg bg-surface border border-border space-y-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="info">{cloneResult.recommended_style_name}</Badge>
+                      <span className="font-mono text-text-secondary">
+                        {cloneResult.telemetry.aspect_ratio} · {cloneResult.telemetry.median_shot_sec.toFixed(2)}s med ·{' '}
+                        {cloneResult.telemetry.cuts_per_min.toFixed(0)} cuts/m · {cloneResult.telemetry.flash_per_min.toFixed(0)} flash/m
+                      </span>
+                      {cloneResult.telemetry.has_audio && (
+                        <span className="font-mono text-emerald-300">
+                          {cloneResult.telemetry.bpm.toFixed(0)} BPM ({cloneResult.telemetry.cut_on_beat_pct.toFixed(0)}% beat-sync)
+                        </span>
+                      )}
+                      {cloneResult.telemetry.has_bw_freeze_ending && (
+                        <Badge variant="default">B&amp;W Freeze Outro</Badge>
+                      )}
+                      {cloneResult.telemetry.is_blur_stacked && (
+                        <Badge variant="default">Blur Stack</Badge>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        value={cloneName}
+                        onChange={(e) => setCloneName(e.target.value)}
+                        placeholder="Preset name"
+                        className="flex-1 min-w-[160px] h-7 rounded-md bg-canvas border border-border px-2 text-xs text-text-primary"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        isLoading={cloneBusy}
+                        onClick={async () => {
+                          if (!cloneFile) return;
+                          setCloneBusy(true);
+                          setInlineError(null);
+                          try {
+                            const savedRes = await cloneReferenceStyle(cloneFile, {
+                              projectId,
+                              presetName: cloneName.trim() || cloneResult.suggested_name,
+                              savePreset: true,
+                            });
+                            if (!mountedRef.current) return;
+                            if (savedRes.saved_preset) {
+                              setPresets((prev) => [savedRes.saved_preset!, ...prev]);
+                              setInlineNotice(`Saved cloned preset "${savedRes.saved_preset.name}".`);
+                            }
+                            setCloneResult(null);
+                            setCloneFile(null);
+                          } catch {
+                            if (mountedRef.current) setInlineError('Could not save cloned preset.');
+                          } finally {
+                            if (mountedRef.current) setCloneBusy(false);
+                          }
+                        }}
+                      >
+                        Save Cloned Preset
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -1896,7 +2307,268 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                 >
                   {autoRender ? 'Auto-Render MP4: ON' : 'Compile Timeline Only'}
                 </button>
+
+                {(modalMode === 'creative_style' || modalMode === 'custom_prompt') && (
+                  <div className="flex flex-wrap items-center gap-1 ml-auto" data-testid="style-output-count-picker">
+                    <span className="text-[11px] text-text-muted mr-1">Videos:</span>
+                    {[1, 2, 3, 5, 10].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setStyleOutputCount(n)}
+                        className={`h-7 min-w-[28px] px-2 rounded-lg border text-[11px] font-mono transition-colors ${
+                          styleOutputCount === n
+                            ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200 font-semibold'
+                            : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={styleOutputCount}
+                      aria-label="Custom video count (1 to 100)"
+                      data-testid="style-output-count-input"
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10);
+                        if (Number.isNaN(raw)) {
+                          setStyleOutputCount(1);
+                          return;
+                        }
+                        setStyleOutputCount(Math.max(1, Math.min(100, raw)));
+                      }}
+                      className="h-7 w-14 rounded-lg bg-canvas border border-border px-2 text-[11px] font-mono text-text-primary text-center focus:outline-none focus:border-indigo-400"
+                      title="Custom batch count (1–100) with Jaccard diversity gate (≤60% overlap)"
+                    />
+                    {styleOutputCount > 1 && (
+                      <span
+                        className="text-[10px] text-emerald-300/90 ml-1"
+                        data-testid="diversity-gate-badge"
+                        title="Blocks exact repeats and lazy 1-clip swaps (Jaccard overlap ≤ 0.60, ≥ 2 clip differences)"
+                      >
+                        ≤60% overlap
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {/* ZE-16.5: Clean 3-Mode Generation Music Selector */}
+              <div
+                className="p-3 rounded-xl bg-canvas border border-border space-y-2.5 text-xs"
+                data-testid="music-mode-selector"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-medium text-text-primary">
+                    <Music className="w-3.5 h-3.5 text-emerald-400" />
+                    Music Mode
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {([
+                      { id: 'none', label: 'No Song' },
+                      { id: 'auto', label: 'Auto-Attach Best Song' },
+                      { id: 'specific', label: 'Specific Track' },
+                    ] as const).map((opt) => {
+                      const active = musicMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`music-mode-${opt.id}`}
+                          onClick={() => {
+                            setMusicMode(opt.id);
+                            setInlineError(null);
+                            if (opt.id !== 'specific') {
+                              setMatchedMusicWindow(null);
+                            }
+                          }}
+                          className={`h-7 px-2.5 rounded-lg border text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
+                              : 'bg-surface border-border text-text-secondary hover:text-text-primary'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {musicMode === 'none' && (
+                  <p className="text-[11px] text-text-muted">
+                    Original audio, SFX &amp; voiceover only. You can still add or swap a song later in Generated Videos.
+                  </p>
+                )}
+
+                {musicMode === 'auto' && (
+                  <p className="text-[11px] text-emerald-300/90">
+                    {musicTracks.length > 0
+                      ? `Matches each generated video's mood, style & pinned hooks independently across ${musicTracks.length} library track${musicTracks.length === 1 ? '' : 's'}.`
+                      : 'No music tracks in your library yet — add songs in Music Library or this will render with original audio.'}
+                  </p>
+                )}
+
+                {musicMode === 'specific' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-text-secondary">Choose track</span>
+                        {projectId && musicTracks.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={matchingMusic}
+                            onClick={async () => {
+                              if (!projectId) return;
+                              setMatchingMusic(true);
+                              setInlineError(null);
+                              try {
+                                const matches: StyleMusicMatchItem[] = await matchMusicForStyle(
+                                  projectId,
+                                  modalMode === 'custom_prompt' ? 'custom_prompt_edit' : selectedStyleId,
+                                  targetDurationSec,
+                                  {
+                                    contextText: [theme, promptText, hookText].filter(Boolean).join(' '),
+                                    includeGlobal: true,
+                                  }
+                                );
+                                if (matches.length > 0) {
+                                  const top = matches[0];
+                                  setSelectedMusicId(top.track_id);
+                                  setSelectedHookId(top.hook_id || '');
+                                  setMatchedMusicWindow({
+                                    start: top.recommended_start_time,
+                                    end: top.recommended_end_time,
+                                    reason: top.reason,
+                                    score: top.match_score,
+                                  });
+                                } else {
+                                  setInlineNotice('No analyzed music tracks found yet.');
+                                }
+                              } catch {
+                                setInlineError('Could not match music tracks right now.');
+                              } finally {
+                                if (mountedRef.current) setMatchingMusic(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/25 transition-colors disabled:opacity-50"
+                          >
+                            {matchingMusic ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                            Recommend Best
+                          </button>
+                        )}
+                      </div>
+                      <select
+                        value={selectedMusicId}
+                        data-testid="music-specific-track-select"
+                        onChange={(e) => {
+                          setSelectedMusicId(e.target.value);
+                          setSelectedHookId('');
+                          setMatchedMusicWindow(null);
+                        }}
+                        className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                      >
+                        <option value="">Select a song from library...</option>
+                        {musicTracks.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {tr.title}
+                            {tr.mood_tags && tr.mood_tags.length > 0 ? ` (${tr.mood_tags[0]})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <label className="space-y-1 block">
+                      <span className="text-[11px] text-text-secondary block">Hook window</span>
+                      <select
+                        value={selectedHookId}
+                        disabled={!selectedMusicId}
+                        onChange={(e) => {
+                          setSelectedHookId(e.target.value);
+                          setMatchedMusicWindow(null);
+                        }}
+                        className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary disabled:opacity-50"
+                      >
+                        <option value="">Auto (pinned/best quality hook)</option>
+                        {trackHooks.map((hk) => (
+                          <option key={hk.id} value={hk.id}>
+                            {hk.is_pinned ? '★ ' : ''}{hk.label} ({hk.start_time.toFixed(1)}s–{hk.end_time.toFixed(1)}s)
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {matchedMusicWindow && (
+                      <p className="text-[10px] text-emerald-300 font-mono sm:col-span-2">
+                        {matchedMusicWindow.score}% match · {matchedMusicWindow.reason}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Optional Multi-Video Source Picker (ZE-14.6: combine clips from multiple project videos) */}
+              {projectVideos.length > 0 && (
+                <div className="border border-border rounded-xl overflow-hidden bg-canvas">
+                  <button
+                    type="button"
+                    onClick={() => setShowMultiVideoPicker((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs text-text-secondary hover:text-text-primary transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Film className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>
+                        Combine Extra Source Videos
+                        {extraAssetIds.length > 0 ? ` (${extraAssetIds.length} added)` : ''}
+                      </span>
+                    </span>
+                    {showMultiVideoPicker ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </button>
+                  {showMultiVideoPicker && (
+                    <div className="p-3 border-t border-border bg-surface space-y-2 max-h-40 overflow-y-auto">
+                      <p className="text-[11px] text-text-muted">
+                        Select additional videos from this project to mix into one combined sequence.
+                      </p>
+                      {projectVideos.map((vid) => {
+                        const checked = extraAssetIds.includes(vid.id);
+                        return (
+                          <label
+                            key={vid.id}
+                            className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200'
+                                : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setExtraAssetIds((prev) =>
+                                  prev.includes(vid.id)
+                                    ? prev.filter((id) => id !== vid.id)
+                                    : [...prev, vid.id]
+                                )
+                              }
+                              className="rounded border-border text-indigo-500"
+                            />
+                            <span className="truncate flex-1">
+                              {(vid.metadata?.title as string) || vid.original_filename}
+                            </span>
+                            {vid.duration_seconds ? (
+                              <span className="text-[10px] font-mono text-text-muted shrink-0">
+                                {Math.round(vid.duration_seconds)}s
+                              </span>
+                            ) : null}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Optional Collapsible Background Music (for non-voice/avatar styles) */}
               {modalMode !== 'preset' &&
@@ -1912,27 +2584,109 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <Music className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Optional Background Music{modalMode === 'custom_prompt' ? ' & Narration' : ''}</span>
+                      <span>Optional Hook Banner &amp; Sticker Badge{modalMode === 'custom_prompt' ? ' / Narration' : ''}</span>
                     </span>
                     {showStudioExtras ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
                   {showStudioExtras && (
                     <div className="p-3.5 border-t border-border bg-surface space-y-3 text-xs">
-                      <label className="space-y-1 block">
-                        <span className="text-text-secondary block">Background music track</span>
-                        <select
-                          value={selectedMusicId}
-                          onChange={(e) => setSelectedMusicId(e.target.value)}
-                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary"
-                        >
-                          <option value="">None (use video audio)</option>
-                          {musicTracks.map((tr) => (
-                            <option key={tr.id} value={tr.id}>
-                              {tr.title}
-                            </option>
+                      <div className="grid grid-cols-1 gap-3">
+                        <label className="space-y-1 block">
+                          <span className="text-text-secondary block">Optional hook banner (subtitles stay OFF)</span>
+                          <input
+                            type="text"
+                            value={hookText}
+                            onChange={(e) => setHookText(e.target.value)}
+                            maxLength={48}
+                            placeholder='e.g. "WAIT FOR IT...", "A VS B"'
+                            className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary placeholder:text-text-muted"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-text-secondary">Optional sticker / icon badge (PNG overlay)</span>
+                          <div className="flex items-center gap-2">
+                            {selectedStickerId && (
+                              <select
+                                value={stickerPosition}
+                                onChange={(e) => setStickerPosition(e.target.value)}
+                                aria-label="Sticker position"
+                                className="h-6 rounded bg-canvas border border-border px-1.5 text-[10px] text-text-primary"
+                              >
+                                <option value="top_right">Top Right</option>
+                                <option value="top_left">Top Left</option>
+                                <option value="bottom_right">Bottom Right</option>
+                                <option value="bottom_left">Bottom Left</option>
+                                <option value="center_bottom">Lower Center</option>
+                                <option value="center">Center</option>
+                              </select>
+                            )}
+                            {projectId && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={stickerUploading}
+                                  onClick={() => stickerInputRef.current?.click()}
+                                  className="px-2 py-0.5 rounded bg-canvas border border-border text-[10px] text-text-secondary hover:text-text-primary hover:border-indigo-500/40"
+                                >
+                                  {stickerUploading ? 'Uploading...' : '+ Upload PNG'}
+                                </button>
+                                <input
+                                  ref={stickerInputRef}
+                                  type="file"
+                                  accept="image/png,image/webp,image/jpeg"
+                                  className="hidden"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (!file || !projectId) return;
+                                    setStickerUploading(true);
+                                    try {
+                                      const created = await uploadStyleSticker(projectId, file);
+                                      setStickers((prev) => [...prev, created]);
+                                      setSelectedStickerId(created.id);
+                                    } catch {
+                                      setInlineError('Could not upload sticker image.');
+                                    } finally {
+                                      if (mountedRef.current) setStickerUploading(false);
+                                    }
+                                  }}
+                                />
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedStickerId('')}
+                            className={`px-2 py-1 rounded-md border text-[10px] font-medium transition-colors ${
+                              !selectedStickerId
+                                ? 'bg-indigo-500/20 border-indigo-400 text-indigo-200'
+                                : 'bg-canvas border-border text-text-muted hover:text-text-primary'
+                            }`}
+                          >
+                            None
+                          </button>
+                          {stickers.map((st) => (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => setSelectedStickerId(st.id)}
+                              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] font-medium transition-colors ${
+                                selectedStickerId === st.id
+                                  ? 'bg-indigo-500/20 border-indigo-400 text-indigo-200'
+                                  : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                              }`}
+                            >
+                              <img src={st.preview_url} alt={st.label} className="w-4 h-4 object-contain" />
+                              <span>{st.label}</span>
+                            </button>
                           ))}
-                        </select>
-                      </label>
+                        </div>
+                      </div>
 
                       {modalMode === 'custom_prompt' && (
                         <>

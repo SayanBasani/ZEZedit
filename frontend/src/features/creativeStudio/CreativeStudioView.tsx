@@ -153,9 +153,14 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   const [scriptText, setScriptText] = useState<string>('');
   const [deliveryStyle, setDeliveryStyle] = useState<string>('storytelling');
   const [presenterPresets, setPresenterPresets] = useState<PresenterPreset[]>([]);
+  const [avatarEnabled, setAvatarEnabled] = useState<boolean>(true);
   const [presenterId, setPresenterId] = useState<string>('alex_studio');
   const [presenterLayout, setPresenterLayout] = useState<string>('pip_br');
   const [ttsProviders, setTtsProviders] = useState<TtsProviderInfo[]>([]);
+  const kokoroReady = useMemo(() => {
+    const k = ttsProviders.find((p) => p.provider_id === 'kokoro_onnx');
+    return k ? k.availability_status === 'ready' : null;
+  }, [ttsProviders]);
 
   // Music & entities
   const [musicTracks, setMusicTracks] = useState<MusicTrackRecord[]>([]);
@@ -245,7 +250,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
     try {
       const [mediaRes, tracks, presetList, savedPlans] = await Promise.all([
         fetchProjectMedia(activeProjectId).catch(() => ({ items: [] })),
-        fetchProjectMusicTracks(activeProjectId).catch(() => []),
+        fetchProjectMusicTracks(activeProjectId, true).catch(() => []),
         fetchCreativePresets(activeProjectId).catch(() => []),
         listProjectCreativePlans(activeProjectId).catch(() => []),
       ]);
@@ -569,6 +574,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         cut_density: cutDensity,
         script_text: scriptText.trim() || undefined,
         delivery_style: deliveryStyle,
+        avatar_enabled: currentStyleSpec?.requires_avatar ? avatarEnabled : undefined,
         presenter_id: presenterId,
         presenter_layout: presenterLayout,
         music_track_id: selectedMusicId || undefined,
@@ -796,7 +802,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
           <div className="flex items-center gap-1 bg-canvas-subtle p-1 rounded-md border border-border">
             {([
-              { id: 'styles', label: '25 Styles' },
+              { id: 'styles', label: '33 Styles' },
               { id: 'prompt', label: 'Custom Prompt' },
               { id: 'presets', label: `Saved Presets (${presets.length})` },
               { id: 'plans', label: `Saved Plans (${projectPlans.length})` },
@@ -1303,6 +1309,21 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                             : 'AI Voice & Script Commentary Setup'}
                         </span>
                         <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                          {currentStyleSpec.requires_avatar && (
+                            <button
+                              type="button"
+                              data-testid="studio-toggle-avatar-enabled"
+                              aria-pressed={avatarEnabled}
+                              onClick={() => setAvatarEnabled((prev) => !prev)}
+                              className={`px-2 py-0.5 rounded-full font-sans font-medium border transition-colors cursor-pointer ${
+                                avatarEnabled
+                                  ? 'bg-indigo-500/20 border-indigo-400/60 text-indigo-200'
+                                  : 'bg-surface border-border text-text-secondary'
+                              }`}
+                            >
+                              {avatarEnabled ? 'AI Avatar: ON' : 'AI Avatar: OFF'}
+                            </button>
+                          )}
                           <span className="text-emerald-300">
                             {ttsProviders.filter((p) => p.availability_status === 'available_verified').length}{' '}
                             ready engine(s)
@@ -1336,7 +1357,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                             <option value="hype">Energetic</option>
                           </select>
                         </label>
-                        {currentStyleSpec.requires_avatar && (
+                        {currentStyleSpec.requires_avatar && avatarEnabled && (
                           <>
                             <label className="space-y-1">
                               <span className="text-text-muted block">Presenter preset</span>
@@ -1347,7 +1368,17 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                               >
                                 {presenterPresets.map((ap) => (
                                   <option key={ap.presenter_id} value={ap.presenter_id}>
-                                    {ap.role ? `${ap.name} (${ap.role})` : ap.name}
+                                    {`${ap.name} — ${
+                                      (ap.gender || (ap.presenter_id === 'alex_studio' ? 'male' : 'female')) === 'male'
+                                        ? 'Male'
+                                        : 'Female'
+                                    } · ${
+                                      kokoroReady === true
+                                        ? 'Kokoro Neural'
+                                        : kokoroReady === false
+                                        ? 'SAPI Fallback (Robotic)'
+                                        : ap.role || 'Host'
+                                    }`}
                                   </option>
                                 ))}
                               </select>
@@ -1359,8 +1390,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                                 onChange={(e) => setPresenterLayout(e.target.value)}
                                 className="w-full h-8 rounded bg-surface border border-border px-2"
                               >
-                                <option value="pip_br">PiP bottom-right</option>
-                                <option value="pip_bl">PiP bottom-left</option>
+                                <option value="pip_br">Compact corner (bottom-right)</option>
+                                <option value="pip_bl">Compact corner (bottom-left)</option>
+                                <option value="pip_tr">Compact corner (top-right)</option>
+                                <option value="pip_tl">Compact corner (top-left)</option>
+                                <option value="split_50_50">50/50 split</option>
                                 <option value="side_by_side">Side by side</option>
                                 <option value="fullscreen_intro">Fullscreen intro</option>
                                 <option value="fullscreen">Fullscreen presenter</option>

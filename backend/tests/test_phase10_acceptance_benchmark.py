@@ -113,10 +113,10 @@ def test_ze_10_2_multi_category_cpu_acceptance_benchmark(tmp_path: Path):
 
     app = create_app(settings_override=settings)
     with TestClient(app) as client:
-        # Verify complete 25-style registry
+        # Verify complete 33-style registry
         r_styles = client.get("/api/v1/styles")
         assert r_styles.status_code == 200
-        assert len(r_styles.json()) == 25
+        assert len(r_styles.json()) == 33
 
         with open(f_bgm, "rb") as fh:
             r_bgm = client.post(

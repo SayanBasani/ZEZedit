@@ -1,4 +1,4 @@
-import { CreativeEditingPlan, StyleCategory, StyleSpec } from '../types/creativeStudio';
+import { CreativeEditingPlan, PresenterPreset, StyleCategory, StyleSpec } from '../types/creativeStudio';
 
 export type StyleFilterId = 'all' | 'montage' | StyleCategory;
 
@@ -12,7 +12,7 @@ export interface StyleCreatorInfo {
 }
 
 export const CATEGORY_TABS: Array<{ id: StyleFilterId; label: string }> = [
-  { id: 'all', label: 'All (25)' },
+  { id: 'all', label: 'All (33)' },
   { id: 'montage', label: 'Montage' },
   { id: 'action', label: 'Action' },
   { id: 'music', label: 'Music' },
@@ -227,6 +227,70 @@ export const STYLE_CREATOR_GUIDE: Record<string, StyleCreatorInfo> = {
     keywords: ['custom', 'prompt', 'describe', 'ai', 'phonk', 'sigma', 'amv', 'montage'],
     samplePrompt: '25s dark aura anime montage with velocity ramps on beat drops, no talking, and no subtitles',
   },
+  aura_sigma_freeze: {
+    isMontage: true,
+    shortTag: 'Sigma / B&W Freeze',
+    editType: 'Micro-cut montage + B&W freeze outro',
+    bestFor: 'Aura/sigma badass edits ending in a dramatic grayscale freeze drop',
+    keywords: ['aura', 'sigma', 'freeze', 'bw', 'black and white', 'skull', 'phonk', 'anime', 'montage', 'viral'],
+    samplePrompt: '16s aura sigma edit with high-bass beat cuts and a dramatic B&W freeze ending',
+  },
+  sfx_amv_flash: {
+    isMontage: true,
+    shortTag: 'AMV Flash / SFX',
+    editType: '0.4s beat-locked flash AMV',
+    bestFor: 'Ultra-fast fight AMVs with white/negate impact flashes, RGB split, and punch/slash SFX',
+    keywords: ['amv', 'sfx', 'flash', 'negate', 'rgb split', 'shake', 'anime', 'fight', 'fast', 'montage'],
+    samplePrompt: '14s ultra-fast SFX AMV with 0.4s cuts, impact flashes, RGB split, and punch/slash hits',
+  },
+  vs_crossover_blur: {
+    isMontage: true,
+    shortTag: 'A VS B Blur-Stack',
+    editType: '3-zone blurred-stack versus montage',
+    bestFor: 'Crossover fight edits with bold A VS B banner and alternating clash cuts',
+    keywords: ['vs', 'versus', 'crossover', 'blur stack', 'fight', 'anime', 'phonk', 'battle', 'montage'],
+    samplePrompt: '28s A VS B crossover blur-stack edit with bold top title and beat-synced clash cuts',
+  },
+  season_round_progression: {
+    isMontage: true,
+    shortTag: 'Round / Season 1–3',
+    editType: '1:1 square chapter progression',
+    bestFor: 'Round 1/2/3 or Season 1/2/3 evolutions ending with a bold WIN verdict badge',
+    keywords: ['round', 'season', 'evolution', 'progression', 'win', '1:1', 'square', 'comparison', 'montage'],
+    samplePrompt: '22s 1:1 progression edit labeled Round 1, Round 2, Round 3 ending with a bold WIN verdict',
+  },
+  split_commentary_presenter: {
+    isMontage: true,
+    shortTag: '50/50 Host Split',
+    editType: 'Top B-roll + bottom presenter',
+    bestFor: 'Review/reaction Shorts pairing fast top-half B-roll with bottom-half AI presenter',
+    keywords: ['split', '50/50', 'presenter', 'avatar', 'commentary', 'review', 'reaction', 'face'],
+    samplePrompt: '35s 50/50 split commentary with B-roll on top and presenter host reacting on bottom',
+  },
+  meme_card_comedy: {
+    isMontage: true,
+    shortTag: 'Meme Card + Freeze',
+    editType: 'Branded dark card comedy',
+    bestFor: 'Viral meme-card framing with caption header and B&W punchline freeze ending',
+    keywords: ['meme', 'card', 'comedy', 'funny', 'punchline', 'freeze', 'caption', 'viral'],
+    samplePrompt: '15s branded meme-card comedy clip with top caption and B&W punchline freeze ending',
+  },
+  twixtor_scenic_aesthetic: {
+    isMontage: true,
+    shortTag: 'Twixtor 90° Aesthetic',
+    editType: '0.55s beat-locked scenic edit',
+    bestFor: '4K scenic anime/travel aesthetics rotated 90° vertical with warm glow & smooth slow-mo',
+    keywords: ['twixtor', 'scenic', 'aesthetic', '90', 'rotate', 'glow', '4k', 'slow mo', 'chill', 'montage'],
+    samplePrompt: '12s scenic Twixtor edit rotated 90° vertical with warm glow and smooth peak slow-mo',
+  },
+  two_phase_narrative_drop: {
+    isMontage: true,
+    shortTag: 'Setup → Drop Edit',
+    editType: 'Two-phase letterbox to full-bleed',
+    bestFor: 'Dialogue/dub story setup exploding into a full-bleed sub-second beat-drop montage',
+    keywords: ['two phase', 'drop', 'setup', 'dub', 'narrative', 'beat drop', 'switch', 'anime', 'montage'],
+    samplePrompt: '30s two-phase edit starting letterboxed with dialogue setup then dropping full-bleed on beat',
+  },
 };
 
 export function matchesStyleFilterAndQuery(
@@ -353,6 +417,33 @@ export const CANVAS_PRESETS: Record<
   '1:1': { w: 1080, h: 1080, preset: 'square_1_1', label: '1:1 Square' },
   '16:9': { w: 1280, h: 720, preset: 'landscape_16_9', label: '16:9 Landscape' },
 };
+
+export function formatPresenterOptionLabel(
+  ap: Pick<PresenterPreset, 'presenter_id' | 'name' | 'role' | 'gender'>,
+  kokoroReady: boolean | null = null
+): string {
+  const inferredGender =
+    ap.gender ||
+    (ap.presenter_id === 'alex_studio'
+      ? 'male'
+      : ap.presenter_id === 'maya_creator' || ap.presenter_id === 'nova_cyber'
+      ? 'female'
+      : '');
+  const genderTag =
+    inferredGender === 'male'
+      ? 'Male'
+      : inferredGender === 'female'
+      ? 'Female'
+      : '';
+  const engineTag =
+    kokoroReady === true
+      ? 'Kokoro Neural'
+      : kokoroReady === false
+      ? 'SAPI Fallback (Robotic)'
+      : ap.role || '';
+  const prefix = genderTag ? `${ap.name} — ${genderTag}` : ap.name;
+  return engineTag ? `${prefix} · ${engineTag}` : prefix;
+}
 
 export function fmtSecondsTenths(sec: number): string {
   const s = Math.max(0, sec);

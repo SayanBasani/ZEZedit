@@ -32,14 +32,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$fePort = if ($env:ZEZEDIT_VITE_PORT) { [int]$env:ZEZEDIT_VITE_PORT } else { Get-FreePort 5173 };" ^
   "$env:PYTHONPATH = $backendDir;" ^
   "$env:ZEZEDIT_API_HOST = '127.0.0.1';" ^
-  "$env:ZEZEDIT_API_PORT = [string]$bePort;" ^
-  "$env:ZEZEDIT_VITE_PORT = [string]$fePort;" ^
+  "$env:ZEZEDIT_API_PORT = \"$bePort\";" ^
+  "$env:ZEZEDIT_VITE_PORT = \"$fePort\";" ^
   "$env:ZEZEDIT_CORS_ORIGINS = ('http://localhost:' + $fePort + ',http://127.0.0.1:' + $fePort + ',http://localhost:' + $bePort + ',http://127.0.0.1:' + $bePort);" ^
-  "$be = Start-Process -FilePath $venvPy -ArgumentList '-m','uvicorn','app.main:app','--host','127.0.0.1','--port',[string]$bePort -WorkingDirectory $backendDir -PassThru -NoNewWindow;" ^
+  "$be = Start-Process -FilePath $venvPy -ArgumentList '-m','uvicorn','app.main:app','--host','127.0.0.1','--port',\"$bePort\" -WorkingDirectory $backendDir -PassThru -NoNewWindow;" ^
   "$fe = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c',('npm run dev -- --host 127.0.0.1 --port ' + $fePort) -WorkingDirectory (Join-Path $root 'frontend') -PassThru -NoNewWindow;" ^
   "Write-Host ('[INFO] Root: ' + $root);" ^
   "Write-Host ('[INFO] Started ZEZEdit dev backend (PID ' + $be.Id + ', port ' + $bePort + ') and frontend (PID ' + $fe.Id + ', port ' + $fePort + ').');" ^
-  "Start-Sleep -Seconds 2;" ^
+  "$ready = $false; for ($i=0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; try { $h = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $bePort + '/api/v1/health') -TimeoutSec 2 -ErrorAction Stop; if ($h.status) { $ready = $true; break } } catch {} };" ^
+  "if (-not $ready) { Write-Warning ('Backend on port ' + $bePort + ' did not respond to /api/v1/health within 15s.') };" ^
   "if ($env:ZEZEDIT_DEV_NO_BROWSER -ne '1') { Start-Process ('http://127.0.0.1:' + $fePort) };" ^
   "Write-Host ('ZEZEdit 2.0 dev mode running at http://127.0.0.1:' + $fePort);" ^
   "try { Read-Host 'Press ENTER to stop launched dev processes and exit' | Out-Null } finally {" ^
