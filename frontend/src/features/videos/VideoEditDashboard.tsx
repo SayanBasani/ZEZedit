@@ -1301,27 +1301,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       }));
     }
 
-    if (transcript && transcript.segments?.length > 0) {
-      return transcript.segments.slice(0, 6).map((seg, idx) => ({
-        id: `script_seg_${seg.id || idx}`,
-        candidateId: undefined,
-        title: `Dialogue Highlight #${idx + 1}`,
-        hook: seg.text.slice(0, 60) + '...',
-        dialogue: seg.text,
-        narrativeArc: [
-          { phase: 'Hook', text: seg.text.slice(0, 40) },
-          { phase: 'Dialogue Turn', text: seg.text },
-          { phase: 'Punchline', text: 'Natural speech cadence' },
-        ],
-        startTime: seg.start_time,
-        endTime: seg.end_time,
-        duration: seg.end_time - seg.start_time,
-        score: 85,
-      }));
-    }
-
     return [];
-  }, [candidates, transcript]);
+  }, [candidates]);
 
   // Filtered Transcript Segments
   const filteredTranscriptSegments = useMemo(() => {
@@ -1551,9 +1532,9 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id as VideoDashboardTab)}
-                    className={`h-[34px] px-3 text-xs font-medium rounded-md shrink-0 transition select-none flex items-center ${
+                    className={`h-[34px] px-3 text-xs font-medium rounded-lg shrink-0 transition-colors select-none flex items-center ${
                       isActive
-                        ? 'bg-surface-active text-text-primary border border-border shadow-2xs'
+                        ? 'bg-surface-active text-text-primary border border-border'
                         : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover border border-transparent'
                     }`}
                   >
@@ -1568,13 +1549,13 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
       {/* Missing File Notice Banner */}
       {asset?.availability_status === 'missing' && (
-        <div className="bg-amber-500/15 border-b border-amber-500/30 px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-200">
+        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-200">
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
             <div className="min-w-0">
-              <p className="font-semibold text-amber-300">Source Video File Missing</p>
+              <p className="font-semibold text-amber-800 dark:text-amber-300">Source Video File Missing</p>
               <p className="text-[11px] text-text-secondary truncate" title={asset.storage_path}>
-                Physical file missing at: <span className="font-mono text-zinc-300">{asset.storage_path}</span>. Existing scripts and exports remain fully accessible, but rendering new clips requires relinking.
+                Physical file missing at: <span className="font-mono text-text-primary">{asset.storage_path}</span>. Existing scripts and exports remain fully accessible, but rendering new clips requires relinking.
               </p>
             </div>
           </div>
@@ -1582,7 +1563,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
             <Button
               size="sm"
               variant="outline"
-              className="text-amber-300 border-amber-500/40 hover:bg-amber-500/20"
+              className="text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/20"
               onClick={() => setIsRelinkModalOpen(true)}
               leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
             >
@@ -2089,7 +2070,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 onAction={() => setActiveTab('short_generator')}
               />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                 {(selectedBatchFilter === 'all'
                   ? candidates
                   : candidates.filter((c) => c.generation_run_id === selectedBatchFilter)
@@ -2533,6 +2514,58 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               </div>
             )}
 
+            {/* Live Active Render & Batch Job Cards (shown immediately before exports finish) */}
+            {(() => {
+              const activeRenderJobs = videoJobs.filter(
+                (j) =>
+                  (j.status === 'running' || j.status === 'queued') &&
+                  (j.job_type === 'timeline_render' || j.job_type === 'style_batch_generate')
+              );
+              if (activeRenderJobs.length === 0) return null;
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 mb-5" data-testid="active-render-job-cards">
+                  {activeRenderJobs.map((job) => {
+                    const pct = Math.max(0, Math.min(100, Math.round(Number(job.progress_pct ?? 0))));
+                    const isBatch = job.job_type === 'style_batch_generate';
+                    const stageLabel = job.current_stage || (job.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
+                    return (
+                      <Card
+                        key={job.id}
+                        className="min-w-0 overflow-hidden rounded-xl border-indigo-500/40 bg-surface flex flex-col justify-between"
+                      >
+                        <div className="relative aspect-video bg-black/85 flex flex-col items-center justify-center gap-3 px-6 text-indigo-400">
+                          <Loader2 className="w-7 h-7 animate-spin" />
+                          <div className="w-full max-w-[240px] space-y-1.5">
+                            <div className="flex items-center justify-between text-xs font-mono text-white gap-2">
+                              <span className="truncate">{stageLabel}</span>
+                              <span className="font-semibold tabular-nums shrink-0">{pct}%</span>
+                            </div>
+                            <div className="w-full h-2.5 rounded-full bg-white/15 overflow-hidden">
+                              <div
+                                className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                        <div className="p-3.5 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-text-primary truncate">
+                              {isBatch ? 'Creative Style Batch' : 'Rendering Short Video'}
+                            </span>
+                            <Badge variant="info" className="font-mono text-[10px] shrink-0">
+                              {pct}%
+                            </Badge>
+                          </div>
+                          <p className="text-[11px] font-mono text-text-muted truncate">{job.id}</p>
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
             {/* Video Cards Grid with Inline Playback */}
             {filteredAndSortedRenderedVideos.length === 0 ? (
               <EmptyState
@@ -2556,7 +2589,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 }}
               />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                 {paginatedRenderedVideos.map((video) => {
                   const isCompleted = video.status === 'completed';
                   const isRendering = video.status === 'rendering' || video.status === 'queued';
@@ -2566,7 +2599,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   return (
                     <Card
                       key={video.id}
-                      className="overflow-hidden rounded-2xl border-border bg-surface hover:border-border-focus transition flex flex-col justify-between"
+                      className="min-w-0 overflow-hidden rounded-xl border-border bg-surface hover:border-border-focus transition-colors flex flex-col justify-between"
                     >
                       <div>
                         {/* Video Thumbnail or Inline Player Container */}
@@ -2645,12 +2678,38 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                                   </div>
                                 </div>
                               ) : isRendering ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-indigo-400 gap-2">
-                                  <Loader2 className="w-6 h-6 animate-spin" />
-                                  <span className="text-[11px] font-medium font-mono text-white">
-                                    Rendering MP4...
-                                  </span>
-                                </div>
+                                (() => {
+                                  const videoJobId = (video as unknown as { job_id?: string }).job_id;
+                                  const matchedJob = videoJobs.find(
+                                    (j) =>
+                                      (videoJobId && j.id === videoJobId) ||
+                                      ((j.result_metadata as Record<string, unknown> | undefined)?.export_id === video.id)
+                                  );
+                                  const pct = Math.max(
+                                    0,
+                                    Math.min(100, Math.round(Number(matchedJob?.progress_pct ?? (video.status === 'rendering' ? 10 : 0))))
+                                  );
+                                  const stageLabel =
+                                    matchedJob?.current_stage ||
+                                    (video.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
+                                  return (
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/75 text-indigo-400 gap-2.5 px-5">
+                                      <Loader2 className="w-6 h-6 animate-spin" />
+                                      <div className="w-full max-w-[200px] space-y-1.5">
+                                        <div className="flex items-center justify-between text-[11px] font-mono text-white">
+                                          <span className="truncate">{stageLabel}</span>
+                                          <span className="font-semibold tabular-nums shrink-0 ml-2">{pct}%</span>
+                                        </div>
+                                        <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                                          <div
+                                            className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })()
                               ) : (
                                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-red-400 gap-1.5 p-3 text-center">
                                   <AlertCircle className="w-5 h-5 text-red-400" />

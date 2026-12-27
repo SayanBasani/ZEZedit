@@ -316,29 +316,29 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
   }, [jobs, categoryFilter, statusFilter, selectedVideoId, searchQuery]);
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#141415] text-[#ededed] overflow-hidden select-none">
+    <div className="flex-1 flex flex-col h-full bg-canvas-subtle text-text-primary overflow-hidden select-none">
       {/* Top Header */}
-      <div className="p-4 border-b border-[#27272a] bg-[#19191b] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-indigo-400" />
-            <h1 className="text-lg font-semibold tracking-tight text-white">Processes</h1>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#232325] border border-[#27272a] text-[#a1a1aa]">
+      <div className="p-4 border-b border-border bg-surface flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Activity className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <h1 className="text-lg font-semibold tracking-tight text-text-primary">Processes</h1>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-canvas-subtle border border-border text-text-secondary">
               Central Process Manager
             </span>
             <span className="sr-only">Working Queue &amp; Jobs</span>
           </div>
-          <p className="text-xs text-[#a1a1aa] mt-0.5">
+          <p className="text-xs text-text-secondary mt-0.5">
             Monitor real-time task execution, control lifecycle (cancel, retry, clean), and trace worker logs across all videos.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="ghost"
             onClick={() => setAutoRefresh(!autoRefresh)}
-            className={`text-xs ${autoRefresh ? 'text-indigo-400' : 'text-[#a1a1aa]'}`}
+            className={`text-xs ${autoRefresh ? 'text-indigo-600 dark:text-indigo-400' : 'text-text-secondary'}`}
             title={autoRefresh ? 'Live updates active (polling every 3s)' : 'Live updates paused'}
           >
             <Clock className="w-3.5 h-3.5 mr-1" />
@@ -349,7 +349,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             size="sm"
             variant="ghost"
             onClick={() => void loadData()}
-            className="flex items-center gap-1.5 text-xs text-[#a1a1aa] hover:text-white"
+            className="flex items-center gap-1.5 text-xs text-text-secondary hover:text-text-primary"
             disabled={loading}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -360,7 +360,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             size="sm"
             variant="outline"
             onClick={handleClearHistory}
-            className="flex items-center gap-1.5 text-xs text-[#a1a1aa] hover:text-white hover:border-red-500/50"
+            className="flex items-center gap-1.5 text-xs hover:border-red-500/50"
             title="Remove completed and cancelled process records"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -374,8 +374,8 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
         <div
           className={`px-4 py-2 text-xs flex items-center justify-between shrink-0 border-b ${
             actionMessage.type === 'error'
-              ? 'bg-red-500/10 border-red-500/30 text-red-400'
-              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+              ? 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-400'
+              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -388,7 +388,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
           </div>
           <button
             onClick={() => setActionMessage(null)}
-            className="p-1 hover:opacity-75 transition"
+            className="p-1 hover:opacity-75 transition-opacity"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -396,92 +396,92 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
         {/* Metric Summary Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <div
             onClick={() => setStatusFilter('all')}
-            className={`p-3 rounded-xl bg-[#19191b] border cursor-pointer transition ${
-              statusFilter === 'all' ? 'border-indigo-500 shadow-sm' : 'border-[#27272a] hover:border-[#3f3f46]'
+            className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
+              statusFilter === 'all' ? 'border-indigo-500 ring-1 ring-indigo-500/20' : 'border-border hover:border-border-focus'
             }`}
           >
-            <div className="text-[11px] font-medium text-[#a1a1aa] uppercase tracking-wider">Total Processes</div>
-            <div className="text-2xl font-bold font-mono mt-1 text-white">
+            <div className="text-[11px] font-medium text-text-secondary">Total Processes</div>
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-text-primary">
               {stats?.total_jobs ?? jobs.length}
             </div>
           </div>
 
           <div
             onClick={() => setStatusFilter('running')}
-            className={`p-3 rounded-xl bg-[#19191b] border cursor-pointer transition ${
-              statusFilter === 'running' ? 'border-indigo-500 shadow-sm' : 'border-[#27272a] hover:border-[#3f3f46]'
+            className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
+              statusFilter === 'running' ? 'border-indigo-500 ring-1 ring-indigo-500/20' : 'border-border hover:border-border-focus'
             }`}
           >
-            <div className="text-[11px] font-medium text-indigo-400 tracking-wide flex items-center gap-1.5">
+            <div className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5" />
               <span>Running</span>
             </div>
-            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-indigo-400">
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-indigo-600 dark:text-indigo-400">
               {stats?.running ?? jobs.filter((j) => j.status === 'running').length}
             </div>
           </div>
 
           <div
             onClick={() => setStatusFilter('queued')}
-            className={`p-3 rounded-xl bg-[#19191b] border cursor-pointer transition ${
-              statusFilter === 'queued' ? 'border-amber-500 shadow-sm' : 'border-[#27272a] hover:border-[#3f3f46]'
+            className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
+              statusFilter === 'queued' ? 'border-amber-500 ring-1 ring-amber-500/20' : 'border-border hover:border-border-focus'
             }`}
           >
-            <div className="text-[11px] font-medium text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+            <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5" />
               <span>Queued</span>
             </div>
-            <div className="text-2xl font-bold font-mono mt-1 text-amber-400">
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-amber-700 dark:text-amber-400">
               {stats?.queued ?? jobs.filter((j) => ['queued', 'pending'].includes(j.status)).length}
             </div>
           </div>
 
           <div
             onClick={() => setStatusFilter('completed')}
-            className={`p-3 rounded-xl bg-[#19191b] border cursor-pointer transition ${
-              statusFilter === 'completed' ? 'border-emerald-500 shadow-sm' : 'border-[#27272a] hover:border-[#3f3f46]'
+            className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
+              statusFilter === 'completed' ? 'border-emerald-500 ring-1 ring-emerald-500/20' : 'border-border hover:border-border-focus'
             }`}
           >
-            <div className="text-[11px] font-medium text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+            <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Completed</span>
             </div>
-            <div className="text-2xl font-bold font-mono mt-1 text-emerald-400">
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-emerald-700 dark:text-emerald-400">
               {stats?.completed ?? jobs.filter((j) => j.status === 'completed').length}
             </div>
           </div>
 
           <div
             onClick={() => setStatusFilter('failed')}
-            className={`p-3 rounded-xl bg-[#19191b] border cursor-pointer transition ${
-              statusFilter === 'failed' ? 'border-red-500 shadow-sm' : 'border-[#27272a] hover:border-[#3f3f46]'
+            className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
+              statusFilter === 'failed' ? 'border-red-500 ring-1 ring-red-500/20' : 'border-border hover:border-border-focus'
             }`}
           >
-            <div className="text-[11px] font-medium text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+            <div className="text-[11px] font-medium text-red-700 dark:text-red-400 flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5" />
               <span>Failed</span>
             </div>
-            <div className="text-2xl font-bold font-mono mt-1 text-red-400">
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-red-700 dark:text-red-400">
               {stats?.failed ?? jobs.filter((j) => ['failed', 'interrupted'].includes(j.status)).length}
             </div>
           </div>
 
           <div
             onClick={() => setStatusFilter('cancelled')}
-            className={`p-3 rounded-xl bg-[#19191b] border cursor-pointer transition ${
-              statusFilter === 'cancelled' ? 'border-slate-500 shadow-sm' : 'border-[#27272a] hover:border-[#3f3f46]'
+            className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
+              statusFilter === 'cancelled' ? 'border-border-focus ring-1 ring-border-focus/30' : 'border-border hover:border-border-focus'
             }`}
           >
-            <div className="text-[11px] font-medium text-[#a1a1aa] uppercase tracking-wider flex items-center gap-1.5">
+            <div className="text-[11px] font-medium text-text-secondary flex items-center gap-1.5">
               <XCircle className="w-3.5 h-3.5" />
               <span>Cancelled</span>
             </div>
-            <div className="text-2xl font-bold font-mono mt-1 text-[#a1a1aa]">
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-text-secondary">
               {stats?.cancelled ?? jobs.filter((j) => ['cancelled', 'cancelling'].includes(j.status)).length}
             </div>
           </div>
@@ -489,54 +489,54 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
 
         {/* Visual Queue Bar Distribution & Task Types */}
         {jobs.length > 0 && (
-          <div className="p-3 rounded-xl bg-[#19191b] border border-[#27272a] space-y-2">
-            <div className="flex justify-between items-center text-xs">
-              <span className="font-semibold text-[#a1a1aa] uppercase tracking-wider text-[10px]">
+          <div className="p-3.5 rounded-xl bg-surface border border-border space-y-2.5 shadow-xs">
+            <div className="flex flex-wrap justify-between items-center gap-2 text-xs">
+              <span className="font-medium text-text-secondary text-[11px]">
                 Queue Status &amp; Task Type Distribution
               </span>
-              <span className="text-[#71717a] text-[11px] font-mono">
+              <span className="text-text-muted text-[11px] font-mono tabular-nums">
                 {jobs.filter((j) => j.status === 'running').length} active worker(s) / {jobs.length} total
               </span>
             </div>
 
-            <div className="h-2 w-full bg-[#27272a] rounded-full flex overflow-hidden">
+            <div className="h-2 w-full bg-surface-hover rounded-full flex overflow-hidden">
               <div
                 style={{ width: `${((stats?.running ?? 0) / Math.max(stats?.total_jobs ?? 1, 1)) * 100}%` }}
-                className="bg-indigo-500 transition-all duration-300"
+                className="bg-indigo-500 transition-[width] duration-300"
                 title={`Running: ${stats?.running ?? 0}`}
               />
               <div
                 style={{ width: `${((stats?.queued ?? 0) / Math.max(stats?.total_jobs ?? 1, 1)) * 100}%` }}
-                className="bg-amber-500 transition-all duration-300"
+                className="bg-amber-500 transition-[width] duration-300"
                 title={`Queued: ${stats?.queued ?? 0}`}
               />
               <div
                 style={{ width: `${((stats?.completed ?? 0) / Math.max(stats?.total_jobs ?? 1, 1)) * 100}%` }}
-                className="bg-emerald-500 transition-all duration-300"
+                className="bg-emerald-500 transition-[width] duration-300"
                 title={`Completed: ${stats?.completed ?? 0}`}
               />
               <div
                 style={{ width: `${((stats?.failed ?? 0) / Math.max(stats?.total_jobs ?? 1, 1)) * 100}%` }}
-                className="bg-red-500 transition-all duration-300"
+                className="bg-red-500 transition-[width] duration-300"
                 title={`Failed: ${stats?.failed ?? 0}`}
               />
               <div
                 style={{ width: `${((stats?.cancelled ?? 0) / Math.max(stats?.total_jobs ?? 1, 1)) * 100}%` }}
-                className="bg-[#52525b] transition-all duration-300"
+                className="bg-text-muted/40 transition-[width] duration-300"
                 title={`Cancelled: ${stats?.cancelled ?? 0}`}
               />
             </div>
 
             {stats?.by_type && Object.keys(stats.by_type).length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#27272a] text-[11px]">
-                <span className="font-semibold uppercase tracking-wider text-[10px] text-[#71717a]">Task Types:</span>
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border text-[11px]">
+                <span className="font-medium text-text-muted">Task types:</span>
                 {Object.entries(stats.by_type).map(([jtype, count]) => (
                   <span
                     key={jtype}
-                    className="px-2 py-0.5 rounded-md bg-[#141415] border border-[#27272a] text-[#a1a1aa] font-mono flex items-center gap-1.5"
+                    className="px-2 py-0.5 rounded-md bg-canvas-subtle border border-border text-text-secondary font-mono tabular-nums flex items-center gap-1.5"
                   >
                     <span>{jtype.replace(/_/g, ' ')}</span>
-                    <strong className="text-indigo-400 font-bold">{count}</strong>
+                    <strong className="text-indigo-600 dark:text-indigo-400 font-semibold">{count}</strong>
                   </span>
                 ))}
               </div>
@@ -549,7 +549,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
           {/* Category Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] font-medium text-[#71717a] uppercase tracking-wider mr-1">
+              <span className="text-[10px] font-medium text-text-muted mr-1">
                 Category:
               </span>
               {(
@@ -568,7 +568,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                   className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
                     categoryFilter === cat.id
                       ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-[#19191b] border border-[#27272a] text-[#a1a1aa] hover:text-white hover:border-[#3f3f46]'
+                      : 'bg-surface border border-border text-text-secondary hover:text-text-primary hover:border-border-focus'
                   }`}
                 >
                   {cat.label}
@@ -579,11 +579,11 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             {/* Video Selector */}
             {videoOptions.length > 0 && (
               <div className="flex items-center gap-1.5">
-                <Video className="w-3.5 h-3.5 text-[#71717a]" />
+                <Video className="w-3.5 h-3.5 text-text-muted" />
                 <select
                   value={selectedVideoId}
                   onChange={(e) => setSelectedVideoId(e.target.value)}
-                  className="bg-[#19191b] border border-[#27272a] rounded-lg text-xs text-[#ededed] px-2.5 py-1 focus:outline-none focus:border-indigo-500 max-w-[220px] truncate"
+                  className="bg-surface border border-border rounded-lg text-xs text-text-primary px-2.5 py-1 focus:outline-none focus:border-indigo-500 max-w-[220px] truncate"
                 >
                   <option value="all">All Videos ({videoOptions.length})</option>
                   {videoOptions.map((opt) => (
@@ -599,7 +599,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
           {/* Status Tabs and Search Input */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] font-medium text-[#71717a] uppercase tracking-wider mr-1">
+              <span className="text-[10px] font-medium text-text-muted mr-1">
                 Status:
               </span>
               {(['all', 'running', 'queued', 'completed', 'failed', 'cancelled'] as StatusFilter[]).map((st) => (
@@ -608,8 +608,8 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                   onClick={() => setStatusFilter(st)}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition ${
                     statusFilter === st
-                      ? 'bg-[#27272a] text-white border border-[#3f3f46]'
-                      : 'bg-[#19191b] border border-[#27272a] text-[#a1a1aa] hover:text-white'
+                      ? 'bg-surface-active text-text-primary border border-border-focus'
+                      : 'bg-surface border border-border text-text-secondary hover:text-text-primary'
                   }`}
                 >
                   {st}
@@ -618,18 +618,18 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             </div>
 
             <div className="relative w-72">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#71717a]" />
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by ID, type, video, or stage..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-[#19191b] border border-[#27272a] text-xs text-[#ededed] focus:outline-none focus:border-indigo-500"
+                className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary focus:outline-none focus:border-indigo-500"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-white"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -639,11 +639,11 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
         </div>
 
         {/* Processes Table */}
-        <div className="rounded-xl border border-[#27272a] bg-[#19191b] overflow-hidden shadow-sm">
+        <div className="rounded-xl border border-border bg-surface overflow-hidden shadow-sm">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-[#27272a] bg-[#232325] text-[#a1a1aa] uppercase text-[10px] font-semibold tracking-wider">
+                <tr className="border-b border-border bg-surface-hover text-text-secondary uppercase text-[10px] font-semibold tracking-wider">
                   <th className="py-2.5 px-3">Process ID</th>
                   <th className="py-2.5 px-3">Type</th>
                   <th className="py-2.5 px-3">Video / Scope</th>
@@ -655,12 +655,12 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#27272a]">
+              <tbody className="divide-y divide-border">
                 {filteredJobs.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-[#71717a]">
+                    <td colSpan={9} className="py-12 text-center text-text-muted">
                       <div className="flex flex-col items-center justify-center gap-2">
-                        <Activity className="w-6 h-6 text-[#3f3f46]" />
+                        <Activity className="w-6 h-6 text-text-muted/60" />
                         <span>No processes found matching the selected filters.</span>
                       </div>
                     </td>
@@ -678,12 +678,12 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                       <tr
                         key={job.id}
                         onClick={() => void handleOpenDetails(job)}
-                        className={`hover:bg-[#232325] transition cursor-pointer group ${
-                          selectedJobId === job.id ? 'bg-[#232325]' : ''
+                        className={`hover:bg-surface-hover transition cursor-pointer group ${
+                          selectedJobId === job.id ? 'bg-surface-hover' : ''
                         }`}
                       >
                         {/* Process ID & Lineage */}
-                        <td className="py-2.5 px-3 font-mono font-medium text-white">
+                        <td className="py-2.5 px-3 font-mono font-medium text-text-primary">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate max-w-[120px]" title={job.id}>
                               {job.id}
@@ -708,24 +708,24 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                         </td>
 
                         {/* Process Type */}
-                        <td className="py-2.5 px-3 font-medium text-[#ededed]">
+                        <td className="py-2.5 px-3 font-medium text-text-primary">
                           <span className="capitalize">
                             {job.job_type.replace(/_/g, ' ')}
                           </span>
                         </td>
 
                         {/* Video / Scope */}
-                        <td className="py-2.5 px-3 text-[#a1a1aa] truncate max-w-[180px]">
+                        <td className="py-2.5 px-3 text-text-secondary truncate max-w-[180px]">
                           {job.video_title ? (
-                            <span className="text-white hover:underline" title={job.video_title}>
+                            <span className="text-text-primary hover:underline" title={job.video_title}>
                               {job.video_title}
                             </span>
                           ) : job.media_asset_id ? (
-                            <span className="font-mono text-[11px] text-[#71717a]">
+                            <span className="font-mono text-[11px] text-text-muted">
                               {job.media_asset_id.slice(0, 8)}...
                             </span>
                           ) : (
-                            <span className="text-[#71717a]">System</span>
+                            <span className="text-text-muted">System</span>
                           )}
                         </td>
 
@@ -754,13 +754,13 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                             const displayPct = isCompleted ? 100 : Math.min(100, Math.max(0, job.progress_pct || 0));
                             return (
                               <div className="space-y-1">
-                                <div className="flex justify-between text-[10px] text-[#a1a1aa] font-mono">
+                                <div className="flex justify-between text-[10px] text-text-secondary font-mono">
                                   <span>{Math.round(displayPct)}%</span>
                                   {job.estimated_remaining_seconds && !isCompleted ? (
                                     <span>~{Math.round(job.estimated_remaining_seconds)}s</span>
                                   ) : null}
                                 </div>
-                                <div className="h-1.5 w-full bg-[#27272a] rounded-full overflow-hidden">
+                                <div className="h-1.5 w-full bg-surface-hover rounded-full overflow-hidden">
                                   <div
                                     className={`h-full transition-all duration-300 ${
                                       isRunning
@@ -769,7 +769,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                                         ? 'bg-emerald-500'
                                         : isFailed
                                         ? 'bg-red-500'
-                                        : 'bg-[#52525b]'
+                                        : 'bg-text-muted/40'
                                     }`}
                                     style={{ width: `${displayPct}%` }}
                                   />
@@ -780,17 +780,17 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                         </td>
 
                         {/* Current Stage */}
-                        <td className="py-2.5 px-3 font-mono text-[#a1a1aa] text-[11px] truncate max-w-[140px]">
+                        <td className="py-2.5 px-3 font-mono text-text-secondary text-[11px] truncate max-w-[140px]">
                           {job.current_stage || '—'}
                         </td>
 
                         {/* Duration */}
-                        <td className="py-2.5 px-3 font-mono text-[#a1a1aa] text-[11px] whitespace-nowrap">
+                        <td className="py-2.5 px-3 font-mono text-text-secondary text-[11px] whitespace-nowrap">
                           {durationText}
                         </td>
 
                         {/* Created At */}
-                        <td className="py-2.5 px-3 font-mono text-[#71717a] text-[11px] whitespace-nowrap">
+                        <td className="py-2.5 px-3 font-mono text-text-muted text-[11px] whitespace-nowrap">
                           {formatTimeOnly(job.created_at)}
                         </td>
 
@@ -803,7 +803,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                               variant="ghost"
                               onClick={() => void handleOpenDetails(job)}
                               title="Inspect Details & Logs"
-                              className="p-1.5 h-auto text-xs text-[#a1a1aa] hover:text-white"
+                              className="p-1.5 h-auto text-xs text-text-secondary hover:text-text-primary"
                             >
                               <FileText className="w-3.5 h-3.5" />
                             </Button>
@@ -830,7 +830,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                                 onClick={() => void handleRetry(job.id, true)}
                                 disabled={actionPendingId === job.id}
                                 title="Retry Process (Creates new attempt linked to this run)"
-                                className="p-1.5 h-auto text-xs text-[#a1a1aa] hover:text-white"
+                                className="p-1.5 h-auto text-xs text-text-secondary hover:text-text-primary"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
                               </Button>
@@ -844,7 +844,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                                 onClick={() => void handleDeleteRecord(job.id)}
                                 disabled={actionPendingId === job.id}
                                 title="Delete Process Record (Does not delete source video or media)"
-                                className="p-1.5 h-auto text-xs text-[#71717a] hover:text-red-400"
+                                className="p-1.5 h-auto text-xs text-text-muted hover:text-red-400"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </Button>
@@ -864,15 +864,15 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
       {/* Process Details & Logs Drawer */}
       {selectedJobId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-3xl bg-[#19191b] border border-[#27272a] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+          <div className="w-full max-w-3xl bg-surface border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
             {/* Drawer Header */}
-            <div className="p-4 border-b border-[#27272a] flex items-center justify-between bg-[#232325]">
+            <div className="p-4 border-b border-border flex items-center justify-between bg-surface-hover">
               <div>
-                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
                   <Activity className="w-4 h-4 text-indigo-400" />
                   <span>Process Details & Execution Trace</span>
                 </h3>
-                <div className="flex items-center gap-2 mt-0.5 font-mono text-xs text-[#a1a1aa]">
+                <div className="flex items-center gap-2 mt-0.5 font-mono text-xs text-text-secondary">
                   <span>ID: {selectedJobId}</span>
                   {selectedJob?.parent_job_id && (
                     <span className="text-indigo-400">
@@ -883,7 +883,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
               </div>
               <button
                 onClick={() => setSelectedJobId(null)}
-                className="p-1.5 text-[#a1a1aa] hover:text-white rounded-lg transition"
+                className="p-1.5 text-text-secondary hover:text-text-primary rounded-lg transition"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -892,25 +892,25 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             {/* Drawer Body */}
             <div className="p-4 overflow-y-auto flex-1 space-y-4 text-xs font-mono">
               {logsLoading ? (
-                <div className="py-12 text-center text-[#a1a1aa] flex items-center justify-center gap-2">
+                <div className="py-12 text-center text-text-secondary flex items-center justify-center gap-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-indigo-400" />
                   <span>Loading process execution logs...</span>
                 </div>
               ) : (
                 <>
                   {/* Metadata Grid */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 bg-[#232325] rounded-xl border border-[#27272a]">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 bg-surface-hover rounded-xl border border-border">
                     <div>
-                      <span className="text-[#71717a] block text-[10px] uppercase font-sans font-semibold">
+                      <span className="text-text-muted block text-[10px] uppercase font-sans font-semibold">
                         Task Type
                       </span>
-                      <span className="text-white font-medium capitalize mt-0.5 block truncate">
+                      <span className="text-text-primary font-medium capitalize mt-0.5 block truncate">
                         {(selectedJob?.job_type || jobLogs?.job_type || '—').replace(/_/g, ' ')}
                       </span>
                     </div>
 
                     <div>
-                      <span className="text-[#71717a] block text-[10px] uppercase font-sans font-semibold">
+                      <span className="text-text-muted block text-[10px] uppercase font-sans font-semibold">
                         Status
                       </span>
                       <div className="mt-0.5">
@@ -931,10 +931,10 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                     </div>
 
                     <div>
-                      <span className="text-[#71717a] block text-[10px] uppercase font-sans font-semibold">
+                      <span className="text-text-muted block text-[10px] uppercase font-sans font-semibold">
                         Progress
                       </span>
-                      <span className="text-white font-medium mt-0.5 block">
+                      <span className="text-text-primary font-medium mt-0.5 block">
                         {(selectedJob?.status || jobLogs?.status) === 'completed'
                           ? '100%'
                           : `${Math.round(selectedJob?.progress_pct ?? jobLogs?.progress_percent ?? 0)}%`}
@@ -942,40 +942,40 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                     </div>
 
                     <div>
-                      <span className="text-[#71717a] block text-[10px] uppercase font-sans font-semibold">
+                      <span className="text-text-muted block text-[10px] uppercase font-sans font-semibold">
                         Stage
                       </span>
-                      <span className="text-white font-medium mt-0.5 block truncate">
+                      <span className="text-text-primary font-medium mt-0.5 block truncate">
                         {selectedJob?.current_stage || jobLogs?.current_stage || '—'}
                       </span>
                     </div>
                   </div>
 
                   {/* Video & Timestamps Card */}
-                  <div className="p-3 bg-[#141415] rounded-xl border border-[#27272a] space-y-2 text-[11px]">
+                  <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-2 text-[11px]">
                     {selectedJob?.video_title && (
-                      <div className="flex items-center justify-between pb-1.5 border-b border-[#27272a]">
-                        <span className="text-[#71717a] font-sans font-medium">Video Title:</span>
-                        <span className="text-white font-sans font-medium">{selectedJob.video_title}</span>
+                      <div className="flex items-center justify-between pb-1.5 border-b border-border">
+                        <span className="text-text-muted font-sans font-medium">Video Title:</span>
+                        <span className="text-text-primary font-sans font-medium">{selectedJob.video_title}</span>
                       </div>
                     )}
                     {selectedJob?.media_asset_id && (
-                      <div className="flex items-center justify-between pb-1.5 border-b border-[#27272a]">
-                        <span className="text-[#71717a] font-sans font-medium">Media Asset ID:</span>
-                        <span className="text-[#a1a1aa] font-mono">{selectedJob.media_asset_id}</span>
+                      <div className="flex items-center justify-between pb-1.5 border-b border-border">
+                        <span className="text-text-muted font-sans font-medium">Media Asset ID:</span>
+                        <span className="text-text-secondary font-mono">{selectedJob.media_asset_id}</span>
                       </div>
                     )}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 font-mono text-[10px] text-[#a1a1aa]">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 font-mono text-[10px] text-text-secondary">
                       <div>
-                        <span className="text-[#71717a] block">Created:</span>
+                        <span className="text-text-muted block">Created:</span>
                         <span>{selectedJob?.created_at || '—'}</span>
                       </div>
                       <div>
-                        <span className="text-[#71717a] block">Started:</span>
+                        <span className="text-text-muted block">Started:</span>
                         <span>{selectedJob?.started_at || '—'}</span>
                       </div>
                       <div>
-                        <span className="text-[#71717a] block">Completed:</span>
+                        <span className="text-text-muted block">Completed:</span>
                         <span>{selectedJob?.completed_at || '—'}</span>
                       </div>
                     </div>
@@ -984,7 +984,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                   {/* Error Details if any */}
                   {(selectedJob?.error_message || jobLogs?.error_message) && (
                     <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs font-sans">
-                      <span className="font-bold block text-[10px] uppercase tracking-wider text-red-300">
+                      <span className="font-bold block text-[10px] text-red-300">
                         Error Information:
                       </span>
                       <p className="mt-1 font-mono text-[11px] leading-relaxed">
@@ -996,10 +996,10 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                   {/* Result Metadata / Outputs if any */}
                   {selectedJob?.result_metadata && Object.keys(selectedJob.result_metadata).length > 0 && (
                     <div className="space-y-1">
-                      <span className="text-[#71717a] block text-[10px] uppercase font-sans font-semibold">
+                      <span className="text-text-muted block text-[10px] uppercase font-sans font-semibold">
                         Result Outputs & Metadata:
                       </span>
-                      <pre className="p-3 bg-[#141415] border border-[#27272a] rounded-xl text-[11px] text-[#a1a1aa] overflow-x-auto">
+                      <pre className="p-3 bg-canvas-subtle border border-border rounded-xl text-[11px] text-text-secondary overflow-x-auto">
                         {JSON.stringify(selectedJob.result_metadata, null, 2)}
                       </pre>
                     </div>
@@ -1007,19 +1007,19 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
 
                   {/* Log Trace Viewer */}
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[10px] font-sans text-[#71717a]">
+                    <div className="flex items-center justify-between text-[10px] font-sans text-text-muted">
                       <span className="uppercase font-semibold">Execution Log Trace:</span>
                       <span>{jobLogs?.logs?.length || 0} entries</span>
                     </div>
-                    <div className="p-3 bg-[#141415] border border-[#27272a] rounded-xl space-y-1 max-h-56 overflow-y-auto text-[11px]">
+                    <div className="p-3 bg-canvas-subtle border border-border rounded-xl space-y-1 max-h-56 overflow-y-auto text-[11px]">
                       {jobLogs?.logs && jobLogs.logs.length > 0 ? (
                         jobLogs.logs.map((logLine, idx) => (
-                          <div key={idx} className="text-[#a1a1aa] leading-relaxed font-mono">
+                          <div key={idx} className="text-text-secondary leading-relaxed font-mono">
                             {logLine}
                           </div>
                         ))
                       ) : (
-                        <div className="py-4 text-center text-[#71717a]">No log lines recorded.</div>
+                        <div className="py-4 text-center text-text-muted">No log lines recorded.</div>
                       )}
                     </div>
                   </div>
@@ -1028,7 +1028,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             </div>
 
             {/* Drawer Footer Controls */}
-            <div className="p-3 border-t border-[#27272a] flex items-center justify-between bg-[#232325]">
+            <div className="p-3 border-t border-border flex items-center justify-between bg-surface-hover">
               <div className="flex items-center gap-2">
                 {selectedJob && (selectedJob.status === 'running' || selectedJob.status === 'queued') && (
                   <Button
@@ -1060,7 +1060,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                     variant="ghost"
                     onClick={() => void handleDeleteRecord(selectedJob.id)}
                     disabled={actionPendingId === selectedJob.id}
-                    className="text-[#71717a] hover:text-red-400"
+                    className="text-text-muted hover:text-red-400"
                     leftIcon={<Trash2 className="w-3.5 h-3.5" />}
                   >
                     Delete Record

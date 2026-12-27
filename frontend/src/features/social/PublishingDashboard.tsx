@@ -249,9 +249,9 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
   };
 
   const renderIcon = (platform: string) => {
-    if (platform === 'youtube') return <Youtube className="w-4 h-4 text-red-400" />;
-    if (platform === 'instagram') return <Instagram className="w-4 h-4 text-pink-400" />;
-    return <Facebook className="w-4 h-4 text-blue-400" />;
+    if (platform === 'youtube') return <Youtube className="w-4 h-4 text-red-600 dark:text-red-400" />;
+    if (platform === 'instagram') return <Instagram className="w-4 h-4 text-pink-600 dark:text-pink-400" />;
+    return <Facebook className="w-4 h-4 text-blue-600 dark:text-blue-400" />;
   };
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
@@ -259,20 +259,20 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
   return (
     <div
       data-testid="publishing-dashboard"
-      className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-4"
+      className="p-4 sm:p-5 rounded-xl bg-surface border border-border space-y-4 shadow-xs"
     >
       {/* Navigation & Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex items-center gap-2">
           {request && (
-            <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800">
+            <div className="flex rounded-lg bg-canvas-subtle p-0.5 border border-border">
               <button
                 type="button"
                 onClick={() => setActiveTab('active')}
-                className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                   activeTab === 'active'
-                    ? 'bg-indigo-600 text-white shadow'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
                 Active Request
@@ -280,10 +280,10 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('history')}
-                className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                   activeTab === 'history'
-                    ? 'bg-indigo-600 text-white shadow'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
                 All Publishing History
@@ -293,11 +293,11 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
 
           {!request && (
             <div>
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <History className="w-4 h-4 text-indigo-400" />
-                Publishing History & Publication Management
+              <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+                <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                Publishing History &amp; Publication Management
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-text-secondary">
                 Audit publishing records, verify remote statuses, inspect failures, and safely retry jobs.
               </p>
             </div>
@@ -345,15 +345,15 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
       </div>
 
       {actionSuccess && (
-        <div className="p-2.5 rounded-lg bg-emerald-950/60 border border-emerald-800/50 text-emerald-200 text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-200 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{actionSuccess}</span>
         </div>
       )}
 
       {actionError && (
-        <div className="p-2.5 rounded-lg bg-red-950/60 border border-red-800/50 text-red-200 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+        <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-200 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
           <span>{actionError}</span>
         </div>
       )}
@@ -365,13 +365,13 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h4 className="text-xs font-bold text-white flex items-center gap-2">
+              <h4 className="text-xs font-semibold text-text-primary flex items-center gap-2">
                 Multi-Destination Publishing Progress
                 <Badge variant={statusBadgeVariant(request.overall_status)} className="text-[10px] font-mono">
                   {request.overall_status}
                 </Badge>
               </h4>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-text-secondary">
                 Request {request.id} • Confirmed {new Date(request.confirmed_at).toLocaleString()}
               </p>
             </div>
@@ -381,25 +381,25 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
             {request.jobs.map((job: PublishJobResponse) => (
               <div
                 key={job.id}
-                className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-2.5 text-xs"
+                className="p-3 rounded-xl bg-canvas-subtle border border-border space-y-2.5 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {renderIcon(job.platform)}
-                    <span className="font-semibold text-white">
+                    <span className="font-semibold text-text-primary">
                       {job.user_label || job.account_name || job.account_id}
                     </span>
-                    <span className="text-[10px] text-slate-400 capitalize">({job.platform})</span>
+                    <span className="text-[10px] text-text-secondary capitalize">({job.platform})</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-slate-500 font-mono">
+                    <span className="text-[10px] text-text-muted font-mono">
                       Stage: {job.current_stage}
                     </span>
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={() => setInspectingPublicationId(job.id)}
-                      className="h-6 px-2 text-[10px] text-slate-400 hover:text-white"
+                      className="h-6 px-2 text-[10px]"
                     >
                       Inspect
                     </Button>
@@ -408,7 +408,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                       size="sm"
                       disabled={busyJobId === job.id}
                       onClick={() => void handleSyncJob(job.id)}
-                      className="h-6 px-2 text-[10px] text-indigo-400 hover:text-indigo-300"
+                      className="h-6 px-2 text-[10px] text-indigo-600 dark:text-indigo-400"
                       leftIcon={busyJobId === job.id ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Radio className="w-2.5 h-2.5" />}
                     >
                       Sync
@@ -417,9 +417,9 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                 </div>
 
                 {/* 4-Dimensional Status Matrix */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2 rounded-md bg-slate-950/80 border border-slate-800/80 text-[11px]">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-lg bg-surface border border-border text-[11px]">
                   <div>
-                    <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                    <span className="text-[10px] text-text-muted flex items-center gap-1">
                       <Upload className="w-2.5 h-2.5" /> Upload Job
                     </span>
                     <Badge variant={statusBadgeVariant(job.status)} className="mt-0.5 text-[10px] font-mono">
@@ -427,7 +427,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                     </Badge>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                    <span className="text-[10px] text-text-muted flex items-center gap-1">
                       <Server className="w-2.5 h-2.5" /> Remote Processing
                     </span>
                     <Badge
@@ -438,7 +438,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                     </Badge>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                    <span className="text-[10px] text-text-muted flex items-center gap-1">
                       <Radio className="w-2.5 h-2.5" /> Remote Publication
                     </span>
                     <Badge
@@ -449,7 +449,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                     </Badge>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                    <span className="text-[10px] text-text-muted flex items-center gap-1">
                       <Eye className="w-2.5 h-2.5" /> Visibility
                     </span>
                     <Badge
@@ -466,13 +466,13 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                   job.visibility_status !== 'unknown' &&
                   job.privacy_status &&
                   job.visibility_status !== job.privacy_status && (
-                    <div className="p-2 rounded bg-amber-950/60 border border-amber-700/60 text-amber-200 text-[11px] flex items-start gap-2">
-                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px] flex items-start gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                       <div>
                         <p className="font-semibold">
                           Privacy mismatch detected: requested &quot;{job.privacy_status}&quot;, but YouTube reports &quot;{job.visibility_status}&quot;.
                         </p>
-                        <p className="text-[10px] text-amber-300/90 mt-0.5">
+                        <p className="text-[10px] text-amber-700 dark:text-amber-300/90 mt-0.5">
                           Unverified Google Cloud Testing apps restrict uploads to private, or the remote video was changed in YouTube Studio. Verify visibility in YouTube Studio before sharing.
                         </p>
                       </div>
@@ -516,7 +516,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                 {job.last_synced_at && (
                   <div
                     data-testid="last-synced-at"
-                    className="text-[10px] text-slate-500 flex items-center gap-1 font-mono"
+                    className="text-[10px] text-text-muted flex items-center gap-1 font-mono"
                   >
                     <Clock className="w-2.5 h-2.5" />
                     Last verified with {formatPlatformName(job.platform)}: {new Date(job.last_synced_at).toLocaleTimeString()}
@@ -525,13 +525,13 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
 
                 {job.upload_progress_pct !== null && job.upload_progress_pct !== undefined && job.status === 'uploading' && (
                   <div className="space-y-1">
-                    <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div className="w-full h-1.5 bg-surface-hover rounded-full overflow-hidden">
                       <div
                         className="h-full bg-indigo-500 transition-all"
                         style={{ width: `${Math.min(100, Math.max(0, job.upload_progress_pct))}%` }}
                       />
                     </div>
-                    <div className="text-[10px] text-slate-400 font-mono">
+                    <div className="text-[10px] text-text-secondary font-mono">
                       {job.upload_progress_pct.toFixed(1)}% ({job.upload_bytes_sent} / {job.upload_total_bytes} bytes)
                     </div>
                   </div>
@@ -641,13 +641,13 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
           {/* Controls: Search & Filters */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-text-secondary absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Search video title, account, ID, or link..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500"
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-indigo-500"
               />
             </div>
 
@@ -659,7 +659,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                   setPlatformFilter(e.target.value);
                   setPage(0);
                 }}
-                className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white focus:outline-hidden focus:border-indigo-500"
+                className="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary focus:outline-none focus:border-indigo-500"
               >
                 <option value="all">All Platforms</option>
                 <option value="youtube">YouTube</option>
@@ -676,7 +676,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                   setStatusFilter(e.target.value);
                   setPage(0);
                 }}
-                className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white focus:outline-hidden focus:border-indigo-500"
+                className="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary focus:outline-none focus:border-indigo-500"
               >
                 <option value="all">All Statuses</option>
                 <option value="published">Published</option>
@@ -693,13 +693,13 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
           {loadingHistory ? (
             <div className="py-12 text-center space-y-2">
               <Loader2 className="w-6 h-6 animate-spin mx-auto text-indigo-400" />
-              <p className="text-xs text-slate-400">Loading publication history...</p>
+              <p className="text-xs text-text-secondary">Loading publication history...</p>
             </div>
           ) : historyItems.length === 0 ? (
-            <div className="p-8 text-center rounded-xl bg-slate-900/60 border border-slate-800/80 space-y-2">
+            <div className="p-8 text-center rounded-xl bg-surface border border-border space-y-2">
               <History className="w-8 h-8 mx-auto text-slate-600" />
-              <h4 className="text-xs font-bold text-white">No Publication Records Found</h4>
-              <p className="text-[11px] text-slate-400">
+              <h4 className="text-xs font-semibold text-text-primary">No Publication Records Found</h4>
+              <p className="text-[11px] text-text-secondary">
                 {debouncedSearch || platformFilter !== 'all' || statusFilter !== 'all'
                   ? 'No publishing activities matched your filter criteria.'
                   : 'You have not initiated any publishing attempts yet.'}
@@ -711,13 +711,13 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                 <div
                   key={item.id}
                   data-testid="history-item-row"
-                  className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-2.5 text-xs transition hover:border-slate-700"
+                  className="p-3.5 rounded-lg bg-surface border border-border space-y-2.5 text-xs transition hover:border-border"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       {renderIcon(item.platform)}
                       <div>
-                        <div className="font-semibold text-white flex items-center gap-2 flex-wrap">
+                        <div className="font-semibold text-text-primary flex items-center gap-2 flex-wrap">
                           <span>{item.export_title || item.export_filename || 'Untitled Short'}</span>
                           {item.is_intentional_reupload && (
                             <Badge variant="warning" className="text-[9px]">
@@ -725,7 +725,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                             </Badge>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5">
+                        <div className="text-[10px] text-text-secondary flex items-center gap-2 mt-0.5">
                           <span className="capitalize">{item.platform}</span>
                           <span>•</span>
                           <span>{item.user_label || item.account_name || 'Direct Channel'}</span>
@@ -772,15 +772,15 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                   </div>
 
                   {/* 4D Status Pills */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2 rounded-md bg-slate-950/80 border border-slate-800/80 text-[11px]">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2 rounded-md bg-canvas-subtle border border-border text-[11px]">
                     <div>
-                      <span className="text-[10px] text-slate-500">Upload Status:</span>
+                      <span className="text-[10px] text-text-muted">Upload Status:</span>
                       <Badge variant={statusBadgeVariant(item.status)} className="mt-0.5 text-[10px] font-mono">
                         {item.status}
                       </Badge>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-500">Remote Processing:</span>
+                      <span className="text-[10px] text-text-muted">Remote Processing:</span>
                       <Badge
                         variant={statusBadgeVariant(item.remote_processing_status)}
                         className="mt-0.5 text-[10px] font-mono"
@@ -789,7 +789,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                       </Badge>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-500">Remote Publication:</span>
+                      <span className="text-[10px] text-text-muted">Remote Publication:</span>
                       <Badge
                         variant={statusBadgeVariant(item.remote_publication_status)}
                         className="mt-0.5 text-[10px] font-mono"
@@ -798,7 +798,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                       </Badge>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-500">Visibility:</span>
+                      <span className="text-[10px] text-text-muted">Visibility:</span>
                       <Badge
                         variant={visibilityBadgeVariant(item.visibility_status)}
                         className="mt-0.5 text-[10px] font-mono capitalize"
@@ -838,7 +838,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
               ))}
 
               {/* Pagination Controls */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs text-slate-400">
+              <div className="flex items-center justify-between pt-2 border-t border-border text-xs text-text-secondary">
                 <span>
                   Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, totalCount)} of {totalCount} records
                 </span>
@@ -853,7 +853,7 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
                   >
                     Previous
                   </Button>
-                  <span className="text-xs font-mono text-slate-300">
+                  <span className="text-xs font-mono text-text-secondary">
                     Page {page + 1} of {Math.max(1, totalPages)}
                   </span>
                   <Button

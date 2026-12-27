@@ -82,14 +82,19 @@ export const Avatar3DPreviewStage: React.FC<Avatar3DPreviewStageProps> = ({
     halo.position.set(0, 0.42, -0.55);
     root.add(halo);
 
-    // Torso & collar
+    // Smooth rounded shoulders + torso + collar
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.58, 1.05, 24), jacketMat);
     torso.position.set(0, -0.45, 0);
     root.add(torso);
 
-    const collar = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.45, 16), shirtMat);
+    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.48, 24, 16), jacketMat);
+    shoulders.position.set(0, -0.02, 0);
+    shoulders.scale.set(1.06, 0.34, 0.62);
+    root.add(shoulders);
+
+    const collar = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 16), shirtMat);
     collar.rotation.x = Math.PI;
-    collar.position.set(0, -0.08, 0.28);
+    collar.position.set(0, 0.02, 0.24);
     root.add(collar);
 
     // Articulated left & right arms + hands
@@ -131,17 +136,18 @@ export const Avatar3DPreviewStage: React.FC<Avatar3DPreviewStageProps> = ({
     head.scale.set(0.92, 1.08, 0.94);
     headGroup.add(head);
 
-    // Hair cap + back volume for female presets
+    // Hair cap positioned above the forehead/eyebrows + back volume for female presets
     const hairCrown = new THREE.Mesh(
-      new THREE.SphereGeometry(0.44, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      new THREE.SphereGeometry(0.435, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.42),
       hairMat
     );
-    hairCrown.position.set(0, 0.06, -0.02);
-    hairCrown.scale.set(0.96, 1.06, 0.98);
+    hairCrown.position.set(0, 0.11, -0.05);
+    hairCrown.rotation.x = -0.28;
+    hairCrown.scale.set(0.95, 1.05, 0.99);
     headGroup.add(hairCrown);
     if (preset.gender === 'female') {
-      const hairBack = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.32, 12, 18), hairMat);
-      hairBack.position.set(0, -0.10, -0.18);
+      const hairBack = new THREE.Mesh(new THREE.CapsuleGeometry(0.35, 0.34, 12, 18), hairMat);
+      hairBack.position.set(0, -0.08, -0.20);
       headGroup.add(hairBack);
     }
 

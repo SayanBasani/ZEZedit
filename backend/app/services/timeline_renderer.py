@@ -426,7 +426,15 @@ class TimelineRenderer:
                         pass
                 raise ProcessingError(last_error or "Timeline output video was not generated or is empty.")
 
-            # Validate output video
+            # Validate output video (abort cleanly if job was already failed/cancelled externally)
+            cur_job = self.jobs.get_job(job_id)
+            if cur_job.status in ("failed", "cancelled", "completed"):
+                logger.warning(
+                    "Timeline render job %s reached validating_output while already in terminal state '%s'; aborting.",
+                    job_id,
+                    cur_job.status,
+                )
+                return
             self.jobs.transition_job_state(job_id, "running", progress_pct=95.0, stage="validating_output")
             val_result = self.validator.validate_export(
                 file_path=temp_out,
@@ -696,7 +704,16 @@ class TimelineRenderer:
 
         except Exception as exc:
             logger.error("Timeline render job %s failed: %s", job_id, exc)
-            self.jobs.transition_job_state(job_id, "failed", error_message=str(exc))
+            try:
+                cur_job = self.jobs.get_job(job_id)
+                if cur_job.status not in ("failed", "cancelled", "completed"):
+                    self.jobs.transition_job_state(job_id, "failed", error_message=str(exc))
+            except Exception as inner_exc:
+                logger.warning(
+                    "Could not mark timeline render job %s as failed: %s",
+                    job_id,
+                    inner_exc,
+                )
         finally:
             import shutil
             if job_temp_dir.exists():
@@ -1320,6 +1337,20 @@ class TimelineRenderer:
             transition_clip_ids = {
                 cl.id for chain_info in video_chains_rendered if chain_info.get("has_transitions") for cl in chain_info["clips"]
             }
+            transition_linked_ids = {
+                cl.linked_clip_id
+                for chain_info in video_chains_rendered
+                if chain_info.get("has_transitions")
+                for cl in chain_info["clips"]
+                if getattr(cl, "linked_clip_id", None)
+            }
+            transition_source_windows = {
+                (cl.source_media_id, round(float(cl.source_in), 1))
+                for chain_info in video_chains_rendered
+                if chain_info.get("has_transitions")
+                for cl in chain_info["clips"]
+                if cl.source_media_id
+            }
 
             # 1. Process transition chain audio streams with acrossfade
             audio_chain_counter = 0
@@ -1404,8 +1435,17 @@ class TimelineRenderer:
 
             # 2. Process non-transitioned audio clips (BGM, sound effects, independent audio tracks, untransitioned video)
             for idx, cl in enumerate(audio_clips):
-                if cl.id in transition_clip_ids:
+                if cl.id in transition_clip_ids or cl.id in transition_linked_ids:
                     continue  # Already handled in acrossfade chain above
+                tr_chk = track_map.get(cl.track_id)
+                tr_sub = getattr(tr_chk, "track_subtype", None) if tr_chk else None
+                tr_sub_val = getattr(tr_sub, "value", tr_sub)
+                if (
+                    tr_sub_val == "source_audio"
+                    and cl.source_media_id
+                    and (cl.source_media_id, round(float(cl.source_in), 1)) in transition_source_windows
+                ):
+                    continue  # Source audio already included via video transition acrossfade chain
 
                 if not cl.source_media_id or cl.source_media_id not in input_index_map:
                     continue
@@ -1556,11 +1596,20 @@ class TimelineRenderer:
 
         filtergraph = ";".join(filter_chains)
 
-        cmd.extend([
-            "-filter_complex", filtergraph,
-            "-map", "[v_final]",
-            "-map", "[a_final]",
-        ])
+        if len(filtergraph) > 6000:
+            fc_script_path = Path(output_path).parent / f".fc_{uuid.uuid4().hex[:10]}.txt"
+            fc_script_path.write_text(filtergraph, encoding="utf-8")
+            cmd.extend([
+                "-/filter_complex", str(fc_script_path),
+                "-map", "[v_final]",
+                "-map", "[a_final]",
+            ])
+        else:
+            cmd.extend([
+                "-filter_complex", filtergraph,
+                "-map", "[v_final]",
+                "-map", "[a_final]",
+            ])
 
         if resolved_encoder:
             cmd.extend(resolved_encoder.output_args)

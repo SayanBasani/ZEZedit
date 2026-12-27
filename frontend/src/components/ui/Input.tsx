@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search } from 'lucide-react';
+import { ChevronDown, Search } from 'lucide-react';
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -31,7 +31,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             ref={ref}
             className={`w-full bg-canvas-subtle border ${
               error ? 'border-red-500 focus:ring-red-500' : 'border-border focus:border-brand'
-            } rounded-lg text-xs text-text-primary placeholder:text-text-muted px-3 py-2 transition focus:outline-none focus:ring-1 ${
+            } rounded-lg text-xs text-text-primary placeholder:text-text-muted px-3 py-2 transition-colors focus:outline-none focus:ring-1 ${
               leftIcon ? 'pl-9' : ''
             } ${rightIcon ? 'pr-9' : ''} ${className}`}
             {...props}
@@ -98,16 +98,19 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             {label}
           </label>
         )}
-        <select
-          id={selectId}
-          ref={ref}
-          className={`w-full bg-surface border ${
-            error ? 'border-red-500 focus:ring-red-500' : 'border-border focus:border-brand'
-          } rounded-lg text-xs text-text-primary px-3 py-2 transition focus:outline-none focus:ring-1 appearance-none cursor-pointer ${className}`}
-          {...props}
-        >
-          {children}
-        </select>
+        <div className="relative flex items-center">
+          <select
+            id={selectId}
+            ref={ref}
+            className={`w-full bg-surface border ${
+              error ? 'border-red-500 focus:ring-red-500' : 'border-border focus:border-brand'
+            } rounded-lg text-xs text-text-primary pl-3 pr-8 py-2 transition-colors focus:outline-none focus:ring-1 appearance-none cursor-pointer ${className}`}
+            {...props}
+          >
+            {children}
+          </select>
+          <ChevronDown className="w-3.5 h-3.5 text-text-muted pointer-events-none absolute right-2.5" />
+        </div>
         {error && <p className="text-[11px] text-red-500 font-medium">{error}</p>}
         {!error && helperText && <p className="text-[11px] text-text-muted">{helperText}</p>}
       </div>

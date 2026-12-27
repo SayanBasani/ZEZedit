@@ -16,7 +16,8 @@
     --color-text-muted: #737373;
   }
 
-  .dark {
+  .dark,
+  [data-theme='dark'] {
     --color-canvas: #0c0d10;
     --color-canvas-subtle: #08090c;
     --color-surface: #14161c;
@@ -29,6 +30,58 @@
     --color-text-muted: #94a3b8;
   }
 
+  [data-theme='oled'] {
+    --color-canvas: #000000;
+    --color-canvas-subtle: #000000;
+    --color-surface: #070709;
+    --color-surface-hover: #101014;
+    --color-surface-active: #18181f;
+    --color-border: #22222b;
+    --color-border-focus: #6366f1;
+    --color-text-primary: #f4f4f5;
+    --color-text-secondary: #b4b4c0;
+    --color-text-muted: #7c7c8a;
+  }
+
+  [data-theme='midnight'] {
+    --color-canvas: #080d1a;
+    --color-canvas-subtle: #050912;
+    --color-surface: #0f172a;
+    --color-surface-hover: #17233b;
+    --color-surface-active: #20304f;
+    --color-border: #26354d;
+    --color-border-focus: #6366f1;
+    --color-text-primary: #f1f5f9;
+    --color-text-secondary: #cbd5e1;
+    --color-text-muted: #8ea0ba;
+  }
+
+  [data-theme='charcoal'] {
+    --color-canvas: #141312;
+    --color-canvas-subtle: #0e0d0c;
+    --color-surface: #1d1b19;
+    --color-surface-hover: #272421;
+    --color-surface-active: #332f2b;
+    --color-border: #38332e;
+    --color-border-focus: #818cf8;
+    --color-text-primary: #f5f2ed;
+    --color-text-secondary: #d4cdc3;
+    --color-text-muted: #9c9387;
+  }
+
+  [data-theme='forest'] {
+    --color-canvas: #08110e;
+    --color-canvas-subtle: #050b09;
+    --color-surface: #0f1b17;
+    --color-surface-hover: #172822;
+    --color-surface-active: #20362e;
+    --color-border: #233c33;
+    --color-border-focus: #34d399;
+    --color-text-primary: #ecfdf5;
+    --color-text-secondary: #b7d7c8;
+    --color-text-muted: #7da393;
+  }
+
   html,
   body,
   #root {
@@ -38,6 +91,7 @@
     overflow: hidden;
     background-color: var(--color-canvas);
     color: var(--color-text-primary);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 
   /* Custom subtle scrollbar */
@@ -49,19 +103,32 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: var(--color-surface-hover);
+    background: var(--color-border);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
     background: var(--color-text-muted);
   }
 
-  /* Optimized Dark Mode Form Controls & Dropdowns */
+  /* Optimized Form Controls & Dropdowns (Light & Dark) */
+  select,
+  option,
+  input,
+  textarea {
+    color-scheme: light;
+  }
+
   .dark select,
   .dark option,
   .dark input,
   .dark textarea {
     color-scheme: dark;
+  }
+
+  select option {
+    background-color: #ffffff;
+    color: #171717;
+    padding: 6px 10px;
   }
 
   .dark select {
@@ -76,16 +143,16 @@
   }
 
   .dark select option {
-    background-color: #19191b;
-    color: #ededed;
+    background-color: #14161c;
+    color: #f8fafc;
     padding: 6px 10px;
   }
 
   .dark select option:hover,
   .dark select option:focus,
   .dark select option:checked {
-    background-color: #232325;
-    color: #818cf8;
+    background-color: #1c1f28;
+    color: #a5b4fc;
   }
 
   button:focus-visible,

@@ -135,7 +135,7 @@ export const SetupDiagnosticsView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-text-primary flex items-center gap-2">
-            <Wrench className="w-5 h-5 text-indigo-400" />
+            <Wrench className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
             ZEZ Setup &amp; Runtime Diagnostics
           </h1>
           <p className="text-xs text-text-muted mt-0.5">

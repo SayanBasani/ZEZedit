@@ -307,15 +307,15 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
   const selectedCandidate = candidates.find((c) => c.id === selectedCandidateId) || activeCandidates[0];
 
   return (
-    <div className="flex flex-col h-full bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="flex flex-col h-full bg-canvas text-text-primary overflow-hidden">
       {/* Top Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/60 backdrop-blur">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-surface backdrop-blur">
         <div className="flex items-center gap-3">
           {onBack && (
             <Button
               variant="outline"
               onClick={onBack}
-              className="text-xs border-slate-700 text-slate-300 hover:text-white gap-1.5 py-1 px-2.5 mr-1"
+              className="text-xs border-border text-text-secondary hover:text-text-primary gap-1.5 py-1 px-2.5 mr-1"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Back
@@ -331,20 +331,20 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                 P2.6 / Module H
               </Badge>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-text-secondary">
               Human-in-the-loop face & person clustering, appearances, and persistent Character Library.
             </p>
           </div>
         </div>
 
         {/* Studio Tabs */}
-        <div className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-lg border border-slate-700/60">
+        <div className="flex items-center gap-1 bg-surface-hover p-1 rounded-lg border border-border">
           <button
             onClick={() => setActiveTab('review')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
               activeTab === 'review'
                 ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
+                : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             Candidate Review ({activeCandidates.length})
@@ -354,7 +354,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
               activeTab === 'library'
                 ? 'bg-indigo-600 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
+                : 'text-text-secondary hover:text-text-primary'
             }`}
           >
             Character Library ({libraryProfiles.length})
@@ -363,7 +363,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       </div>
 
       {/* Audit & Transparency Disclaimer Banner */}
-      <div className="bg-amber-950/40 border-b border-amber-900/40 px-6 py-2 flex items-center gap-2 text-xs text-amber-300">
+      <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2 flex items-center gap-2 text-xs text-amber-300">
         <Info className="w-4 h-4 flex-shrink-0 text-amber-400" />
         <span>
           <strong>Transparency Notice:</strong> Automated clusters are provisional visual candidate
@@ -374,7 +374,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
 
       {/* Error & Success Toasts */}
       {error && (
-        <div className="mx-6 mt-3 p-3 bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-lg flex items-center justify-between">
+        <div className="mx-6 mt-3 p-3 bg-red-500/10 border border-red-500/30 text-red-200 text-xs rounded-lg flex items-center justify-between">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-red-400" />
             <span>{error}</span>
@@ -385,7 +385,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
         </div>
       )}
       {successMessage && (
-        <div className="mx-6 mt-3 p-3 bg-emerald-950/60 border border-emerald-800 text-emerald-200 text-xs rounded-lg flex items-center justify-between">
+        <div className="mx-6 mt-3 p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs rounded-lg flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Check className="w-4 h-4 text-emerald-400" />
             <span>{successMessage}</span>
@@ -400,19 +400,19 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       {activeTab === 'review' ? (
         <div className="flex-1 flex overflow-hidden">
           {/* Left Column: Extraction Trigger & Candidate Roster */}
-          <div className="w-80 border-r border-slate-800 bg-slate-900/30 flex flex-col">
+          <div className="w-80 border-r border-border bg-surface flex flex-col">
             {/* Extraction Trigger Panel */}
-            <div className="p-4 border-b border-slate-800/80 bg-slate-900/40">
-              <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+            <div className="p-4 border-b border-border bg-surface">
+              <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
                 Extract Characters
               </h3>
               <div className="space-y-3">
                 <div>
-                  <label className="text-[11px] text-slate-400 block mb-1">Target Media</label>
+                  <label className="text-[11px] text-text-secondary block mb-1">Target Media</label>
                   <select
                     value={selectedMediaId}
                     onChange={(e) => setSelectedMediaId(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                    className="w-full bg-surface-hover border border-border rounded px-2.5 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500"
                   >
                     {mediaAssets.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -427,11 +427,11 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
 
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex-1">
-                    <label className="text-[11px] text-slate-400 block mb-1">Sampling Interval</label>
+                    <label className="text-[11px] text-text-secondary block mb-1">Sampling Interval</label>
                     <select
                       value={sampleInterval}
                       onChange={(e) => setSampleInterval(parseFloat(e.target.value))}
-                      className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                      className="w-full bg-surface-hover border border-border rounded px-2 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500"
                     >
                       <option value={0.5}>0.5s (Dense)</option>
                       <option value={1.0}>1.0s (Balanced)</option>
@@ -457,12 +457,12 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 pt-1">
-                  <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer">
+                  <label className="flex items-center gap-1.5 text-[11px] text-text-secondary cursor-pointer">
                     <input
                       type="checkbox"
                       checked={forceRerun}
                       onChange={(e) => setForceRerun(e.target.checked)}
-                      className="rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-0"
+                      className="rounded bg-surface-hover border-border text-indigo-600 focus:ring-0"
                     />
                     Force Re-run (Bypass cache)
                   </label>
@@ -473,12 +473,12 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
             {/* Candidate List */}
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
               <div className="flex items-center justify-between px-1 mb-1">
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">
                   Candidates ({activeCandidates.length})
                 </span>
                 <button
                   onClick={loadCandidates}
-                  className="text-slate-400 hover:text-slate-200 p-1"
+                  className="text-text-secondary hover:text-text-primary p-1"
                   title="Refresh"
                 >
                   <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin text-indigo-400' : ''}`} />
@@ -493,13 +493,13 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                     onClick={() => setSelectedCandidateId(c.id)}
                     className={`p-2.5 rounded-lg border transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-indigo-950/40 border-indigo-500/60 text-slate-100 shadow-sm'
-                        : 'bg-slate-900/50 border-slate-800 hover:border-slate-700 text-slate-300'
+                        ? 'bg-brand-subtle border-indigo-500/60 text-text-primary shadow-sm'
+                        : 'bg-surface border-border hover:border-border text-text-secondary'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       {/* Avatar preview */}
-                      <div className="w-10 h-10 rounded bg-slate-800 flex items-center justify-center overflow-hidden flex-shrink-0 border border-slate-700/60">
+                      <div className="w-10 h-10 rounded bg-surface-hover flex items-center justify-center overflow-hidden flex-shrink-0 border border-border">
                         {c.representative_thumbnail_path ? (
                           <img
                             src={
@@ -514,12 +514,12 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                               e.currentTarget.style.display = 'none';
                               if (e.currentTarget.parentElement) {
                                 e.currentTarget.parentElement.innerHTML =
-                                  '<span class="text-[10px] text-slate-500 font-mono">Thumb</span>';
+                                  '<span class="text-[10px] text-text-muted font-mono">Thumb</span>';
                               }
                             }}
                           />
                         ) : (
-                          <Users className="w-4 h-4 text-slate-600" />
+                          <Users className="w-4 h-4 text-text-muted" />
                         )}
                       </div>
 
@@ -529,16 +529,16 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                           <span
                             className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
                               c.review_status === 'confirmed'
-                                ? 'bg-emerald-950 text-emerald-400 border border-emerald-800/60'
+                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
                                 : c.review_status === 'rejected'
-                                ? 'bg-red-950 text-red-400 border border-red-800/60'
-                                : 'bg-amber-950 text-amber-400 border border-amber-800/60'
+                                ? 'bg-red-500/10 text-red-400 border border-red-500/30'
+                                : 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
                             }`}
                           >
                             {c.review_status}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mt-1 flex-wrap">
+                        <div className="flex items-center gap-1.5 text-[10px] text-text-secondary mt-1 flex-wrap">
                           <span>{c.observation_count} obs</span>
                           <span>•</span>
                           <span>{c.sampled_screen_time_seconds.toFixed(1)}s screen</span>
@@ -558,7 +558,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
               })}
 
               {activeCandidates.length === 0 && (
-                <div className="p-8 text-center text-slate-500 text-xs">
+                <div className="p-8 text-center text-text-muted text-xs">
                   No candidates extracted yet. Select a video and click "Extract".
                 </div>
               )}
@@ -566,18 +566,18 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
           </div>
 
           {/* Right Column: Selected Candidate Inspector & Human Review Controls */}
-          <div className="flex-1 flex flex-col overflow-y-auto bg-slate-950 p-6 space-y-6">
+          <div className="flex-1 flex flex-col overflow-y-auto bg-canvas p-6 space-y-6">
             {selectedCandidate ? (
               <>
                 {/* Candidate Overview Card */}
-                <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 shadow-sm">
+                <div className="bg-surface border border-border rounded-xl p-5 shadow-sm">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-center gap-4">
-                      <div className="w-16 h-16 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-xs text-slate-500 font-mono overflow-hidden">
+                      <div className="w-16 h-16 rounded-xl bg-surface-hover border border-border flex items-center justify-center text-xs text-text-muted font-mono overflow-hidden">
                         {selectedCandidate.representative_thumbnail_path ? (
                           <span>Preview</span>
                         ) : (
-                          <Users className="w-8 h-8 text-slate-600" />
+                          <Users className="w-8 h-8 text-text-muted" />
                         )}
                       </div>
                       <div>
@@ -587,7 +587,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                               type="text"
                               value={newLabelText}
                               onChange={(e) => setNewLabelText(e.target.value)}
-                              className="bg-slate-800 border border-indigo-500 rounded px-2.5 py-1 text-xs text-slate-100 focus:outline-none"
+                              className="bg-surface-hover border border-indigo-500 rounded px-2.5 py-1 text-xs text-text-primary focus:outline-none"
                               placeholder="Enter character name..."
                               autoFocus
                             />
@@ -607,7 +607,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                           </div>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <h2 className="text-base font-bold text-slate-100">
+                            <h2 className="text-base font-bold text-text-primary">
                               {selectedCandidate.label}
                             </h2>
                             <button
@@ -615,7 +615,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                                 setEditingLabelId(selectedCandidate.id);
                                 setNewLabelText(selectedCandidate.label);
                               }}
-                              className="text-slate-400 hover:text-slate-200 p-1"
+                              className="text-text-secondary hover:text-text-primary p-1"
                               title="Rename candidate"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
@@ -623,10 +623,10 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                           </div>
                         )}
 
-                        <div className="flex items-center gap-3 text-xs text-slate-400 mt-1">
-                          <span>Status: <strong className="text-slate-200 capitalize">{selectedCandidate.review_status}</strong></span>
+                        <div className="flex items-center gap-3 text-xs text-text-secondary mt-1">
+                          <span>Status: <strong className="text-text-primary capitalize">{selectedCandidate.review_status}</strong></span>
                           <span>•</span>
-                          <span>Method: <code className="text-slate-300 font-mono text-[11px]">{selectedCandidate.detection_methodology}</code></span>
+                          <span>Method: <code className="text-text-secondary font-mono text-[11px]">{selectedCandidate.detection_methodology}</code></span>
                           <span>•</span>
                           <span>Confidence: <strong>{(selectedCandidate.clustering_confidence * 100).toFixed(0)}%</strong></span>
                         </div>
@@ -654,7 +654,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                         }}
                         disabled={activeCandidates.length < 2}
                         variant="outline"
-                        className="text-xs border-slate-700 text-slate-300 hover:text-white gap-1.5"
+                        className="text-xs border-border text-text-secondary hover:text-text-primary gap-1.5"
                       >
                         <Merge className="w-3.5 h-3.5" />
                         Merge With...
@@ -668,7 +668,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                         }}
                         disabled={selectedCandidate.observation_count < 2}
                         variant="outline"
-                        className="text-xs border-slate-700 text-slate-300 hover:text-white gap-1.5"
+                        className="text-xs border-border text-text-secondary hover:text-text-primary gap-1.5"
                       >
                         <Split className="w-3.5 h-3.5" />
                         Split
@@ -677,7 +677,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                       <Button
                         onClick={() => handleRejectCandidate(selectedCandidate.id)}
                         variant="outline"
-                        className="text-xs border-red-900/60 text-red-400 hover:bg-red-950/40 gap-1.5"
+                        className="text-xs border-red-500/30 text-red-400 hover:bg-red-500/10 gap-1.5"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Reject
@@ -686,29 +686,29 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                   </div>
 
                   {/* Screen Time Metrics Breakdown */}
-                  <div className="grid grid-cols-3 gap-4 mt-5 pt-4 border-t border-slate-800/80">
-                    <div className="bg-slate-950/60 p-3 rounded-lg border border-slate-800">
-                      <div className="text-[11px] text-slate-400">Sampled Frames Screen Time</div>
+                  <div className="grid grid-cols-3 gap-4 mt-5 pt-4 border-t border-border">
+                    <div className="bg-canvas p-3 rounded-lg border border-border">
+                      <div className="text-[11px] text-text-secondary">Sampled Frames Screen Time</div>
                       <div className="text-base font-bold text-indigo-400 mt-0.5">
                         {selectedCandidate.sampled_screen_time_seconds.toFixed(1)}s
                       </div>
-                      <div className="text-[10px] text-slate-500">Based on {selectedCandidate.observation_count} sampled frames</div>
+                      <div className="text-[10px] text-text-muted">Based on {selectedCandidate.observation_count} sampled frames</div>
                     </div>
 
-                    <div className="bg-slate-950/60 p-3 rounded-lg border border-slate-800">
-                      <div className="text-[11px] text-slate-400">Continuous Screen Time (Est.)</div>
+                    <div className="bg-canvas p-3 rounded-lg border border-border">
+                      <div className="text-[11px] text-text-secondary">Continuous Screen Time (Est.)</div>
                       <div className="text-base font-bold text-teal-400 mt-0.5">
                         {selectedCandidate.estimated_screen_time_seconds.toFixed(1)}s
                       </div>
-                      <div className="text-[10px] text-slate-500">Span from first to last observation</div>
+                      <div className="text-[10px] text-text-muted">Span from first to last observation</div>
                     </div>
 
-                    <div className="bg-slate-950/60 p-3 rounded-lg border border-slate-800">
-                      <div className="text-[11px] text-slate-400">Observations Count</div>
+                    <div className="bg-canvas p-3 rounded-lg border border-border">
+                      <div className="text-[11px] text-text-secondary">Observations Count</div>
                       <div className="text-base font-bold text-amber-400 mt-0.5">
                         {selectedCandidate.observation_count}
                       </div>
-                      <div className="text-[10px] text-slate-500">Non-destructive frame evidence</div>
+                      <div className="text-[10px] text-text-muted">Non-destructive frame evidence</div>
                     </div>
                   </div>
                 </div>
@@ -716,11 +716,11 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                 {/* Observation Gallery */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider flex items-center gap-2">
                       <Layers className="w-4 h-4 text-indigo-400" />
                       Observations & Dialogue Evidence ({selectedCandidate.observations.length})
                     </h3>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-text-muted">
                       Detach false positives non-destructively
                     </span>
                   </div>
@@ -729,18 +729,18 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                     {selectedCandidate.observations.map((obs) => (
                       <div
                         key={obs.id}
-                        className="bg-slate-900/60 border border-slate-800 rounded-lg p-3 flex flex-col justify-between space-y-2 group hover:border-slate-700 transition-all"
+                        className="bg-surface border border-border rounded-lg p-3 flex flex-col justify-between space-y-2 group hover:border-border transition-all"
                       >
-                        <div className="relative aspect-video bg-slate-950 rounded border border-slate-800/80 flex items-center justify-center overflow-hidden">
-                          <span className="text-[10px] font-mono text-slate-600">
+                        <div className="relative aspect-video bg-canvas rounded border border-border flex items-center justify-center overflow-hidden">
+                          <span className="text-[10px] font-mono text-text-muted">
                             t={obs.timestamp.toFixed(2)}s
                           </span>
-                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur text-[9px] font-mono text-slate-200">
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur text-[9px] font-mono text-text-primary">
                             {obs.detection_type} ({Math.round(obs.confidence * 100)}%)
                           </span>
                           <button
                             onClick={() => handleDetachObservation(selectedCandidate.id, obs.id)}
-                            className="absolute top-1.5 right-1.5 p-1 rounded bg-red-950/80 text-red-400 hover:text-red-200 hover:bg-red-900/90 transition-all opacity-0 group-hover:opacity-100"
+                            className="absolute top-1.5 right-1.5 p-1 rounded bg-red-500/10 text-red-400 hover:text-red-200 hover:bg-red-900/90 transition-all opacity-0 group-hover:opacity-100"
                             title="Detach observation (retains disk evidence)"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -749,16 +749,16 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
 
                         {/* Associated dialogue snippet */}
                         {obs.unverified_dialogue ? (
-                          <div className="p-2 rounded bg-indigo-950/30 border border-indigo-900/40 text-[10px] text-indigo-300 line-clamp-2">
+                          <div className="p-2 rounded bg-brand-subtle border border-indigo-500/30 text-[10px] text-indigo-300 line-clamp-2">
                             {obs.unverified_dialogue}
                           </div>
                         ) : (
-                          <div className="text-[10px] text-slate-600 italic">
+                          <div className="text-[10px] text-text-muted italic">
                             No temporal dialogue overlap
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between text-[9px] font-mono text-slate-500 pt-1 border-t border-slate-800/60">
+                        <div className="flex items-center justify-between text-[9px] font-mono text-text-muted pt-1 border-t border-border">
                           <span>Box: {obs.bounding_box.width}x{obs.bounding_box.height}</span>
                           <span>t={obs.timestamp.toFixed(1)}s</span>
                         </div>
@@ -766,7 +766,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                     ))}
 
                     {selectedCandidate.observations.length === 0 && (
-                      <div className="col-span-full p-8 text-center text-slate-500 text-xs bg-slate-900/20 rounded-lg border border-dashed border-slate-800">
+                      <div className="col-span-full p-8 text-center text-text-muted text-xs bg-surface rounded-lg border border-dashed border-border">
                         No active observations for this candidate.
                       </div>
                     )}
@@ -774,8 +774,8 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                 </div>
               </>
             ) : (
-              <div className="flex-1 flex flex-col items-center justify-center text-slate-500 text-xs">
-                <Users className="w-12 h-12 text-slate-700 mb-3" />
+              <div className="flex-1 flex flex-col items-center justify-center text-text-muted text-xs">
+                <Users className="w-12 h-12 text-text-muted mb-3" />
                 Select a candidate from the roster to inspect observations and review.
               </div>
             )}
@@ -786,27 +786,27 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
         <div className="flex-1 flex flex-col p-6 overflow-y-auto space-y-6">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-slate-100">Persistent Character Library</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="text-base font-bold text-text-primary">Persistent Character Library</h2>
+              <p className="text-xs text-text-secondary">
                 Confirmed characters saved across projects with screen-time history and JSON export.
               </p>
             </div>
 
             <div className="flex items-center gap-2">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+                <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-2.5" />
                 <input
                   type="text"
                   placeholder="Search characters or tags..."
                   value={librarySearchQuery}
                   onChange={(e) => setLibrarySearchQuery(e.target.value)}
-                  className="bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 w-64"
+                  className="bg-surface border border-border rounded-lg pl-8 pr-3 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500 w-64"
                 />
               </div>
               <Button
                 onClick={loadLibrary}
                 variant="outline"
-                className="text-xs border-slate-700 text-slate-300 gap-1.5"
+                className="text-xs border-border text-text-secondary gap-1.5"
               >
                 <RefreshCw className="w-3 h-3" />
                 Refresh
@@ -818,15 +818,15 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
             {libraryProfiles.map((p) => (
               <div
                 key={p.id}
-                className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3 hover:border-slate-700 transition-all shadow-sm"
+                className="bg-surface border border-border rounded-xl p-4 flex flex-col justify-between space-y-3 hover:border-border transition-all shadow-sm"
               >
                 <div className="flex items-start gap-3">
-                  <div className="w-12 h-12 rounded-lg bg-indigo-950/60 border border-indigo-800/60 flex items-center justify-center text-indigo-400 font-bold text-sm overflow-hidden flex-shrink-0">
+                  <div className="w-12 h-12 rounded-lg bg-brand-subtle border border-indigo-500/30 flex items-center justify-center text-indigo-400 font-bold text-sm overflow-hidden flex-shrink-0">
                     {p.name.charAt(0).toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <h3 className="font-bold text-sm text-slate-100 truncate">{p.name}</h3>
-                    <p className="text-xs text-slate-400 line-clamp-2 mt-0.5">
+                    <h3 className="font-bold text-sm text-text-primary truncate">{p.name}</h3>
+                    <p className="text-xs text-text-secondary line-clamp-2 mt-0.5">
                       {p.biography || 'No biography provided.'}
                     </p>
                   </div>
@@ -838,9 +838,9 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                     {p.appearance_tags.map((tag, idx) => (
                       <span
                         key={idx}
-                        className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300 border border-slate-700/60 flex items-center gap-1"
+                        className="px-2 py-0.5 rounded-full text-[10px] bg-surface-hover text-text-secondary border border-border flex items-center gap-1"
                       >
-                        <Tag className="w-2.5 h-2.5 text-slate-500" />
+                        <Tag className="w-2.5 h-2.5 text-text-muted" />
                         {tag}
                       </span>
                     ))}
@@ -848,16 +848,16 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                 )}
 
                 {/* Stats */}
-                <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800/80">
-                  <span>Appearances: <strong className="text-slate-200">{p.total_appearances}</strong></span>
-                  <span>Screen time: <strong className="text-slate-200">{p.total_screen_time_seconds.toFixed(1)}s</strong></span>
+                <div className="flex items-center justify-between text-xs text-text-secondary pt-2 border-t border-border">
+                  <span>Appearances: <strong className="text-text-primary">{p.total_appearances}</strong></span>
+                  <span>Screen time: <strong className="text-text-primary">{p.total_screen_time_seconds.toFixed(1)}s</strong></span>
                 </div>
 
                 <div className="pt-1 flex items-center justify-end gap-2">
                   <Button
                     onClick={() => handleExportJson(p.id)}
                     variant="outline"
-                    className="text-xs border-indigo-900/60 text-indigo-400 hover:bg-indigo-950/40 gap-1.5 py-1 px-2.5"
+                    className="text-xs border-indigo-500/30 text-indigo-400 hover:bg-brand-subtle gap-1.5 py-1 px-2.5"
                   >
                     <FileJson className="w-3.5 h-3.5" />
                     Export JSON
@@ -867,7 +867,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
             ))}
 
             {libraryProfiles.length === 0 && (
-              <div className="col-span-full p-12 text-center text-slate-500 text-xs bg-slate-900/20 rounded-xl border border-dashed border-slate-800">
+              <div className="col-span-full p-12 text-center text-text-muted text-xs bg-surface rounded-xl border border-dashed border-border">
                 No confirmed character profiles yet. Confirm provisional candidates from the review tab.
               </div>
             )}
@@ -878,56 +878,56 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       {/* Confirm Candidate Modal */}
       {confirmModalCand && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-surface border border-border rounded-xl p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-emerald-400" />
                 Confirm to Character Library
               </h3>
               <button
                 onClick={() => setConfirmModalCand(null)}
-                className="text-slate-400 hover:text-slate-200"
+                className="text-text-secondary hover:text-text-primary"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-text-secondary">
               Confirming assigns this provisional candidate group to a verified character profile in
               your project library.
             </p>
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="text-slate-400 block mb-1">Character Name</label>
+                <label className="text-text-secondary block mb-1">Character Name</label>
                 <input
                   type="text"
                   value={charName}
                   onChange={(e) => setCharName(e.target.value)}
                   placeholder="e.g. Host Alex"
-                  className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-surface-hover border border-border rounded px-3 py-1.5 text-text-primary focus:outline-none focus:border-indigo-500"
                 />
               </div>
 
               <div>
-                <label className="text-slate-400 block mb-1">Biography / Role Notes</label>
+                <label className="text-text-secondary block mb-1">Biography / Role Notes</label>
                 <textarea
                   rows={3}
                   value={charBio}
                   onChange={(e) => setCharBio(e.target.value)}
                   placeholder="Key notes about this speaker or character..."
-                  className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-surface-hover border border-border rounded px-3 py-1.5 text-text-primary focus:outline-none focus:border-indigo-500"
                 />
               </div>
 
               <div>
-                <label className="text-slate-400 block mb-1">Appearance Tags (comma separated)</label>
+                <label className="text-text-secondary block mb-1">Appearance Tags (comma separated)</label>
                 <input
                   type="text"
                   value={charTags}
                   onChange={(e) => setCharTags(e.target.value)}
                   placeholder="glasses, dark jacket, host"
-                  className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-surface-hover border border-border rounded px-3 py-1.5 text-text-primary focus:outline-none focus:border-indigo-500"
                 />
               </div>
             </div>
@@ -954,31 +954,31 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       {/* Merge Modal */}
       {mergeModalCand && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-surface border border-border rounded-xl p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
                 <Merge className="w-4 h-4 text-indigo-400" />
                 Merge Candidate Group
               </h3>
               <button
                 onClick={() => setMergeModalCand(null)}
-                className="text-slate-400 hover:text-slate-200"
+                className="text-text-secondary hover:text-text-primary"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-text-secondary">
               Merge observations from <strong>{mergeModalCand.label}</strong> into another candidate
               group. The source candidate will be archived as merged.
             </p>
 
             <div>
-              <label className="text-xs text-slate-400 block mb-1">Target Candidate</label>
+              <label className="text-xs text-text-secondary block mb-1">Target Candidate</label>
               <select
                 value={selectedMergeTargetId}
                 onChange={(e) => setSelectedMergeTargetId(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-surface-hover border border-border rounded px-3 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500"
               >
                 {activeCandidates
                   .filter((c) => c.id !== mergeModalCand.id)
@@ -1012,46 +1012,46 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       {/* Split Modal */}
       {splitModalCand && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-lg w-full shadow-2xl space-y-4">
+          <div className="bg-surface border border-border rounded-xl p-6 max-w-lg w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
                 <Split className="w-4 h-4 text-indigo-400" />
                 Split Candidate Group
               </h3>
               <button
                 onClick={() => setSplitModalCand(null)}
-                className="text-slate-400 hover:text-slate-200"
+                className="text-text-secondary hover:text-text-primary"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-text-secondary">
               Select which observations belong to a distinct person and move them into a new candidate.
             </p>
 
             <div>
-              <label className="text-xs text-slate-400 block mb-1">New Candidate Label</label>
+              <label className="text-xs text-text-secondary block mb-1">New Candidate Label</label>
               <input
                 type="text"
                 value={splitCandidateLabel}
                 onChange={(e) => setSplitCandidateLabel(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-surface-hover border border-border rounded px-3 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500"
                 placeholder="e.g. Guest Speaker"
               />
             </div>
 
             <div>
-              <label className="text-xs text-slate-400 block mb-1.5">
+              <label className="text-xs text-text-secondary block mb-1.5">
                 Select Observations to Move ({selectedObsToSplit.length} selected):
               </label>
-              <div className="max-h-48 overflow-y-auto space-y-1.5 border border-slate-800 rounded p-2 bg-slate-950/60">
+              <div className="max-h-48 overflow-y-auto space-y-1.5 border border-border rounded p-2 bg-canvas">
                 {splitModalCand.observations.map((obs) => {
                   const checked = selectedObsToSplit.includes(obs.id);
                   return (
                     <label
                       key={obs.id}
-                      className="flex items-center gap-2.5 p-1.5 rounded hover:bg-slate-850 cursor-pointer text-xs text-slate-300"
+                      className="flex items-center gap-2.5 p-1.5 rounded hover:bg-surface-hover cursor-pointer text-xs text-text-secondary"
                     >
                       <input
                         type="checkbox"
@@ -1063,12 +1063,12 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
                             setSelectedObsToSplit([...selectedObsToSplit, obs.id]);
                           }
                         }}
-                        className="rounded border-slate-700 text-indigo-600 focus:ring-0"
+                        className="rounded border-border text-indigo-600 focus:ring-0"
                       />
-                      <span className="font-mono text-[11px] text-slate-400">
+                      <span className="font-mono text-[11px] text-text-secondary">
                         t={obs.timestamp.toFixed(2)}s
                       </span>
-                      <span className="truncate flex-1 text-slate-400 text-[11px]">
+                      <span className="truncate flex-1 text-text-secondary text-[11px]">
                         {obs.unverified_dialogue || 'No dialogue'}
                       </span>
                     </label>
@@ -1100,26 +1100,26 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       {/* JSON Export Viewer Modal */}
       {exportedJsonData && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-xl w-full shadow-2xl space-y-4">
+          <div className="bg-surface border border-border rounded-xl p-6 max-w-xl w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
                 <FileJson className="w-4 h-4 text-indigo-400" />
                 Character Export JSON ({exportedJsonData.profile.name})
               </h3>
               <button
                 onClick={() => setExportedJsonData(null)}
-                className="text-slate-400 hover:text-slate-200"
+                className="text-text-secondary hover:text-text-primary"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 font-mono text-[11px] text-indigo-300 max-h-72 overflow-y-auto">
+            <div className="bg-canvas p-3 rounded-lg border border-border font-mono text-[11px] text-indigo-300 max-h-72 overflow-y-auto">
               <pre>{JSON.stringify(exportedJsonData, null, 2)}</pre>
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-text-muted">
                 Verified schema version {exportedJsonData.export_version}
               </span>
               <div className="flex items-center gap-2">

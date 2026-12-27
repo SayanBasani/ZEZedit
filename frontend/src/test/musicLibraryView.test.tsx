@@ -106,7 +106,7 @@ describe('ZE-16.4 MusicLibraryView & Interactive Hook Player', () => {
 
     expect(await screen.findByRole('heading', { name: 'Midnight Phonk Drop' })).toBeInTheDocument();
     expect(await screen.findByTestId('energy-bar-scrubber')).toBeInTheDocument();
-    expect(screen.getAllByText('Best Drop').length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText('Best Drop')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/112 BPM/)).toBeInTheDocument();
 
     // Add manual pinned hook

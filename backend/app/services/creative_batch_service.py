@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -253,6 +254,9 @@ class CreativeBatchService:
                         )
                         render_job_id = str(r_out.get("job_id") or r_out.get("id") or "") or None
                         queued_render_count += 1
+                        # Serialize multi-video renders on CPU so parallel FFmpeg encodes never starve each other or trip stalled_timeout
+                        if count > 1 and render_job_id and idx < count - 1:
+                            self._wait_for_render_slot(batch_job_id, render_job_id, idx, count, completed_count, queued_render_count, failed_count, items)
 
                     completed_count += 1
                     items.append(
@@ -363,6 +367,46 @@ class CreativeBatchService:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
+
+    def _wait_for_render_slot(
+        self,
+        batch_job_id: str,
+        render_job_id: str,
+        idx: int,
+        count: int,
+        completed_count: int,
+        queued_render_count: int,
+        failed_count: int,
+        items: List[Dict[str, Any]],
+        max_wait_sec: float = 600.0,
+    ) -> None:
+        """Wait for the active FFmpeg render job to finish before spawning the next one on CPU."""
+        deadline = time.time() + max_wait_sec
+        while time.time() < deadline:
+            try:
+                with sqlite_session(self.db_path) as conn:
+                    row = conn.execute(
+                        "SELECT status FROM jobs WHERE id = ?",
+                        (render_job_id,),
+                    ).fetchone()
+                if not row or row[0] in ("completed", "failed", "cancelled"):
+                    return
+            except Exception:
+                return
+            self._persist_state(
+                batch_job_id,
+                status="running",
+                progress_pct=((idx + 0.5) / float(max(1, count))) * 100.0,
+                current_stage=f"Rendering video {idx + 1} of {count}...",
+                metadata={
+                    "output_count": count,
+                    "completed_count": completed_count,
+                    "queued_render_count": queued_render_count,
+                    "failed_count": failed_count,
+                    "items": items,
+                },
+            )
+            time.sleep(1.5)
 
     def get_batch_status(self, batch_job_id: str) -> CreativeBatchStatusResponse:
         with sqlite_session(self.db_path) as conn:

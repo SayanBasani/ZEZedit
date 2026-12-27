@@ -12,7 +12,6 @@ import {
   FolderLock,
   HardDrive,
   Layers,
-  Moon,
   RefreshCw,
   RotateCcw,
   Save,
@@ -32,7 +31,7 @@ import { formatBytesDetailed as formatBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Dialog } from '../../components/ui/Dialog';
-import { useTheme } from '../../context/ThemeContext';
+import { THEME_OPTIONS, useTheme } from '../../context/ThemeContext';
 import { AIProviderManager } from '../providers/AIProviderManager';
 import { OfflineVoiceModelsCard } from './OfflineVoiceModelsCard';
 import {
@@ -477,13 +476,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
   };
 
   return (
-    <div className="max-w-5xl mx-auto p-6 space-y-6">
+    <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border pb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-text-primary">Studio Settings &amp; Operations</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Studio Settings &amp; Operations</h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            Configure local hardware limits, theme, storage paths, backups, and recovery operations.
+            Configure local hardware limits, theme, offline voice models, storage backups, and recovery operations.
           </p>
         </div>
         <Button
@@ -499,20 +498,20 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
       {/* Notifications */}
       {successToast && (
-        <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 text-xs flex items-center gap-2">
+        <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{successToast}</span>
         </div>
       )}
       {errorToast && (
-        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs flex items-center gap-2">
+        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-700 dark:text-red-400 text-xs flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{errorToast}</span>
         </div>
       )}
 
-      {/* Tabs Navigation */}
-      <div className="flex items-center gap-1.5 border-b border-border pb-2 overflow-x-auto">
+      {/* Tabs Navigation (Responsive scroll + clean studio pill styling) */}
+      <div className="flex items-center gap-1 border-b border-border pb-2 overflow-x-auto">
         {[
           { id: 'general', label: 'General', icon: Sun },
           { id: 'providers', label: 'AI Providers', icon: Server },
@@ -528,13 +527,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id as SettingsTab)}
-              className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition whitespace-nowrap ${
+              className={`h-[34px] flex items-center gap-2 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 isActive
-                  ? 'border border-brand bg-brand-subtle text-text-primary'
-                  : 'text-text-secondary hover:text-text-primary hover:bg-canvas-subtle'
+                  ? 'border border-border bg-surface-active text-text-primary'
+                  : 'border border-transparent text-text-secondary hover:text-text-primary hover:bg-surface-hover'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-indigo-600 dark:text-indigo-400' : 'text-text-muted'}`} />
               <span>{tab.label}</span>
             </button>
           );
@@ -546,37 +545,42 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
         <form onSubmit={handleSaveSettings} className="space-y-6">
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <Sun className="w-4 h-4 text-brand" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <Sun className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <h2 className="text-xs font-semibold text-text-primary">
                 Appearance &amp; Theme
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {(['dark', 'light', 'system'] as const).map((t) => (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {THEME_OPTIONS.map((opt) => (
                 <button
-                  key={t}
+                  key={opt.id}
                   type="button"
-                  onClick={() => setTheme(t)}
-                  className={`p-3.5 rounded-xl border text-left transition flex items-center justify-between ${
-                    theme === t
-                      ? 'border-brand bg-brand-subtle text-text-primary'
+                  onClick={() => setTheme(opt.id)}
+                  className={`p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 ${
+                    theme === opt.id
+                      ? 'border-brand bg-brand-subtle text-text-primary ring-1 ring-brand/40'
                       : 'border-border bg-canvas-subtle hover:border-border-focus text-text-secondary'
                   }`}
                 >
-                  <div>
-                    <span className="text-xs font-semibold block capitalize">{t} Theme</span>
-                    <span className="text-[10px] text-text-muted">
-                      {t === 'system' ? 'Follows OS preference' : `${t} interface mode`}
+                  <div className="min-w-0">
+                    <span className="text-xs font-semibold block truncate text-text-primary">
+                      {opt.label}
+                    </span>
+                    <span className="text-[10px] text-text-muted block mt-0.5">
+                      {opt.description}
                     </span>
                   </div>
-                  {t === 'dark' ? (
-                    <Moon className="w-4 h-4 text-indigo-400" />
-                  ) : t === 'light' ? (
-                    <Sun className="w-4 h-4 text-amber-400" />
-                  ) : (
-                    <Layers className="w-4 h-4 text-sky-400" />
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="w-6 h-6 rounded-lg border shadow-xs shrink-0"
+                      style={{
+                        background: opt.swatchBg,
+                        borderColor: opt.swatchBorder,
+                      }}
+                      aria-hidden="true"
+                    />
+                  </div>
                 </button>
               ))}
             </div>
@@ -584,8 +588,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <Zap className="w-4 h-4 text-brand" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <Zap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <h2 className="text-xs font-semibold text-text-primary">
                 Video Workspace Defaults
               </h2>
             </div>
@@ -626,8 +630,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-3">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <FolderLock className="w-4 h-4 text-emerald-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <FolderLock className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Protected Storage Boundary
                 </h2>
               </div>
@@ -669,7 +673,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
         <form onSubmit={handleSaveSettings} className="space-y-6">
           <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <h2 className="text-xs font-semibold text-text-primary">
                 Active Processing Profile
               </h2>
               <p className="text-xs text-text-muted font-mono">
@@ -692,7 +696,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
               <Cpu className="w-4 h-4 text-brand" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <h2 className="text-xs font-semibold text-text-primary">
                 CPU-First Hardware Limits
               </h2>
             </div>
@@ -754,8 +758,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
           <Card className="space-y-3">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <Zap className="w-4 h-4 text-indigo-400" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <Zap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <h2 className="text-xs font-semibold text-text-primary">
                 Priority Dispatch Rules &amp; Resource Guard
               </h2>
             </div>
@@ -767,15 +771,15 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                   <span className="text-text-muted">Interactive scrub, proxy streaming, waveform generation.</span>
                 </div>
                 <div className="p-2.5 bg-canvas-subtle rounded-lg border border-border">
-                  <span className="text-indigo-400 font-semibold block">2. Shorts Export &amp; Render (Priority 150)</span>
+                  <span className="text-indigo-600 dark:text-indigo-400 font-semibold block">2. Shorts Export &amp; Render (Priority 150)</span>
                   <span className="text-text-muted">High-priority batch video transcoding and burn-in.</span>
                 </div>
                 <div className="p-2.5 bg-canvas-subtle rounded-lg border border-border">
-                  <span className="text-amber-400 font-semibold block">3. Video Analysis &amp; AI (Priority 100)</span>
+                  <span className="text-amber-700 dark:text-amber-400 font-semibold block">3. Video Analysis &amp; AI (Priority 100)</span>
                   <span className="text-text-muted">Scene detection, Whisper speech-to-text, frame sampling.</span>
                 </div>
                 <div className="p-2.5 bg-canvas-subtle rounded-lg border border-border">
-                  <span className="text-emerald-400 font-semibold block">4. Background &amp; Relink (Priority 50)</span>
+                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold block">4. Background &amp; Relink (Priority 50)</span>
                   <span className="text-text-muted">Integrity checks, metadata sync, pre-cache generation.</span>
                 </div>
               </div>
@@ -790,7 +794,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <Zap className="w-4 h-4 text-purple-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <h2 className="text-xs font-semibold text-text-primary">
                   Hardware Acceleration &amp; Video Encoding
                 </h2>
               </div>
@@ -913,7 +917,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
         <div className="space-y-6">
           {/* Low Storage or Quota Warning Banners */}
           {storageData?.is_low_storage && (
-            <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs flex items-center gap-3">
+            <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-700 dark:text-red-400 text-xs flex items-center gap-3">
               <ShieldAlert className="w-5 h-5 shrink-0" />
               <div>
                 <p className="font-semibold">Low Physical Disk Storage Warning: Less than 5 GB Free</p>
@@ -925,7 +929,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           )}
 
           {quotaStatus?.is_exceeded && (
-            <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-xs flex items-center gap-3">
+            <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-700 dark:text-red-400 text-xs flex items-center gap-3">
               <ShieldAlert className="w-5 h-5 shrink-0" />
               <div>
                 <p className="font-semibold">Storage Quota Exceeded</p>
@@ -939,7 +943,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           )}
 
           {quotaStatus?.is_warning && !quotaStatus?.is_exceeded && (
-            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-400 text-xs flex items-center gap-3">
+            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-700 dark:text-amber-400 text-xs flex items-center gap-3">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               <div>
                 <p className="font-semibold">Storage Quota Warning Threshold Reached</p>
@@ -957,7 +961,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <HardDrive className="w-4 h-4 text-brand" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <h2 className="text-xs font-semibold text-text-primary">
                   Disk Space Overview
                 </h2>
               </div>
@@ -986,19 +990,19 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
-                <span className="text-[10px] text-text-muted uppercase tracking-wider block">Total Disk Capacity</span>
+                <span className="text-[10px] text-text-muted block">Total Disk Capacity</span>
                 <span className="text-sm font-semibold font-mono text-text-primary">
                   {formatBytes(storageData?.total_disk_space_bytes || 0)}
                 </span>
               </div>
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
-                <span className="text-[10px] text-text-muted uppercase tracking-wider block">Free Disk Space</span>
-                <span className="text-sm font-semibold font-mono text-emerald-400">
+                <span className="text-[10px] text-text-muted block">Free Disk Space</span>
+                <span className="text-sm font-semibold font-mono text-emerald-700 dark:text-emerald-400">
                   {formatBytes(storageData?.free_disk_space_bytes || 0)}
                 </span>
               </div>
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
-                <span className="text-[10px] text-text-muted uppercase tracking-wider block">Used Disk Space</span>
+                <span className="text-[10px] text-text-muted block">Used Disk Space</span>
                 <span className="text-sm font-semibold font-mono text-text-secondary">
                   {formatBytes(storageData?.used_disk_space_bytes || 0)}
                 </span>
@@ -1059,8 +1063,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-indigo-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Managed Storage Category Breakdown
                 </h2>
               </div>
@@ -1101,8 +1105,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <Trash2 className="w-4 h-4 text-amber-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <Trash2 className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Safe Disposable Cache Cleanup
                 </h2>
               </div>
@@ -1132,7 +1136,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
                 <div className="text-[11px] text-text-muted space-y-1">
                   <p>Eligible for removal: {cleanupPreview.eligible_files_count} transient files.</p>
-                  <p className="text-emerald-400">
+                  <p className="text-emerald-700 dark:text-emerald-400">
                     Protected rules: {cleanupPreview.protected_categories.join(', ')}.
                   </p>
                 </div>
@@ -1166,7 +1170,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                     </div>
                   </div>
                 ) : (
-                  <p className="text-xs text-emerald-400">No disposable cache files found. Storage is clean.</p>
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">No disposable cache files found. Storage is clean.</p>
                 )}
               </div>
             )}
@@ -1175,8 +1179,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           {/* Section: Storage Quotas & Automatic Pruning Configuration Form */}
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <Sliders className="w-4 h-4 text-emerald-400" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <Sliders className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              <h2 className="text-xs font-semibold text-text-primary">
                 Storage Quotas &amp; Automatic Pruning Policies
               </h2>
             </div>
@@ -1307,8 +1311,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <Trash2 className="w-4 h-4 text-amber-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <Trash2 className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Safe Maintenance Cleanup &amp; Crash Recovery
                 </h2>
               </div>
@@ -1441,14 +1445,14 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                     </div>
                   </div>
                 ) : (
-                  <p className="text-xs text-emerald-400">No removable files found. Storage is clean.</p>
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">No removable files found. Storage is clean.</p>
                 )}
               </div>
             )}
 
             {/* Execution Result Banner */}
             {maintResult && (
-              <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs space-y-1 text-emerald-400">
+              <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs space-y-1 text-emerald-700 dark:text-emerald-400">
                 <div className="flex items-center gap-2 font-semibold">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>Cleanup Completed Successfully</span>
@@ -1466,7 +1470,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-brand" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <h2 className="text-xs font-semibold text-text-primary">
                   Recent Storage Cleanup Audit History
                 </h2>
               </div>
@@ -1506,7 +1510,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                         </td>
                         <td className="py-2 px-2 text-text-secondary">{item.cleanup_category}</td>
                         <td className="py-2 px-2 text-text-primary">{item.files_deleted}</td>
-                        <td className="py-2 px-2 text-emerald-400 font-semibold">{formatBytes(item.bytes_reclaimed)}</td>
+                        <td className="py-2 px-2 text-emerald-700 dark:text-emerald-400 font-semibold">{formatBytes(item.bytes_reclaimed)}</td>
                         <td className="py-2 px-2">
                           <Badge variant={item.is_automatic ? 'purple' : 'default'} size="sm">
                             {item.is_automatic ? 'Automatic' : 'Manual'}
@@ -1528,8 +1532,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4 border-red-500/30 bg-red-500/5">
             <div className="flex items-center justify-between border-b border-red-500/20 pb-2.5">
               <div className="flex items-center gap-2">
-                <AlertOctagon className="w-4 h-4 text-red-400" />
-                <h2 className="text-xs font-semibold text-red-400 uppercase tracking-wider">
+                <AlertOctagon className="w-4 h-4 text-red-700 dark:text-red-400" />
+                <h2 className="text-xs font-semibold text-red-700 dark:text-red-400">
                   Complete User Data Deletion &amp; Storage Reclamation
                 </h2>
               </div>
@@ -1542,7 +1546,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
             <div className="pt-2 flex items-center justify-between">
               <div className="text-[11px] text-text-muted">
-                Requires typing confirmation: <span className="font-mono text-red-400 font-semibold">DELETE ALL USER DATA</span>
+                Requires typing confirmation: <span className="font-mono text-red-700 dark:text-red-400 font-semibold">DELETE ALL USER DATA</span>
               </div>
               <Button
                 variant="danger"
@@ -1565,9 +1569,9 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       >
         <div className="space-y-4 p-4 text-text-primary">
           <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg flex items-start gap-3">
-            <AlertOctagon className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <AlertOctagon className="w-5 h-5 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
             <div className="text-xs space-y-1">
-              <p className="font-semibold text-red-400">Warning: This action permanently wipes all user data.</p>
+              <p className="font-semibold text-red-700 dark:text-red-400">Warning: This action permanently wipes all user data.</p>
               <p className="text-text-secondary">
                 All managed videos, proxies, thumbnails, frames, short clips, timelines, exports, and database records will be erased. The SQLite database will be truncated and compacted (VACUUM).
               </p>
@@ -1584,13 +1588,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             <div className="p-3.5 bg-canvas-subtle rounded-xl border border-border space-y-3">
               <div className="flex items-center justify-between text-xs font-semibold text-text-primary">
                 <span>Storage Cleanup Assessment</span>
-                <span className="text-emerald-400 font-mono">
+                <span className="text-emerald-700 dark:text-emerald-400 font-mono">
                   ~{userDataPreview.formatted_reclaimable_space} reclaimable
                 </span>
               </div>
 
               {userDataPreview.active_jobs_count > 0 && (
-                <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-400 text-xs flex items-center gap-2">
+                <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-700 dark:text-amber-400 text-xs flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   <span>
                     Warning: {userDataPreview.active_jobs_count} running process(es) will be stopped and terminated immediately.
@@ -1629,7 +1633,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
           <div className="text-xs space-y-2">
             <label className="block text-text-secondary">
-              To proceed, please type <span className="font-mono text-red-400 font-bold">DELETE ALL USER DATA</span> in capital letters:
+              To proceed, please type <span className="font-mono text-red-700 dark:text-red-400 font-bold">DELETE ALL USER DATA</span> in capital letters:
             </label>
             <input
               type="text"
@@ -1675,7 +1679,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <Archive className="w-4 h-4 text-brand" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <h2 className="text-xs font-semibold text-text-primary">
                   Create Database Backup Snapshot
                 </h2>
               </div>
@@ -1708,8 +1712,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <RotateCcw className="w-4 h-4 text-indigo-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <RotateCcw className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Crash Recovery &amp; Project Health
                 </h2>
               </div>
@@ -1777,8 +1781,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-emerald-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <Clock className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Existing Backups ({backups.length})
                 </h2>
               </div>
@@ -1884,7 +1888,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   <h2 className="text-sm font-semibold text-text-primary">
                     Unified System Diagnostics &amp; Environment Verification
                   </h2>
@@ -1933,8 +1937,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           {/* 1. Host Hardware Diagnostics Card */}
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <Cpu className="w-4 h-4 text-indigo-400" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <h2 className="text-xs font-semibold text-text-primary">
                 Host Hardware &amp; System Resources
               </h2>
             </div>
@@ -1984,8 +1988,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           {/* 2. Media Tooling Diagnostics Card */}
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
-              <Zap className="w-4 h-4 text-amber-400" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <Zap className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+              <h2 className="text-xs font-semibold text-text-primary">
                 Media Processing Tooling (FFmpeg / FFprobe)
               </h2>
             </div>
@@ -2032,7 +2036,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <Zap className="w-4 h-4 text-purple-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <h2 className="text-xs font-semibold text-text-primary">
                   Hardware Acceleration &amp; GPU Encoders
                 </h2>
                 <Badge
@@ -2111,7 +2115,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                     <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-text-primary flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                           Verified Hardware Encoders
                         </span>
                         <Badge variant="success" className="text-[10px]">
@@ -2125,7 +2129,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                               key={enc.encoder_name}
                               className="flex items-center justify-between p-1.5 rounded bg-surface border border-border/50"
                             >
-                              <span className="text-emerald-400 font-semibold">{enc.encoder_name}</span>
+                              <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{enc.encoder_name}</span>
                               <span className="text-text-muted text-[10px]">
                                 {enc.family.toUpperCase()} • {enc.codec.toUpperCase()}
                               </span>
@@ -2142,7 +2146,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                     <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-text-primary flex items-center gap-1.5">
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
                           Unsupported Encoders
                         </span>
                         <Badge variant="default" className="text-[10px]">
@@ -2158,7 +2162,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                             >
                               <span className="text-text-secondary">{enc.encoder_name}</span>
                               <span
-                                className="text-amber-400/80 text-[10px] truncate max-w-[140px]"
+                                className="text-amber-700 dark:text-amber-400/80 text-[10px] truncate max-w-[140px]"
                                 title={enc.diagnostic_reason || enc.status}
                               >
                                 {enc.diagnostic_reason || enc.status}
@@ -2182,8 +2186,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <HardDrive className="w-4 h-4 text-emerald-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <HardDrive className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Managed Storage Subdirectories (11 Categories)
                 </h2>
               </div>
@@ -2235,8 +2239,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
-                <Database className="w-4 h-4 text-indigo-400" />
-                <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+                <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <h2 className="text-xs font-semibold text-text-primary">
                   Database Diagnostics &amp; PRAGMA Verification
                 </h2>
               </div>
@@ -2273,7 +2277,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
             {unifiedDiag?.database.issues && unifiedDiag.database.issues.length > 0 && (
               <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl space-y-1">
-                <span className="text-xs font-semibold text-red-400 block">Issues Detected:</span>
+                <span className="text-xs font-semibold text-red-700 dark:text-red-400 block">Issues Detected:</span>
                 {unifiedDiag.database.issues.map((iss, idx) => (
                   <p key={idx} className="text-xs text-red-300 font-mono">• {iss}</p>
                 ))}
@@ -2307,7 +2311,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
           <Card className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border pb-2.5">
               <Clock className="w-4 h-4 text-purple-400" />
-              <h2 className="text-xs font-semibold text-text-primary uppercase tracking-wider">
+              <h2 className="text-xs font-semibold text-text-primary">
                 Background Job Queue Telemetry
               </h2>
             </div>
@@ -2320,22 +2324,22 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
                 <span className="text-[10px] text-text-muted uppercase font-sans block">Running</span>
-                <span className="text-lg font-bold text-indigo-400">{unifiedDiag?.job_queue.active_jobs || 0}</span>
+                <span className="text-lg font-bold text-indigo-600 dark:text-indigo-400">{unifiedDiag?.job_queue.active_jobs || 0}</span>
               </div>
 
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
                 <span className="text-[10px] text-text-muted uppercase font-sans block">Queued</span>
-                <span className="text-lg font-bold text-amber-400">{unifiedDiag?.job_queue.queued_jobs || 0}</span>
+                <span className="text-lg font-bold text-amber-700 dark:text-amber-400">{unifiedDiag?.job_queue.queued_jobs || 0}</span>
               </div>
 
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
                 <span className="text-[10px] text-text-muted uppercase font-sans block">Failed</span>
-                <span className="text-lg font-bold text-red-400">{unifiedDiag?.job_queue.failed_jobs || 0}</span>
+                <span className="text-lg font-bold text-red-700 dark:text-red-400">{unifiedDiag?.job_queue.failed_jobs || 0}</span>
               </div>
 
               <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 text-center">
                 <span className="text-[10px] text-text-muted uppercase font-sans block">Model Pulls</span>
-                <span className="text-lg font-bold text-emerald-400">{unifiedDiag?.job_queue.model_pull_jobs || 0}</span>
+                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">{unifiedDiag?.job_queue.model_pull_jobs || 0}</span>
               </div>
             </div>
           </Card>

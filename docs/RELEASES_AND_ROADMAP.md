@@ -233,23 +233,38 @@
 
 ---
 
-### Phase 22 — Full-App System/UI Redesign & Responsiveness Overhaul (In Progress)
+### Phase 22 — Full-App System/UI Redesign & Responsiveness Overhaul (Complete)
 
 > **Design-First Gate:** Before writing UI redesign code, present a complete System & UI Design proposal (layout architecture, navigation, typography, color/contrast tokens, and responsive breakpoints) and ask the user to confirm preferences/choices so nothing is guessed or lost.
 
 | ID | Status | Task & Scope | Recommended Model & Effort |
 | :---: | :---: | :--- | :---: |
 | **ZE-22.1** | 🟢 | **Full-App System & UI Design Spec + User Confirmation** — Locked user-approved design: Studio Dark (`#0c0d10`/`#14161c`) + Crisp Light (`#fafafa`/`#ffffff`) dual-theme with refined contrast & indigo/slate accents; Collapsible Rail (`<1200px` auto-collapse + mobile/tablet slide-over drawer) + Compact Top Bar; Balanced Studio Density (`2-col` at `1024px+`, `1-col` + sticky action bars at `768px`, unified Settings tabs for Providers/Voices/Storage & Backups/Diagnostics); local Git checkpoint commit created before `ZE-22.2` edits. | **Gemini Helium — Medium** |
-| **ZE-22.2** | 🔴 | **Full-App UI Redesign & Responsiveness Implementation** (`DashboardView`, `ShortVideoGeneratorLibrary`, `VideoEditDashboard`, `ProjectsView`, `MusicLibraryView`, `TimelineEditor`, `SettingsManager`, `WorkingQueueView`, `PublishingDashboard`) — Redesign every page for desktop (`1440×900`), laptop (`1024×768`), and tablet/mobile responsiveness while preserving 100% of existing options and features. | **Gemini Helium — Extra High** |
-| **ZE-22.3** | 🔴 | **Phase 22 Regression & Multi-Viewport Browser Audit** (`pytest`, `vitest`, `vite build`, browser audit at `1440×900`, `1024×768`, and `768×1024`) — Zero console/HTTP errors and zero horizontal overflow across all redesigned routes. | **Gemini Hydrogen — Medium** |
+| **ZE-22.2** | 🟢 | **Full-App UI Redesign & Responsiveness Implementation** (`index.html`, `styles/index.css`, `Badge`/`Button`/`Card`/`Input`, `App.tsx`, `DashboardView`, `ProjectsView`, `ShortVideoGeneratorLibrary`, `VideoEditDashboard`, `MusicLibraryView`, `TimelineEditor`, `SettingsManager`, `SetupDiagnosticsView`, `WorkingQueueView`, `PublishingDashboard`, `OfflineVoiceModelsCard`) — Applied Studio Dark + Crisp Light dual-theme contrast across all semantic badges/tokens, auto-collapsing `<1200px` navigation rail + slide-over mobile drawer + contextual top-bar breadcrumbs (dropped `backdrop-blur-md` for CPU perf), `h-[calc(100vh-56px)]` responsive stacked Timeline layout (`flex-col lg:flex-row`), dashed quiet drop zone, sticky bulk-action bars, removed hardcoded `#19191b`/dark-only `bg-slate-9*`/`text-white` leaks & `uppercase tracking-wider` labels, fixed `OfflineVoiceModelsCard` `play()?.catch` guard, and updated `designSystem` & `musicLibraryView` tests. Verified `tsc && vite build` (`0` errors) and **`78/78` Vitest files (`366/366` tests in `31.72s`, `0` unhandled errors)** (local uncommitted on top of checkpoint `f59d30d`). | **Gemini Helium — Extra High** |
+| **ZE-22.3** | 🟢 | **Phase 22 Regression & Multi-Viewport Browser Audit** (`7/7` backend `13.97s`, `vite build` `0` errors, `78/78` Vitest `366/366` `31.72s`, `:8033` multi-viewport audit at `1440×900`, `1024×768`, and `768×1024` across `/`, `/projects`, `/videos`, `/music`, `/timeline`, `/processes`, `/settings`, `/setup` in both Studio Dark & Crisp Light) — Verified `<1200px` auto-collapsing rail, `0` console errors, `0` HTTP `>=400`, and `0px` horizontal overflow across all redesigned routes. | **Gemini Hydrogen — Medium** |
 
 ---
 
-### Phase 23 — Final System Verification & Production Hardening (Planned)
+### Phase 23 — Final System Verification & Production Hardening (Complete)
 
 | ID | Status | Task & Scope | Recommended Model & Effort |
 | :---: | :---: | :--- | :---: |
-| **ZE-23.1** | 🔴 | **End-to-End Workflow Validation** (`pytest`, `vitest`, live browser E2E) — Validate the complete user workflow from project setup, media ingestion, music library, 2D/3D/photo presenter generation, timeline editing, and export with zero regressions. | **Gemini Hydrogen — High** |
+| **ZE-23.1** | 🟢 | **End-to-End Workflow Validation** (`40/40` cross-phase backend tests in `134.35s`, `tsc && vite build` `0` errors, `78/78` Vitest `366/366` tests in `36.75s`, `:8034` E2E FFmpeg workflow (`2d_builtin`, `photo_custom`, `3d_modular`, `timeline_render_job` all `completed`, `0` leaked helper assets), + `1440×900` & `1024×768` live browser E2E across `/`, `/videos`, `/videos/:id`, `/music`, `/timeline`, `/settings`, `/processes`, `/projects` with `0` console errors, `0` HTTP `>=400`, and `0px` horizontal overflow) — Validated the complete workflow from project setup, media ingestion, analysis, music hook pinning, 2D/3D/custom photo presenter generation, timeline split/overlay editing, and export with zero regressions. | **Gemini Hydrogen — High** |
+
+---
+
+### Phase 24 — Multi-Theme Engine (OLED Black) & From-Scratch Visual Redesign (In Progress)
+
+> **User Request:** Go beyond Phase 22's token/light-mode polish with a true **from-scratch visual redesign** across the core studio pages and **7 eye-friendly theme options** (including true `#000000` OLED Pitch Black).
+
+| ID | Status | Task & Scope | Recommended Model & Effort |
+| :---: | :---: | :--- | :---: |
+| **ZE-24.1** | 🟢 | **7-Theme Engine (`OLED Pitch Black`, `Studio Dark`, `Midnight Navy`, `Warm Charcoal`, `Deep Forest`, `Crisp Light`, `System Default`) + Character Studio Sync** (`ThemeContext.tsx`, `styles/index.css`, `SettingsManager.tsx`, `CharacterStudio.tsx`) — Added `data-theme` attribute, true `#000000` OLED palette, color-swatch picker in Settings → General, and replaced all `slate-*`/navy classes in `CharacterStudio.tsx` with global theme tokens (`vite build` `11.08s`, `38/38` targeted Vitest tests incl. `characters` & `p2_6_character_studio` passed). | **Gemini Helium — Medium** |
+| **ZE-24.2** | 🔴 | **Video Dashboard Home Redesign (`VideoEditDashboard.tsx`)** — Rebuild the Home tab from scratch with a modern studio hero, clean player + quick-action grid, and sharper visual hierarchy replacing the oldish layout. | **Gemini Helium — High** |
+| **ZE-24.3** | 🔴 | **Creative Studio & Generated Videos Redesign (`CreativeStudioView.tsx`, `VideoEditDashboard.tsx`)** — Rebuild style cards, active-config summary, and `Generated Videos` / `Discovered Candidates` cards from scratch with modern spacing, previews, and actions. | **Gemini Helium — Extra High** |
+| **ZE-24.4** | 🔴 | **Timeline Editor & Backups/Recovery Redesign (`TimelineEditor.tsx`, `SettingsManager.tsx`)** — Modernize Timeline toolbar, monitor, inspector, and track headers + streamline the `Backups & Recovery` internal layout in Settings. | **Gemini Helium — Extra High** |
+| **ZE-24.5** | 🔴 | **In-Modal Voice Preview (`GenerateShortModal.tsx`)** — Add a 1-click **Preview Voice** button right inside the Generate Video modal so users can listen to the selected voice before rendering. | **Gemini Helium — Medium** |
+| **ZE-24.6** | 🔴 | **Phase 24 Multi-Theme & Visual Browser Audit** (`vite build`, `vitest`, live browser check across OLED, Warm Charcoal, Midnight Navy, Deep Forest, Crisp Light at `1440×900` & `1024×768`). | **Gemini Hydrogen — Medium** |
 
 ---
 

@@ -145,7 +145,12 @@ def test_all_8_viral_presets_plan_compile_and_render(tmp_path: Path):
             )
             vs = next(s for s in json.loads(probe.stdout)["streams"] if s["codec_type"] == "video")
             assert (vs["width"], vs["height"]) == (out_w, out_h)
-            return " ".join(cmd)
+            joined = " ".join(cmd)
+            if "-/filter_complex" in cmd:
+                fc_idx = cmd.index("-/filter_complex")
+                if fc_idx + 1 < len(cmd) and Path(cmd[fc_idx + 1]).exists():
+                    joined += "\n" + Path(cmd[fc_idx + 1]).read_text(encoding="utf-8")
+            return joined
 
         # 1. aura_sigma_freeze: micro cuts + B&W freeze outro
         r1 = planner.generate(CreativeGenerateRequest(

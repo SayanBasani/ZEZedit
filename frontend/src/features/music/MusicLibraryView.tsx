@@ -70,14 +70,14 @@ export function parseTimestampInput(raw: string): number | null {
 }
 
 const MOOD_COLORS: Record<string, string> = {
-  action: 'bg-rose-500/15 border-rose-500/40 text-rose-200',
-  sad: 'bg-sky-500/15 border-sky-500/40 text-sky-200',
-  romantic: 'bg-pink-500/15 border-pink-500/40 text-pink-200',
-  suspense: 'bg-amber-500/15 border-amber-500/40 text-amber-200',
-  dramatic: 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200',
-  comedy: 'bg-lime-500/15 border-lime-500/40 text-lime-200',
-  nostalgic: 'bg-orange-500/15 border-orange-500/40 text-orange-200',
-  ambient: 'bg-teal-500/15 border-teal-500/40 text-teal-200',
+  action: 'bg-rose-500/15 border-rose-500/40 text-rose-700 dark:text-rose-200',
+  sad: 'bg-sky-500/15 border-sky-500/40 text-sky-700 dark:text-sky-200',
+  romantic: 'bg-pink-500/15 border-pink-500/40 text-pink-700 dark:text-pink-200',
+  suspense: 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-200',
+  dramatic: 'bg-indigo-500/15 border-indigo-500/40 text-indigo-700 dark:text-indigo-200',
+  comedy: 'bg-lime-500/15 border-lime-500/40 text-lime-800 dark:text-lime-200',
+  nostalgic: 'bg-orange-500/15 border-orange-500/40 text-orange-800 dark:text-orange-200',
+  ambient: 'bg-teal-500/15 border-teal-500/40 text-teal-800 dark:text-teal-200',
 };
 
 export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
@@ -490,14 +490,14 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-[1440px] mx-auto">
       {/* Header */}
-      <div className="rounded-2xl border border-border bg-surface p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
+      <div className="rounded-xl border border-border bg-surface p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+        <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <div className="p-2 rounded-lg bg-indigo-500/15 border border-indigo-500/35 text-indigo-300">
+            <div className="p-2 rounded-lg bg-surface-hover border border-border text-indigo-600 dark:text-indigo-400">
               <Music className="w-4 h-4" />
             </div>
             <h1 className="text-xl font-semibold text-text-primary tracking-tight">Music Library &amp; Hooks</h1>
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-mono text-emerald-300">
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
               {tracks.length} tracks · 8 Moods
             </span>
           </div>
@@ -581,18 +581,18 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
       )}
 
       {error && (
-        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
+        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => setError(null)} className="text-red-200 underline">
+          <button type="button" onClick={() => setError(null)} className="underline hover:opacity-80">
             Dismiss
           </button>
         </div>
       )}
       {notice && (
-        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center justify-between gap-2">
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="underline">
+          <button type="button" onClick={() => setNotice(null)} className="underline hover:opacity-80">
             OK
           </button>
         </div>
@@ -631,7 +631,7 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Track List */}
-        <div className="lg:col-span-4 space-y-2 max-h-[680px] overflow-y-auto pr-1">
+        <div className="lg:col-span-4 min-w-0 space-y-2 max-h-[680px] overflow-y-auto pr-1">
           {loading && tracks.length === 0 ? (
             <div className="p-8 text-center text-xs text-text-muted flex items-center justify-center gap-2 bg-surface rounded-xl border border-border">
               <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
@@ -671,7 +671,7 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
                       </p>
                     </div>
                     {tr.is_global !== false && (
-                      <span title="Available across all projects" className="text-indigo-300 shrink-0">
+                      <span title="Available across all projects" className="text-indigo-600 dark:text-indigo-300 shrink-0">
                         <Globe className="w-3.5 h-3.5" />
                       </span>
                     )}
@@ -702,13 +702,13 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
         </div>
 
         {/* Selected Track Inspector, Energy-Bar Hook Scrubber & Manual Hook Editor */}
-        <div className="lg:col-span-8 space-y-4">
+        <div className="lg:col-span-8 min-w-0 space-y-4">
           {!selectedTrack ? (
-            <div className="p-10 text-center text-xs text-text-muted bg-surface rounded-2xl border border-border">
+            <div className="p-10 text-center text-xs text-text-muted bg-surface rounded-xl border border-border">
               Select a music track to inspect energy bars, moods, and play or pin hook windows.
             </div>
           ) : (
-            <div className="rounded-2xl border border-border bg-surface p-5 space-y-5">
+            <div className="rounded-xl border border-border bg-surface p-4 sm:p-5 space-y-5 shadow-xs">
               {/* Top Track Bar */}
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">

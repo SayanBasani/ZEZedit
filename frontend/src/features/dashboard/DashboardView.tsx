@@ -226,9 +226,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <div className="p-3 rounded-lg bg-surface-hover border border-border space-y-1">
               <span className="text-[11px] text-text-muted block">Speech Whisper</span>
-              <div className="text-base font-semibold text-emerald-400 font-mono">184 ms</div>
+              <div className="text-base font-semibold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">184 ms</div>
               <div className="w-full bg-border h-1 rounded-full overflow-hidden">
-                <div className="bg-emerald-400 h-full rounded-full" style={{ width: '68%' }} />
+                <div className="bg-emerald-600 dark:bg-emerald-400 h-full rounded-full" style={{ width: '68%' }} />
               </div>
             </div>
 
@@ -332,7 +332,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </Button>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {media.slice(0, 6).map((v) => {
               const title = (v.metadata?.title as string) || v.original_filename;
               const badgeLabel =
@@ -343,14 +343,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div
                   key={v.id}
                   onClick={() => onOpenVideo?.(v)}
-                  className="p-4 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex flex-col justify-between space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+                  className="min-w-0 p-4 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/50 cursor-pointer transition-colors duration-150 flex flex-col justify-between space-y-3 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
                 >
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-sm font-medium text-text-primary truncate" title={title}>
                         {title}
                       </h3>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-hover border border-border text-text-muted shrink-0">
+                      <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-surface-hover border border-border text-text-muted shrink-0">
                         {badgeLabel}
                       </span>
                     </div>
@@ -359,10 +359,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] text-text-secondary font-mono pt-3 border-t border-border">
+                  <div className="flex items-center justify-between text-[11px] text-text-secondary font-mono tabular-nums pt-3 border-t border-border">
                     <span>{formatSeconds(v.duration_seconds)}</span>
                     <span>{formatBytes(v.file_size_bytes)}</span>
-                    <span className="text-emerald-400 font-sans text-xs">Open studio →</span>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-sans text-xs font-medium">Open studio →</span>
                   </div>
                 </div>
               );
@@ -376,12 +376,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
          ========================================================================= */}
       <div className="space-y-3 pt-2">
         <h2 className="text-xs text-text-muted font-medium">Quick studio actions</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div
             onClick={() => onNavigate('videos')}
-            className="p-3.5 rounded-lg bg-surface border border-border hover:border-text-muted cursor-pointer transition flex items-center gap-3"
+            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
           >
-            <div className="p-2 rounded bg-surface-hover text-text-muted shrink-0">
+            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
               <Sparkles className="w-4 h-4" />
             </div>
             <div className="truncate">
@@ -392,22 +392,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           <div
             onClick={() => onNavigate('queue')}
-            className="p-3.5 rounded-lg bg-surface border border-border hover:border-text-muted cursor-pointer transition flex items-center gap-3"
+            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
           >
-            <div className="p-2 rounded bg-surface-hover text-text-muted shrink-0">
+            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
               <Activity className="w-4 h-4" />
             </div>
             <div className="truncate">
               <span className="block text-xs font-medium text-text-primary truncate">Working queue</span>
-              <span className="block text-[11px] text-text-muted truncate">{activeJobs.length} active jobs</span>
+              <span className="block text-[11px] text-text-muted tabular-nums truncate">{activeJobs.length} active jobs</span>
             </div>
           </div>
 
           <div
             onClick={() => onNavigate('ai-providers')}
-            className="p-3.5 rounded-lg bg-surface border border-border hover:border-text-muted cursor-pointer transition flex items-center gap-3"
+            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
           >
-            <div className="p-2 rounded bg-surface-hover text-text-muted shrink-0">
+            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
               <Cpu className="w-4 h-4" />
             </div>
             <div className="truncate">
@@ -418,9 +418,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           <div
             onClick={() => onNavigate('settings')}
-            className="p-3.5 rounded-lg bg-surface border border-border hover:border-text-muted cursor-pointer transition flex items-center gap-3"
+            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
           >
-            <div className="p-2 rounded bg-surface-hover text-text-muted shrink-0">
+            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
               <SettingsIcon className="w-4 h-4" />
             </div>
             <div className="truncate">

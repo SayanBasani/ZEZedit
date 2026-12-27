@@ -2275,13 +2275,27 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                   <input
                     type="range"
                     min={5}
-                    max={90}
-                    step={1}
-                    value={targetDurationSec}
+                    max={Math.max(300, targetDurationSec)}
+                    step={5}
+                    value={Math.max(5, targetDurationSec)}
                     onChange={(e) => setTargetDurationSec(Number(e.target.value))}
                     className="w-24 accent-indigo-500"
+                    aria-label="Target video duration slider"
                   />
-                  <span className="font-mono tabular-nums text-text-primary w-8">{targetDurationSec}s</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={targetDurationSec}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val) && val >= 1) setTargetDurationSec(Math.round(val));
+                    }}
+                    className="w-16 h-7 rounded-lg bg-canvas border border-border px-1.5 font-mono tabular-nums text-[11px] text-text-primary text-center"
+                    aria-label="Target video duration seconds"
+                    title="Enter any duration in seconds (no upper limit)"
+                  />
+                  <span className="text-text-muted text-[11px]">s (no cap)</span>
                 </div>
 
                 <button

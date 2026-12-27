@@ -130,7 +130,7 @@ export const OfflineVoiceModelsCard: React.FC = () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(url);
       window.setTimeout(() => {
-        audioRef.current?.play().catch(() => {});
+        audioRef.current?.play()?.catch(() => {});
       }, 60);
     } catch (err: any) {
       setError(err?.message || 'Voice preview failed.');

@@ -77,16 +77,16 @@ describe('Design System: Input and SearchInput', () => {
 describe('Design System: Badge', () => {
   it('renders variants properly', () => {
     const { rerender } = render(<Badge variant="success">Completed</Badge>);
-    expect(screen.getByText('Completed')).toHaveClass('text-emerald-400');
+    expect(screen.getByText('Completed')).toHaveClass('text-emerald-700', 'dark:text-emerald-400');
 
     rerender(<Badge variant="danger">Failed</Badge>);
-    expect(screen.getByText('Failed')).toHaveClass('text-red-400');
+    expect(screen.getByText('Failed')).toHaveClass('text-red-700', 'dark:text-red-400');
 
     rerender(<Badge variant="warning">Queued</Badge>);
-    expect(screen.getByText('Queued')).toHaveClass('text-amber-400');
+    expect(screen.getByText('Queued')).toHaveClass('text-amber-700', 'dark:text-amber-400');
 
     rerender(<Badge variant="info">Running</Badge>);
-    expect(screen.getByText('Running')).toHaveClass('text-sky-400');
+    expect(screen.getByText('Running')).toHaveClass('text-sky-700', 'dark:text-sky-400');
   });
 });
 

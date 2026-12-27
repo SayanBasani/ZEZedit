@@ -677,16 +677,16 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       {/* Studio Hub Hero Header Banner */}
       <div className="rounded-2xl bg-surface border border-border p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/35 text-indigo-400 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-surface-hover border border-border text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4" />
             </div>
             <h1 className="text-xl font-semibold text-text-primary tracking-tight">
               Short Video Generator
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
               33 Styles &amp; Batch AI Ready
             </span>
           </div>
@@ -696,21 +696,21 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-canvas border border-border text-xs">
+          <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-canvas-subtle border border-border text-xs">
             <div className="flex items-center gap-1.5">
-              <Film className="w-3.5 h-3.5 text-indigo-400" />
+              <Film className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span className="font-mono tabular-nums font-semibold text-text-primary">{totalCount}</span>
               <span className="text-text-muted">clips</span>
             </div>
             <span className="w-px h-3.5 bg-border" />
             <div className="flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.analyzedCount}</span>
               <span className="text-text-muted">analyzed</span>
             </div>
             <span className="w-px h-3.5 bg-border" />
             <div className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-sky-400" />
+              <Clock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
               <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.totalDurLabel}</span>
             </div>
           </div>
@@ -720,7 +720,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
               variant="secondary"
               size="sm"
               onClick={() => onOpenMultiVideoStudio(selectedAssetIds)}
-              leftIcon={<Layers className="w-3.5 h-3.5 text-indigo-400" />}
+              leftIcon={<Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
             >
               Combine Selected ({selectedAssetIds.length})
             </Button>
@@ -780,15 +780,15 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`relative border rounded-2xl p-6 transition-[border-color,background-color,box-shadow] duration-150 text-center overflow-hidden ${
+        className={`relative border border-dashed rounded-2xl p-5 sm:p-6 transition-[border-color,background-color] duration-150 text-center overflow-hidden ${
           isDragging
-            ? 'border-indigo-400 bg-indigo-500/15 shadow-[0_0_0_1px_rgba(99,102,241,0.4)]'
-            : 'border-indigo-500/25 bg-gradient-to-b from-indigo-500/[0.06] via-surface to-surface hover:border-indigo-500/45'
+            ? 'border-indigo-500 bg-indigo-500/10'
+            : 'border-border bg-surface hover:border-indigo-500/60 hover:bg-surface-hover/30'
         }`}
       >
         {uploading ? (
           <div className="py-6 flex flex-col items-center justify-center space-y-3 max-w-md mx-auto">
-            <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
+            <Loader2 className="w-6 h-6 text-indigo-600 dark:text-indigo-400 animate-spin" />
             <div className="space-y-1.5 w-full">
               <p className="text-sm font-medium text-text-primary">{uploadProgressText || 'Uploading...'}</p>
               {(() => {
@@ -800,7 +800,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                   <>
                     <div className="w-full h-2.5 rounded-full bg-surface-hover overflow-hidden border border-border">
                       <div
-                        className="h-full bg-indigo-500 transition-[width] duration-150 rounded-full"
+                        className="h-full bg-indigo-600 dark:bg-indigo-500 transition-[width] duration-150 rounded-full"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -816,8 +816,8 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             </div>
           </div>
         ) : (
-          <div className="py-3 flex flex-col items-center justify-center space-y-3">
-            <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+          <div className="py-2 sm:py-3 flex flex-col items-center justify-center space-y-3">
+            <div className="w-11 h-11 rounded-xl bg-surface-hover border border-border flex items-center justify-center text-indigo-600 dark:text-indigo-400">
               <Upload className="w-5 h-5" />
             </div>
             <div className="space-y-1">
@@ -826,7 +826,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="text-indigo-400 underline underline-offset-2 hover:text-indigo-300 font-semibold"
+                  className="text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:opacity-80 font-medium"
                 >
                   browse files
                 </button>
@@ -836,15 +836,15 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px] font-mono text-text-secondary">
-              <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border flex items-center gap-1">
-                <AudioLines className="w-3 h-3 text-emerald-400" />
+              <span className="px-2.5 py-0.5 rounded-full bg-canvas-subtle border border-border flex items-center gap-1">
+                <AudioLines className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                 Whisper + Scene AI
               </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border flex items-center gap-1">
-                <Wand2 className="w-3 h-3 text-indigo-400" />
+              <span className="px-2.5 py-0.5 rounded-full bg-canvas-subtle border border-border flex items-center gap-1">
+                <Wand2 className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
                 33 Creative Styles
               </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-surface-hover border border-border">
+              <span className="px-2.5 py-0.5 rounded-full bg-canvas-subtle border border-border">
                 9:16 · 1:1 · 16:9
               </span>
             </div>
@@ -852,7 +852,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         )}
 
         {uploadError && (
-          <div className="mt-3 p-2.5 bg-red-500/10 border border-red-500/30 rounded-lg text-xs text-red-400 flex items-center justify-center gap-2">
+          <div className="mt-3 p-2.5 bg-red-500/10 border border-red-500/30 rounded-lg text-xs text-red-700 dark:text-red-400 flex items-center justify-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{uploadError}</span>
           </div>
@@ -860,7 +860,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
       </div>
 
       {/* Video Search & Filtering Bar */}
-      <div className="space-y-3 p-4 bg-surface/40 border border-border rounded-xl">
+      <div className="space-y-3 p-4 bg-surface border border-border rounded-xl shadow-xs">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           {/* Search Box */}
           <div className="relative flex-1">
@@ -925,7 +925,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         </div>
 
         {/* Filter Controls Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
           {/* Resolution Filter */}
           <div>
             <label className="block text-[10px] text-text-muted font-medium mb-1">Resolution</label>
@@ -1064,9 +1064,9 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
 
       {/* Reconnect Drives Feedback Toast */}
       {reconcileToast && (
-        <div className="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-xs text-indigo-300 flex items-center justify-between">
+        <div className="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-xs text-indigo-700 dark:text-indigo-300 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <HardDrive className="w-4 h-4 text-indigo-400 shrink-0" />
+            <HardDrive className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
             <span>{reconcileToast}</span>
           </div>
           <button onClick={() => setReconcileToast(null)} className="hover:text-text-primary text-text-muted">
@@ -1077,7 +1077,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
 
       {/* Videos List / Grid */}
       {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {[1, 2, 3, 4, 5, 6].map((i) => (
             <Card key={i} className="p-4 space-y-3">
               <Skeleton className="h-40 w-full rounded-xl" />
@@ -1099,7 +1099,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
           onAction={hasActiveFilters ? handleResetFilters : () => fileInputRef.current?.click()}
         />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {videos.map((video) => {
             const thumbUrl = `${getGlobalThumbnailUrl(video.id)}?v=${thumbVersion}`;
             const title = (video.metadata?.title as string) || video.original_filename;
@@ -1110,8 +1110,8 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             return (
               <Card
                 key={video.id}
-                className={`group overflow-hidden rounded-xl bg-surface hover:bg-surface-hover/50 transition-colors duration-150 flex flex-col justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${
-                  isChecked ? 'border-indigo-500 ring-1 ring-indigo-500/40' : 'border-border hover:border-indigo-500/50'
+                className={`group min-w-0 overflow-hidden rounded-xl bg-surface hover:bg-surface-hover/50 transition-colors duration-150 flex flex-col justify-between ${
+                  isChecked ? 'border-indigo-500 ring-1 ring-indigo-500/40' : 'border-border hover:border-border-focus'
                 }`}
               >
                 <div>
@@ -1140,9 +1140,9 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                     )}
 
                     {/* Fallback placeholder revealed only if thumbnail fails/missing */}
-                    <div className="absolute inset-0 z-0 flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950/40 via-surface to-canvas-subtle text-text-muted pointer-events-none">
+                    <div className="absolute inset-0 z-0 flex flex-col items-center justify-center bg-canvas-subtle text-text-muted pointer-events-none">
                       {video.media_type === 'audio' ? (
-                        <Music className="w-8 h-8 opacity-75 text-indigo-400" />
+                        <Music className="w-8 h-8 opacity-75 text-indigo-600 dark:text-indigo-400" />
                       ) : (
                         <Film className="w-8 h-8 opacity-50" />
                       )}

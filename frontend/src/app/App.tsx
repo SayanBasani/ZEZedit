@@ -104,8 +104,28 @@ export const App: React.FC = () => {
   const { theme, setTheme } = useTheme();
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<NavSection>('dashboard');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(max-width: 1199px)').matches;
+    }
+    return false;
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Auto-collapse navigation rail below 1200px while still allowing manual toggling
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 1199px)');
+    const handleBreakpointChange = (e: MediaQueryListEvent) => {
+      setSidebarCollapsed(e.matches);
+    };
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleBreakpointChange);
+      return () => mq.removeEventListener('change', handleBreakpointChange);
+    }
+    mq.addListener(handleBreakpointChange);
+    return () => mq.removeListener(handleBreakpointChange);
+  }, []);
 
   const navigateTo = (tab: NavSection, path?: string) => {
     setActiveTab(tab);
@@ -355,24 +375,77 @@ export const App: React.FC = () => {
 
   const activeJobsCount = jobs.filter((j) => j.status === 'running').length;
 
+  const activeAssetTitle = (() => {
+    const aid = studioAssetId || selectedMediaAsset?.id;
+    if (!aid) return null;
+    const matched =
+      (selectedMediaAsset && selectedMediaAsset.id === aid ? selectedMediaAsset : null) ||
+      projectMedia.find((m) => m.id === aid) ||
+      null;
+    if (!matched) return null;
+    return (matched.metadata?.title as string) || matched.original_filename;
+  })();
+
+  const breadcrumbParent =
+    activeTab === 'video-dashboard'
+      ? 'Short Video Generator'
+      : activeTab === 'creative-studio'
+      ? 'Short Video Generator'
+      : activeTab === 'diagnostics' || activeTab === 'ai-providers'
+      ? 'Settings'
+      : activeTab === 'queue' || activeTab === 'social-accounts' || activeTab === 'social-settings'
+      ? 'Operations'
+      : activeTab === 'docs' || activeTab === 'setup'
+      ? 'System'
+      : 'Workspace';
+
+  const pageTitle =
+    activeTab === 'dashboard'
+      ? 'Dashboard'
+      : activeTab === 'videos'
+      ? 'Short Video Generator'
+      : activeTab === 'video-dashboard'
+      ? 'Video Edit Dashboard'
+      : activeTab === 'projects'
+      ? 'Projects Manager'
+      : activeTab === 'creative-studio'
+      ? 'Creative Studio'
+      : activeTab === 'timeline'
+      ? 'Timeline Editor'
+      : activeTab === 'music'
+      ? 'Music Library'
+      : activeTab === 'queue'
+      ? 'Central Process Manager'
+      : activeTab === 'ai-providers'
+      ? 'AI Provider Manager'
+      : activeTab === 'docs'
+      ? 'Studio Documentation'
+      : activeTab === 'social-accounts'
+      ? 'Social Accounts Center'
+      : activeTab === 'social-settings'
+      ? 'Social Platform Configuration Center'
+      : activeTab === 'settings'
+      ? 'Studio Settings'
+      : 'Setup & Diagnostics';
+
   return (
     <div className="h-screen max-h-screen w-screen overflow-hidden flex bg-canvas text-text-primary">
       {/* Mobile Backdrop Overlay */}
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-40 bg-black/60 md:hidden"
           aria-hidden="true"
         />
       )}
 
-      {/* Sidebar (Desktop Collapsible + Mobile Slide-over) */}
+      {/* Sidebar (Desktop Collapsible Rail + Auto-collapse <1200px + Mobile Slide-over) */}
       <aside
         className={`${
           mobileMenuOpen ? 'fixed inset-y-0 left-0 z-50 flex shadow-2xl' : 'hidden md:flex'
         } ${
           sidebarCollapsed ? 'w-16' : 'w-60'
-        } h-full shrink-0 flex-col bg-surface border-r border-border transition-all duration-200 select-none`}
+        } h-full shrink-0 flex-col bg-surface border-r border-border transition-[width,transform] duration-200 select-none`}
       >
         {/* Sidebar Brand Header */}
         <div className="h-14 px-3.5 border-b border-border flex items-center justify-between shrink-0">
@@ -543,48 +616,39 @@ export const App: React.FC = () => {
 
       {/* Main Viewport Container */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        {/* Top Header */}
-        <header className="h-14 shrink-0 border-b border-border bg-surface/80 backdrop-blur-md px-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Top Header (Compact, solid surface, contextual breadcrumbs) */}
+        <header className="h-14 shrink-0 border-b border-border bg-surface px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-surface-hover shrink-0"
+              className="md:hidden p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover transition-colors shrink-0"
               aria-label="Open mobile navigation"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <h2 className="text-sm font-medium text-text-primary truncate">
-              {activeTab === 'dashboard'
-                ? 'Dashboard'
-                : activeTab === 'videos'
-                ? 'Short Video Generator'
-                : activeTab === 'video-dashboard'
-                ? 'Video Edit Dashboard'
-                : activeTab === 'projects'
-                ? 'Projects Manager'
-                : activeTab === 'creative-studio'
-                ? 'Creative Studio'
-                : activeTab === 'timeline'
-                ? 'Timeline Editor'
-                : activeTab === 'music'
-                ? 'Music Library'
-                : activeTab === 'queue'
-                ? 'Central Process Manager'
-                : activeTab === 'ai-providers'
-                ? 'AI Provider Manager'
-                : activeTab === 'docs'
-                ? 'Studio Documentation'
-                : activeTab === 'social-accounts'
-                ? 'Social Accounts Center'
-                : activeTab === 'social-settings'
-                ? 'Social Platform Configuration Center'
-                : activeTab === 'settings'
-                ? 'Studio Settings'
-                : 'Setup & Diagnostics'}
-            </h2>
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 min-w-0">
+              <span className="hidden lg:inline text-xs text-text-muted shrink-0">
+                {breadcrumbParent}
+              </span>
+              <span className="hidden lg:inline text-xs text-text-muted/60 shrink-0">/</span>
+              <h2 className="text-sm font-medium text-text-primary truncate">
+                {pageTitle}
+              </h2>
+              {activeTab === 'video-dashboard' && activeAssetTitle && (
+                <>
+                  <span className="hidden xl:inline text-xs text-text-muted/60 shrink-0">/</span>
+                  <span
+                    className="hidden xl:inline text-xs text-text-secondary font-mono truncate max-w-[240px]"
+                    title={activeAssetTitle}
+                  >
+                    {activeAssetTitle}
+                  </span>
+                </>
+              )}
+            </nav>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Live CPU & RAM Resource Inspector Hover Window */}
             <ResourceInspector />
 
@@ -592,7 +656,7 @@ export const App: React.FC = () => {
             <Badge
               variant={health?.status === 'ready' ? 'success' : 'warning'}
               icon={<Shield className="w-3 h-3 shrink-0" />}
-              className="max-w-[96px] sm:max-w-none truncate"
+              className="max-w-[92px] sm:max-w-none truncate"
             >
               <span className="truncate">
                 {health?.status === 'ready' ? 'Ready' : health?.status || 'Connecting'}
@@ -602,14 +666,14 @@ export const App: React.FC = () => {
             {/* Theme Toggle Button */}
             <button
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface transition shrink-0"
+              className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors shrink-0"
               title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`}
               aria-label="Toggle theme"
             >
               {theme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" />
+                <Sun className="w-4 h-4 text-amber-500 dark:text-amber-400" />
               ) : (
-                <Moon className="w-4 h-4 text-indigo-500" />
+                <Moon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               )}
             </button>
           </div>
@@ -749,7 +813,7 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'timeline' && (
-            <div className="h-[calc(100vh-60px)] p-2">
+            <div className="h-[calc(100vh-56px)] min-h-0 overflow-hidden p-2">
               {(() => {
                 const resolvedTlProject =
                   projects.find((p) => p.id === selectedProjectId) || projects[0] || null;
@@ -774,6 +838,11 @@ export const App: React.FC = () => {
             <WorkingQueueView
               projects={projects}
               onOpenProject={() => setActiveTab('videos')}
+              onOpenVideo={(aid) => {
+                setStudioAssetId(aid);
+                setActiveTab('video-dashboard');
+                window.history.pushState(null, '', `/videos/${aid}`);
+              }}
             />
           )}
 
@@ -849,20 +918,20 @@ const SidebarNavButton: React.FC<SidebarNavButtonProps> = ({
       onClick={disabled ? undefined : onClick}
       disabled={disabled}
       title={title || (collapsed ? label : undefined)}
-      className={`w-full h-[34px] flex items-center gap-2 px-2.5 rounded-md text-xs font-medium transition select-none ${
+      className={`w-full h-[34px] flex items-center gap-2 px-2.5 rounded-lg text-xs font-medium transition-colors duration-150 select-none ${
         disabled
           ? 'opacity-40 cursor-not-allowed text-text-muted'
           : active
-          ? 'bg-surface-active text-text-primary border border-border shadow-2xs'
-          : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'
+          ? 'bg-surface-active text-text-primary border border-border'
+          : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover border border-transparent'
       } ${collapsed ? 'justify-center px-0' : ''}`}
     >
-      <span className={`shrink-0 ${active ? 'text-text-primary' : 'text-text-muted'}`}>
+      <span className={`shrink-0 ${active ? 'text-indigo-600 dark:text-indigo-400' : 'text-text-muted'}`}>
         {icon}
       </span>
       {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
       {!collapsed && badge && (
-        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-hover border border-border text-text-muted shrink-0">
+        <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-surface-hover border border-border text-text-muted shrink-0">
           {badge}
         </span>
       )}

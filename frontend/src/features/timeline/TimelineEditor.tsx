@@ -1664,9 +1664,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       )}
 
       {/* 2. Main Middle Workspace: Preview Monitor & Side Panel */}
-      <div className="flex flex-1 min-h-[300px] border-b border-neutral-800 overflow-hidden">
+      <div className="flex flex-col lg:flex-row flex-1 min-h-0 lg:min-h-[300px] border-b border-neutral-800 overflow-hidden">
         {/* Left: Preview Monitor */}
-        <div className="flex flex-1 flex-col items-center justify-between bg-neutral-900/60 p-3 relative overflow-hidden">
+        <div className="flex flex-1 min-w-0 flex-col items-center justify-between bg-neutral-900/60 p-3 relative overflow-hidden">
           {/* Aspect Ratio & Controls Header Row */}
           <div className="w-full flex items-center space-x-2 shrink-0 mb-2">
             <span className="text-xs text-neutral-400">Aspect Ratio:</span>
@@ -1686,8 +1686,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
           {/* Canvas Box */}
           <div
-            className={`border border-neutral-700 bg-black rounded shadow-2xl relative flex flex-col items-center justify-center overflow-hidden transition-all duration-200 ${
-              aspectRatio === '9:16' ? 'h-[280px] w-[158px]' : 'h-[220px] w-[391px]'
+            className={`border border-neutral-700 bg-black rounded shadow-2xl relative flex flex-col items-center justify-center overflow-hidden transition-[width,height] duration-200 max-w-full ${
+              aspectRatio === '9:16' ? 'h-[240px] sm:h-[280px] aspect-[9/16]' : 'h-[190px] sm:h-[220px] max-w-[391px] aspect-video'
             }`}
           >
             {activeMediaClip?.source_media_id ? (
