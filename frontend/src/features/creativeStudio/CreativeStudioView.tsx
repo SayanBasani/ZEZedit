@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Search,
   Sliders,
   Sparkles,
   Star,
@@ -18,10 +19,16 @@ import {
   Upload,
   User,
   Wand2,
+  X,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { Tooltip } from '../../components/ui/Tooltip';
+import {
+  AspectMiniFrame,
+  StylePreviewThumb,
+} from '../../components/creative/StylePreviewThumb';
 import {
   analyzeMusicTrack,
   applyCreativePreset,
@@ -122,6 +129,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
   const [studioTab, setStudioTab] = useState<StudioTab>('styles');
   const [categoryFilter, setCategoryFilter] = useState<StyleFilterId>('all');
+  const [styleQuery, setStyleQuery] = useState<string>('');
   const [stylesCatalog, setStylesCatalog] = useState<StyleSpec[]>([]);
   const [selectedStyleId, setSelectedStyleId] = useState<string>(() => {
     try {
@@ -139,7 +147,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
   // Contextual style inputs (subtitles OFF strictly by default)
   const [aspectKey, setAspectKey] = useState<'9:16' | '1:1' | '16:9'>('9:16');
-  const [targetDurationSec, setTargetDurationSec] = useState<number>(30);
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(40);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(false);
   const [theme, setTheme] = useState<string>('');
   const [highlightCategory, setHighlightCategory] = useState<string>('best_overall');
@@ -390,8 +398,8 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
   }, [stylesCatalog, currentStyleSpec]);
 
   const filteredStyles = useMemo(() => {
-    return stylesCatalog.filter((s) => matchesStyleFilterAndQuery(s, categoryFilter, ''));
-  }, [stylesCatalog, categoryFilter]);
+    return stylesCatalog.filter((s) => matchesStyleFilterAndQuery(s, categoryFilter, styleQuery));
+  }, [stylesCatalog, categoryFilter, styleQuery]);
 
   const activePlan = activeResponse?.plan || null;
   const activeSegments: EditingPlanSegment[] = activePlan?.segments || [];
@@ -755,110 +763,149 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
   return (
     <div
-      className={embedded ? 'p-4 space-y-4' : 'max-w-7xl mx-auto p-4 sm:p-6 space-y-5'}
+      className={embedded ? 'p-4 sm:p-5 space-y-5' : 'max-w-[1440px] mx-auto p-4 sm:p-6 space-y-5'}
       data-testid="creative-studio-view"
     >
-      {/* Top Studio Context Bar */}
-      <Card className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          {!embedded ? (
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-text-muted">Project</label>
-              <select
-                value={activeProjectId}
-                onChange={(e) => onSelectProject(e.target.value)}
-                className="h-8 rounded-md bg-canvas border border-border px-2.5 text-xs text-text-primary"
-                data-testid="studio-project-select"
-              >
-                {projects.length === 0 ? (
-                  <option value="">No projects yet</option>
-                ) : (
-                  projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-text-primary">
-                <Wand2 className="w-3.5 h-3.5 text-indigo-400" />
-                Creative Studio
-              </span>
-              {onOpenFullStudio && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={onOpenFullStudio}
-                  className="text-[11px] h-7 px-2"
+      {/* Top Studio Control Rail */}
+      <Card className="p-4 rounded-2xl bg-surface border border-border space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            {!embedded ? (
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-medium text-text-secondary">Project</label>
+                <select
+                  value={activeProjectId}
+                  onChange={(e) => onSelectProject(e.target.value)}
+                  className="h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
+                  data-testid="studio-project-select"
                 >
-                  Multi-Video Studio
-                </Button>
-              )}
-            </div>
-          )}
+                  {projects.length === 0 ? (
+                    <option value="">No projects yet</option>
+                  ) : (
+                    projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-text-primary">
+                  <Wand2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  Creative Studio
+                </span>
+                {onOpenFullStudio && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={onOpenFullStudio}
+                    className="text-xs h-7 px-2.5"
+                  >
+                    Multi-Video Studio
+                  </Button>
+                )}
+              </div>
+            )}
 
-          <div className="flex items-center gap-1 bg-canvas-subtle p-1 rounded-md border border-border">
-            {([
-              { id: 'styles', label: '33 Styles' },
-              { id: 'prompt', label: 'Custom Prompt' },
-              { id: 'presets', label: `Saved Presets (${presets.length})` },
-              { id: 'plans', label: `Saved Plans (${projectPlans.length})` },
-            ] as const).map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setStudioTab(t.id)}
-                className={`h-7 px-2.5 rounded text-xs font-medium transition ${
-                  studioTab === t.id
-                    ? 'bg-surface-active text-text-primary border border-border'
-                    : 'text-text-secondary hover:text-text-primary'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
+            <div className="inline-flex flex-wrap items-center gap-1 bg-canvas-subtle p-1 rounded-xl border border-border">
+              {([
+                { id: 'styles', label: '33 Styles' },
+                { id: 'prompt', label: 'Custom Prompt' },
+                { id: 'presets', label: `Saved Presets (${presets.length})` },
+                { id: 'plans', label: `Saved Plans (${projectPlans.length})` },
+              ] as const).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setStudioTab(t.id)}
+                  className={`h-7 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    studioTab === t.id
+                      ? 'bg-surface text-text-primary border border-border shadow-2xs'
+                      : 'text-text-secondary hover:text-text-primary border border-transparent'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
+
+          <span className="text-[11px] font-mono tabular-nums text-text-muted hidden sm:inline">
+            {stylesCatalog.length || 33} presets ready
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            {(['9:16', '1:1', '16:9'] as const).map((ar) => (
-              <button
-                key={ar}
-                onClick={() => setAspectKey(ar)}
-                className={`h-7 px-2 rounded border text-[11px] font-mono transition ${
-                  aspectKey === ar
-                    ? 'bg-surface-active border-border-focus text-text-primary'
-                    : 'bg-canvas border-border text-text-muted hover:text-text-primary'
-                }`}
-              >
-                {ar}
-              </button>
-            ))}
-          </div>
+        {/* Output Format & Timing Bar */}
+        <div className="pt-3 border-t border-border/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-text-secondary mr-0.5">Frame</span>
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-canvas-subtle border border-border">
+                {(['9:16', '1:1', '16:9'] as const).map((ar) => (
+                  <Tooltip
+                    key={ar}
+                    content={ar === '9:16' ? 'Vertical Short / Reel (9:16)' : ar === '1:1' ? 'Square Feed Post (1:1)' : 'Landscape Video (16:9)'}
+                    side="bottom"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setAspectKey(ar)}
+                      className={`h-7 px-2.5 rounded-md text-[11px] font-mono tabular-nums inline-flex items-center gap-1.5 transition-colors ${
+                        aspectKey === ar
+                          ? 'bg-surface border border-border text-text-primary shadow-2xs font-medium'
+                          : 'border border-transparent text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      <AspectMiniFrame ratio={ar} />
+                      {ar}
+                    </button>
+                  </Tooltip>
+                ))}
+              </div>
+            </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-text-muted">Target</span>
-            <input
-              type="range"
-              min={5}
-              max={90}
-              step={1}
-              value={targetDurationSec}
-              onChange={(e) => setTargetDurationSec(Number(e.target.value))}
-              className="w-24 accent-indigo-500"
-            />
-            <span className="font-mono text-xs text-text-primary w-9 tabular-nums">{targetDurationSec}s</span>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-text-secondary">Target</span>
+              <input
+                type="range"
+                min={5}
+                max={Math.max(120, targetDurationSec)}
+                step={1}
+                value={targetDurationSec}
+                onChange={(e) => setTargetDurationSec(Math.max(1, Number(e.target.value) || 40))}
+                aria-label="Target duration slider"
+                className="w-24 sm:w-28 accent-indigo-500 cursor-pointer"
+              />
+              <div className="inline-flex items-center gap-1">
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={targetDurationSec}
+                  onChange={(e) => {
+                    const next = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(next) && next >= 1) {
+                      setTargetDurationSec(next);
+                    }
+                  }}
+                  aria-label="Target duration in seconds"
+                  data-testid="studio-target-duration-input"
+                  className="w-16 h-7 rounded-lg bg-canvas border border-border px-2 text-right font-mono text-xs tabular-nums text-text-primary focus:border-border-focus focus:outline-none"
+                />
+                <span className="text-[11px] font-mono text-text-muted">s</span>
+              </div>
+            </div>
           </div>
 
           <button
+            type="button"
             onClick={() => setSubtitlesEnabled((v) => !v)}
-            className={`h-7 px-2.5 rounded border text-xs transition ${
+            className={`h-8 px-3 rounded-lg border text-xs font-medium transition-colors ${
               subtitlesEnabled
-                ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
-                : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                ? 'bg-indigo-500/12 border-indigo-500/40 text-indigo-700 dark:text-indigo-300'
+                : 'bg-canvas border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
             }`}
             data-testid="studio-subtitles-toggle"
           >
@@ -868,9 +915,9 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
       </Card>
 
       {embedded && !isVideoAnalyzed && (
-        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
           <span className="flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>Analyze this video first to unlock AI scene picking, emotions, and character cluster overrides.</span>
           </span>
           {onAnalyzeVideo && (
@@ -882,18 +929,26 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
       )}
 
       {statusError && (
-        <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-400 flex items-center justify-between">
+        <div className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
           <span>{statusError}</span>
-          <button onClick={() => setStatusError(null)} className="text-red-300 hover:text-white">
+          <button
+            type="button"
+            onClick={() => setStatusError(null)}
+            className="text-red-700 dark:text-red-300 hover:text-text-primary font-medium shrink-0"
+          >
             Dismiss
           </button>
         </div>
       )}
 
       {statusNotice && (
-        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 flex items-center justify-between">
+        <div className="px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-3">
           <span>{statusNotice}</span>
-          <button onClick={() => setStatusNotice(null)} className="text-emerald-300 hover:text-white">
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-emerald-800 dark:text-emerald-300 hover:text-text-primary font-medium shrink-0"
+          >
             Dismiss
           </button>
         </div>
@@ -901,17 +956,20 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Column: Inputs, Styles / Prompt / Presets */}
-        <div className="lg:col-span-7 space-y-5">
+        <div className="lg:col-span-7 min-w-0 space-y-5">
           {/* Source Footage & Audio Selection */}
-          <Card className="p-4 space-y-3">
-            <div className="flex items-center justify-between">
+          <Card className="p-4 rounded-2xl bg-surface border border-border space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Film className="w-4 h-4 text-text-muted" />
-                <h3 className="text-xs font-medium text-text-primary">
-                  Source videos ({selectedMediaIds.length} selected)
+                <Film className="w-4 h-4 text-text-muted shrink-0" />
+                <h3 className="text-xs font-semibold text-text-primary">
+                  Source videos
                 </h3>
+                <span className="px-2 py-0.5 rounded-md bg-canvas-subtle border border-border text-[11px] font-mono tabular-nums text-text-secondary">
+                  {selectedMediaIds.length} selected
+                </span>
               </div>
-              <span className="text-[11px] font-mono text-text-muted">
+              <span className="text-[11px] text-text-muted">
                 Multi-source pooling supported
               </span>
             </div>
@@ -921,41 +979,50 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 No videos found in this project. Upload or import a video in Short Video Generator first.
               </p>
             ) : (
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-44 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 max-h-48 overflow-y-auto pr-1">
                 {projectMedia.map((m) => {
                   const selected = selectedMediaIds.includes(m.id);
                   return (
                     <button
                       key={m.id}
+                      type="button"
                       onClick={() => toggleMediaSelection(m.id)}
-                      className={`p-2 rounded-lg border text-left flex items-center gap-2.5 transition ${
+                      className={`p-2 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                         selected
-                          ? 'bg-surface-active border-border-focus'
-                          : 'bg-canvas border-border hover:bg-surface-hover'
+                          ? 'bg-indigo-500/[0.08] border-indigo-500/60 ring-1 ring-indigo-500/20'
+                          : 'bg-canvas border-border hover:bg-surface-hover hover:border-border-focus/60'
                       }`}
                     >
                       <img
                         src={getGlobalThumbnailUrl(m.id)}
                         alt={m.original_filename}
-                        className="w-14 h-9 rounded object-cover bg-canvas-subtle shrink-0"
+                        className="w-16 h-10 rounded-lg object-cover bg-canvas-subtle border border-border/60 shrink-0"
                         onError={(e) => {
                           (e.target as HTMLElement).style.display = 'none';
                         }}
                       />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="text-xs font-medium text-text-primary truncate flex items-center gap-1.5">
                           <span className="truncate">{m.original_filename}</span>
                           {embedded && m.id === initialAssetId && (
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[9px] font-mono shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono shrink-0">
                               Active
                             </span>
                           )}
                         </p>
-                        <p className="text-[11px] font-mono text-text-muted">
-                          {fmtTime(m.duration_seconds || 0)} · {m.width || 0}x{m.height || 0}
+                        <p className="text-[11px] font-mono tabular-nums text-text-muted">
+                          {fmtTime(m.duration_seconds || 0)} · {m.width || 0}×{m.height || 0}
                         </p>
                       </div>
-                      {selected && <Check className="w-4 h-4 text-indigo-400 shrink-0" />}
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                          selected
+                            ? 'bg-indigo-600 text-white'
+                            : 'border border-border bg-surface text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
                     </button>
                   );
                 })}
@@ -963,10 +1030,10 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
             )}
 
             {/* Music & Entity Quick Strip */}
-            <div className="pt-3 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
+            <div className="pt-3.5 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-text-secondary flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="text-xs font-medium text-text-secondary flex items-center gap-1.5 whitespace-nowrap">
                     <Music className="w-3.5 h-3.5 text-text-muted shrink-0" />
                     Music track
                   </span>
@@ -979,17 +1046,19 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                       onChange={handleUploadMusic}
                     />
                     <button
+                      type="button"
                       onClick={() => musicUploadRef.current?.click()}
                       disabled={!activeProjectId || busyAction === 'music_upload'}
-                      className="text-[11px] text-text-secondary hover:text-text-primary px-1.5 py-0.5 rounded border border-border flex items-center gap-1"
+                      className="text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-hover px-2 py-1 rounded-lg border border-border flex items-center gap-1 transition-colors disabled:opacity-50"
                     >
                       <Upload className="w-3 h-3" />
                       Upload
                     </button>
                     <button
+                      type="button"
                       onClick={handleExtractMusicFromVideo}
                       disabled={!primaryMediaId || busyAction === 'music_extract'}
-                      className="text-[11px] text-text-secondary hover:text-text-primary px-1.5 py-0.5 rounded border border-border"
+                      className="text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-hover px-2 py-1 rounded-lg border border-border transition-colors disabled:opacity-50"
                     >
                       Extract
                     </button>
@@ -1002,7 +1071,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                     setSelectedMusicId(e.target.value);
                     void handleAnalyzeMusic(e.target.value);
                   }}
-                  className="w-full h-8 rounded-md bg-canvas border border-border px-2 text-xs text-text-primary"
+                  className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
                 >
                   <option value="">None (use video audio / optional)</option>
                   {musicTracks.map((t) => (
@@ -1012,17 +1081,18 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                   ))}
                 </select>
                 {musicAnalysis && (
-                  <p className="text-[11px] font-mono text-text-muted">
+                  <p className="text-[11px] font-mono tabular-nums text-text-muted">
                     {Math.round(musicAnalysis.bpm)} BPM · {musicAnalysis.beats.length} beats ·{' '}
                     {musicAnalysis.drops.length} drop(s)
                   </p>
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <span className="text-xs text-text-secondary flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-text-muted" />
-                  Detected entities ({entities.length})
+              <div className="space-y-2">
+                <span className="text-xs font-medium text-text-secondary flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-text-muted shrink-0" />
+                  Detected entities
+                  <span className="font-mono text-[11px] tabular-nums text-text-muted">({entities.length})</span>
                 </span>
                 {entities.length === 0 ? (
                   <p className="text-[11px] text-text-muted">
@@ -1033,12 +1103,12 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                     {entities.map((ent) => (
                       <div
                         key={ent.character_key}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors ${
                           characterKey === ent.character_key
-                            ? 'bg-surface-active border-border-focus text-text-primary'
+                            ? 'bg-indigo-500/12 border-indigo-500/50 text-indigo-700 dark:text-indigo-300'
                             : ent.excluded
-                            ? 'opacity-45 bg-canvas border-border text-text-muted'
-                            : 'bg-canvas border-border text-text-secondary'
+                            ? 'opacity-50 bg-canvas border-border text-text-muted'
+                            : 'bg-canvas border-border text-text-secondary hover:border-border-focus/60'
                         }`}
                       >
                         {renameTargetKey === ent.character_key ? (
@@ -1046,12 +1116,13 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                             <input
                               value={renameValue}
                               onChange={(e) => setRenameValue(e.target.value)}
-                              className="w-20 bg-surface border border-border rounded px-1 text-[11px]"
+                              className="w-20 bg-surface border border-border rounded px-1.5 py-0.5 text-[11px] text-text-primary"
                               placeholder="Name"
                             />
                             <button
+                              type="button"
                               onClick={() => handleEntityAction('rename', ent.character_key, renameValue)}
-                              className="text-indigo-400"
+                              className="text-indigo-600 dark:text-indigo-400 font-medium"
                             >
                               Save
                             </button>
@@ -1059,6 +1130,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                         ) : (
                           <>
                             <button
+                              type="button"
                               onClick={() =>
                                 setCharacterKey((prev) =>
                                   prev === ent.character_key ? '' : ent.character_key
@@ -1068,6 +1140,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                               {ent.display_name} ({ent.appearance_count})
                             </button>
                             <button
+                              type="button"
                               onClick={() => {
                                 setRenameTargetKey(ent.character_key);
                                 setRenameValue(ent.display_name);
@@ -1078,6 +1151,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                               Edit
                             </button>
                             <button
+                              type="button"
                               onClick={() =>
                                 handleEntityAction(
                                   ent.excluded ? 'restore' : 'exclude',
@@ -1101,58 +1175,96 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
           {/* Style Catalog Tab */}
           {studioTab === 'styles' && (
-            <Card className="p-4 space-y-4">
-              <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
-                {CATEGORY_TABS.map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setCategoryFilter(cat.id)}
-                    className={`h-7 px-2.5 rounded text-xs transition ${
-                      categoryFilter === cat.id
-                        ? 'bg-surface-active text-text-primary border border-border'
-                        : 'text-text-muted hover:text-text-primary'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
-                {filteredStyles.map((spec) => {
-                  const active = spec.id === selectedStyleId;
-                  return (
+            <Card className="p-4 rounded-2xl bg-surface border border-border space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-border">
+                <div className="flex flex-wrap items-center gap-1">
+                  {CATEGORY_TABS.map((cat) => (
                     <button
-                      key={spec.id}
-                      onClick={() => handleSelectStyle(spec)}
-                      className={`p-2.5 rounded-lg border text-left transition space-y-1 ${
-                        active
-                          ? 'bg-surface-active border-border-focus'
-                          : 'bg-canvas border-border hover:bg-surface-hover'
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat.id)}
+                      className={`h-7 px-2.5 rounded-lg text-xs font-medium transition-colors ${
+                        categoryFilter === cat.id
+                          ? 'bg-surface-active text-text-primary border border-border'
+                          : 'border border-transparent text-text-muted hover:text-text-primary hover:bg-surface-hover'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-text-primary truncate">
-                          <span className="font-mono text-text-muted mr-1.5">#{spec.number}</span>
-                          {spec.name}
-                        </span>
-                        <span className="text-[10px] font-mono text-text-muted shrink-0">
-                          {spec.implementation_phase}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-text-muted line-clamp-2">{spec.description}</p>
+                      {cat.label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+
+                <div className="relative w-full sm:w-48 shrink-0">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+                  <input
+                    type="text"
+                    value={styleQuery}
+                    onChange={(e) => setStyleQuery(e.target.value)}
+                    placeholder="Filter styles"
+                    aria-label="Filter styles"
+                    className="w-full h-8 pl-8 pr-7 rounded-lg bg-canvas border border-border text-xs text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none"
+                  />
+                  {styleQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setStyleQuery('')}
+                      aria-label="Clear style filter"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
 
+              {stylesCatalog.length === 0 ? (
+                <p className="text-xs text-text-muted py-6 text-center">
+                  Loading style presets...
+                </p>
+              ) : filteredStyles.length === 0 ? (
+                <p className="text-xs text-text-muted py-6 text-center">
+                  No styles match that filter.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto pr-1 pt-1">
+                  {filteredStyles.map((spec) => {
+                    const active = spec.id === selectedStyleId;
+                    return (
+                      <Tooltip
+                        key={spec.id}
+                        content={spec.description}
+                        side="top"
+                        className="w-full"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectStyle(spec)}
+                          className={`w-full p-2 rounded-xl border text-left transition-colors space-y-2 ${
+                            active
+                              ? 'bg-indigo-500/[0.10] border-indigo-500/70 ring-1 ring-indigo-500/30'
+                              : 'bg-canvas border-border hover:bg-surface-hover hover:border-border-focus/60'
+                          }`}
+                        >
+                          <StylePreviewThumb style={spec} active={active} />
+                          <div className="flex items-center justify-between gap-1.5 px-0.5">
+                            <span className="text-xs font-semibold text-text-primary truncate">
+                              {spec.name}
+                            </span>
+                          </div>
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
+              )}
+
               {currentStyleSpec && (
-                <div className="pt-3 border-t border-border space-y-3">
+                <div className="pt-3.5 border-t border-border space-y-3.5">
                   {/* Stackable Modifiers */}
                   {modifierSpecs.length > 0 && (
-                    <div className="space-y-1.5">
-                      <span className="text-xs text-text-secondary flex items-center gap-1.5">
-                        <Layers className="w-3.5 h-3.5 text-text-muted" />
+                    <div className="space-y-2">
+                      <span className="text-xs font-medium text-text-secondary flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-text-muted shrink-0" />
                         Compatible stackable modifiers
                       </span>
                       <div className="flex flex-wrap gap-1.5">
@@ -1161,11 +1273,12 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                           return (
                             <button
                               key={m.id}
+                              type="button"
                               onClick={() => toggleModifier(m.id)}
-                              className={`h-7 px-2.5 rounded border text-xs transition ${
+                              className={`h-7 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
                                 on
-                                  ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300'
-                                  : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                                  ? 'bg-indigo-500/15 border-indigo-500/45 text-indigo-700 dark:text-indigo-300'
+                                  : 'bg-canvas border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
                               }`}
                             >
                               + {m.name}
@@ -1182,11 +1295,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                       currentStyleSpec.id === 'character_edit' ||
                       currentStyleSpec.id === 'emotional_montage') && (
                       <label className="space-y-1">
-                        <span className="text-text-muted block">Theme</span>
+                        <span className="text-text-secondary block">Theme</span>
                         <select
                           value={theme}
                           onChange={(e) => setTheme(e.target.value)}
-                          className="w-full h-8 rounded bg-canvas border border-border px-2 text-xs"
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
                         >
                           <option value="">Auto</option>
                           {(currentStyleSpec.id === 'multi_clip_storytelling'
@@ -1205,11 +1318,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
                     {currentStyleSpec.id === 'moment_highlight' && (
                       <label className="space-y-1">
-                        <span className="text-text-muted block">Highlight category</span>
+                        <span className="text-text-secondary block">Highlight category</span>
                         <select
                           value={highlightCategory}
                           onChange={(e) => setHighlightCategory(e.target.value)}
-                          className="w-full h-8 rounded bg-canvas border border-border px-2 text-xs"
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
                         >
                           {HIGHLIGHT_CATEGORIES.map((c) => (
                             <option key={c} value={c}>
@@ -1224,11 +1337,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                       currentStyleSpec.id === 'travel_aesthetic' ||
                       selectedModifiers.includes('cinematic_mood')) && (
                       <label className="space-y-1">
-                        <span className="text-text-muted block">Mood color grade</span>
+                        <span className="text-text-secondary block">Mood color grade</span>
                         <select
                           value={moodPreset}
                           onChange={(e) => setMoodPreset(e.target.value)}
-                          className="w-full h-8 rounded bg-canvas border border-border px-2 text-xs"
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
                         >
                           {MOOD_PRESETS.map((mp) => (
                             <option key={mp} value={mp}>
@@ -1241,11 +1354,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
                     {currentStyleSpec.id === 'parallel_comparison' && (
                       <label className="space-y-1">
-                        <span className="text-text-muted block">Split layout</span>
+                        <span className="text-text-secondary block">Split layout</span>
                         <select
                           value={layoutMode}
                           onChange={(e) => setLayoutMode(e.target.value)}
-                          className="w-full h-8 rounded bg-canvas border border-border px-2 text-xs"
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
                         >
                           <option value="split_vertical">Top / bottom split</option>
                           <option value="side_by_side">Side by side</option>
@@ -1256,11 +1369,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                     )}
 
                     <label className="space-y-1">
-                      <span className="text-text-muted block">Cut density</span>
+                      <span className="text-text-secondary block">Cut density</span>
                       <select
                         value={cutDensity}
                         onChange={(e) => setCutDensity(e.target.value as 'low' | 'medium' | 'high')}
-                        className="w-full h-8 rounded bg-canvas border border-border px-2 text-xs"
+                        className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
                       >
                         <option value="low">Slow / breathing</option>
                         <option value="medium">Balanced</option>
@@ -1272,12 +1385,12 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                       currentStyleSpec.id === 'trailer_teaser' ||
                       selectedModifiers.includes('typography_based')) && (
                       <label className="space-y-1 sm:col-span-2">
-                        <span className="text-text-muted block">Optional opening hook text</span>
+                        <span className="text-text-secondary block">Optional opening hook text</span>
                         <input
                           value={hookText}
                           onChange={(e) => setHookText(e.target.value)}
                           placeholder="Leave blank for none"
-                          className="w-full h-8 rounded bg-canvas border border-border px-2.5 text-xs"
+                          className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none"
                         />
                       </label>
                     )}
@@ -1286,9 +1399,9 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                   {/* Style 13 / 14 Conditional AI Voice & Avatar Presenter Setup Card */}
                   {(currentStyleSpec.requires_tts || currentStyleSpec.requires_avatar) && (
                     <div
-                      className={`p-3.5 rounded-xl bg-canvas border space-y-2.5 ${
+                      className={`p-3.5 rounded-xl bg-canvas-subtle border space-y-3 ${
                         currentStyleSpec.requires_avatar
-                          ? 'border-indigo-500/45'
+                          ? 'border-indigo-500/40'
                           : 'border-sky-500/40'
                       }`}
                       data-testid={
@@ -1300,35 +1413,35 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-text-primary flex items-center gap-1.5">
                           {currentStyleSpec.requires_avatar ? (
-                            <User className="w-3.5 h-3.5 text-indigo-400" />
+                            <User className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                           ) : (
-                            <Mic className="w-3.5 h-3.5 text-sky-400" />
+                            <Mic className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
                           )}
                           {currentStyleSpec.requires_avatar
                             ? 'Avatar Presenter & Face Commentary Setup'
                             : 'AI Voice & Script Commentary Setup'}
                         </span>
-                        <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
                           {currentStyleSpec.requires_avatar && (
                             <button
                               type="button"
                               data-testid="studio-toggle-avatar-enabled"
                               aria-pressed={avatarEnabled}
                               onClick={() => setAvatarEnabled((prev) => !prev)}
-                              className={`px-2 py-0.5 rounded-full font-sans font-medium border transition-colors cursor-pointer ${
+                              className={`px-2.5 py-0.5 rounded-full font-sans font-medium border transition-colors cursor-pointer ${
                                 avatarEnabled
-                                  ? 'bg-indigo-500/20 border-indigo-400/60 text-indigo-200'
+                                  ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-700 dark:text-indigo-200'
                                   : 'bg-surface border-border text-text-secondary'
                               }`}
                             >
                               {avatarEnabled ? 'AI Avatar: ON' : 'AI Avatar: OFF'}
                             </button>
                           )}
-                          <span className="text-emerald-300">
+                          <span className="text-emerald-700 dark:text-emerald-300 tabular-nums">
                             {ttsProviders.filter((p) => p.availability_status === 'available_verified').length}{' '}
                             ready engine(s)
                           </span>
-                          <span className="text-text-muted px-1.5 py-0.5 rounded bg-surface border border-border">
+                          <span className="text-text-muted px-1.5 py-0.5 rounded-md bg-surface border border-border">
                             {currentStyleSpec.requires_avatar ? 'Custom Face/Voice: ZE-13.2–4' : 'Ref Voice: ZE-13.4'}
                           </span>
                         </div>
@@ -1339,16 +1452,16 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                         value={scriptText}
                         onChange={(e) => setScriptText(e.target.value)}
                         placeholder="Optional narration script (auto-generated from scenes if blank)"
-                        className="w-full rounded bg-surface border border-border p-2 text-xs text-text-primary"
+                        className="w-full rounded-lg bg-surface border border-border p-2.5 text-xs text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none"
                       />
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                         <label className="space-y-1">
-                          <span className="text-text-muted block">Delivery</span>
+                          <span className="text-text-secondary block">Delivery</span>
                           <select
                             value={deliveryStyle}
                             onChange={(e) => setDeliveryStyle(e.target.value)}
-                            className="w-full h-8 rounded bg-surface border border-border px-2"
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-text-primary focus:border-border-focus focus:outline-none"
                           >
                             <option value="storytelling">Storytelling</option>
                             <option value="dramatic">Dramatic</option>
@@ -1360,11 +1473,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                         {currentStyleSpec.requires_avatar && avatarEnabled && (
                           <>
                             <label className="space-y-1">
-                              <span className="text-text-muted block">Presenter preset</span>
+                              <span className="text-text-secondary block">Presenter preset</span>
                               <select
                                 value={presenterId}
                                 onChange={(e) => setPresenterId(e.target.value)}
-                                className="w-full h-8 rounded bg-surface border border-border px-2"
+                                className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-text-primary focus:border-border-focus focus:outline-none"
                               >
                                 {presenterPresets.map((ap) => (
                                   <option key={ap.presenter_id} value={ap.presenter_id}>
@@ -1384,11 +1497,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                               </select>
                             </label>
                             <label className="space-y-1">
-                              <span className="text-text-muted block">Presenter layout</span>
+                              <span className="text-text-secondary block">Presenter layout</span>
                               <select
                                 value={presenterLayout}
                                 onChange={(e) => setPresenterLayout(e.target.value)}
-                                className="w-full h-8 rounded bg-surface border border-border px-2"
+                                className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-text-primary focus:border-border-focus focus:outline-none"
                               >
                                 <option value="pip_br">Compact corner (bottom-right)</option>
                                 <option value="pip_bl">Compact corner (bottom-left)</option>
@@ -1412,11 +1525,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
           {/* Custom Prompt (Style 25) Tab */}
           {studioTab === 'prompt' && (
-            <Card className="p-4 space-y-3">
-              <div className="flex items-center justify-between">
+            <Card className="p-4 rounded-2xl bg-surface border border-border space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Wand2 className="w-4 h-4 text-text-muted" />
-                  <h3 className="text-xs font-medium text-text-primary">
+                  <Wand2 className="w-4 h-4 text-text-muted shrink-0" />
+                  <h3 className="text-xs font-semibold text-text-primary">
                     Custom prompt instruction (Style 25)
                   </h3>
                 </div>
@@ -1424,11 +1537,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
               </div>
 
               <textarea
-                rows={3}
+                rows={4}
                 value={promptText}
                 onChange={(e) => setPromptText(e.target.value)}
                 placeholder="Describe mood, pacing, focus character, duration, music sync, or captions opt-in (e.g., 25s fast dark noir action compilation with velocity slow mo)"
-                className="w-full rounded-lg bg-canvas border border-border p-3 text-xs text-text-primary focus:border-border-focus focus:outline-none"
+                className="w-full rounded-xl bg-canvas border border-border p-3 text-xs text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none"
                 data-testid="custom-prompt-textarea"
               />
 
@@ -1440,8 +1553,9 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 ].map((sample) => (
                   <button
                     key={sample}
+                    type="button"
                     onClick={() => setPromptText(sample)}
-                    className="px-2 py-1 rounded bg-canvas-subtle border border-border text-[11px] text-text-secondary hover:text-text-primary"
+                    className="px-2.5 py-1 rounded-lg bg-canvas-subtle border border-border text-[11px] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
                   >
                     {sample}
                   </button>
@@ -1471,12 +1585,12 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
               {promptPreview && (
                 <div
-                  className="p-3 rounded-lg bg-canvas-subtle border border-border text-xs space-y-1.5"
+                  className="p-3.5 rounded-xl bg-canvas-subtle border border-border text-xs space-y-1.5"
                   data-testid="prompt-preview-result"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-text-muted">Routed style:</span>
-                    <span className="font-mono text-text-primary">
+                    <span className="font-mono font-medium text-text-primary">
                       {humanizeToken(promptPreview.resolved_delegate_style_id)}
                     </span>
                     {promptPreview.mood_preset && (
@@ -1485,7 +1599,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                     <Badge variant={promptPreview.subtitles_enabled ? 'info' : 'default'}>
                       {promptPreview.subtitles_enabled ? 'Captions ON' : 'Captions OFF'}
                     </Badge>
-                    <span className="font-mono text-text-muted">{promptPreview.target_duration_sec}s</span>
+                    <span className="font-mono tabular-nums text-text-muted">{promptPreview.target_duration_sec}s</span>
                   </div>
                   <p className="text-[11px] text-text-secondary">{promptPreview.explanation}</p>
                 </div>
@@ -1495,9 +1609,9 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
           {/* Saved Presets Tab */}
           {studioTab === 'presets' && (
-            <Card className="p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-medium text-text-primary">Saved recipes & prompt presets</h3>
+            <Card className="p-4 rounded-2xl bg-surface border border-border space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-text-primary">Saved recipes &amp; prompt presets</h3>
                 <Button
                   size="sm"
                   variant="outline"
@@ -1509,38 +1623,39 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
               </div>
 
               {presets.length === 0 ? (
-                <p className="text-xs text-text-muted py-4">
+                <p className="text-xs text-text-muted py-6 text-center">
                   No saved presets yet. Configure a style or prompt and save it as a reusable preset.
                 </p>
               ) : (
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                   {presets.map((p) => (
                     <div
                       key={p.id}
-                      className="p-3 rounded-lg bg-canvas border border-border flex items-center justify-between gap-3"
+                      className="p-3 rounded-xl bg-canvas border border-border hover:border-border-focus/60 flex items-center justify-between gap-3 transition-colors"
                     >
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
+                            type="button"
                             onClick={async () => {
                               const upd = await updateCreativePreset(p.id, { is_favorite: !p.is_favorite });
                               setPresets((prev) => prev.map((x) => (x.id === p.id ? upd : x)));
                             }}
                             title="Toggle favorite"
-                            className="text-text-muted hover:text-amber-400"
+                            className="text-text-muted hover:text-amber-500 transition-colors"
                           >
                             <Star
                               className={`w-3.5 h-3.5 ${p.is_favorite ? 'fill-amber-400 text-amber-400' : ''}`}
                             />
                           </button>
                           <span className="text-xs font-medium text-text-primary truncate">{p.name}</span>
-                          <span className="text-[11px] font-mono text-text-muted shrink-0">
+                          <span className="text-[11px] font-mono tabular-nums text-text-muted shrink-0">
                             {humanizeToken(p.primary_style_id)} · {p.use_count}{' '}
                             {p.use_count === 1 ? 'use' : 'uses'}
                           </span>
                         </div>
                         {p.prompt_text && (
-                          <p className="text-[11px] text-text-muted truncate">{p.prompt_text}</p>
+                          <p className="text-[11px] text-text-muted truncate pl-5">{p.prompt_text}</p>
                         )}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1553,11 +1668,12 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                           Apply
                         </Button>
                         <button
+                          type="button"
                           onClick={async () => {
                             await deleteCreativePreset(p.id);
                             setPresets((prev) => prev.filter((x) => x.id !== p.id));
                           }}
-                          className="p-1.5 rounded text-text-muted hover:text-red-400"
+                          className="p-1.5 rounded-lg text-text-muted hover:text-red-500 hover:bg-red-500/10 transition-colors"
                           title="Delete preset"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1572,24 +1688,25 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
           {/* Saved Project Plans Tab */}
           {studioTab === 'plans' && (
-            <Card className="p-4 space-y-3">
-              <h3 className="text-xs font-medium text-text-primary">
-                Saved creative editing plans ({projectPlans.length})
-              </h3>
+            <Card className="p-4 rounded-2xl bg-surface border border-border space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-text-primary">Saved creative editing plans</h3>
+                <span className="text-[11px] font-mono tabular-nums text-text-muted">{projectPlans.length} saved</span>
+              </div>
               {projectPlans.length === 0 ? (
-                <p className="text-xs text-text-muted py-4">
+                <p className="text-xs text-text-muted py-6 text-center">
                   No plans generated in this project yet.
                 </p>
               ) : (
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                   {projectPlans.map((pl) => (
                     <div
                       key={pl.id}
-                      className="p-3 rounded-lg bg-canvas border border-border flex items-center justify-between gap-3"
+                      className="p-3 rounded-xl bg-canvas border border-border hover:border-border-focus/60 flex items-center justify-between gap-3 transition-colors"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="text-xs font-medium text-text-primary truncate">{pl.title}</p>
-                        <p className="text-[11px] font-mono text-text-muted">
+                        <p className="text-[11px] font-mono tabular-nums text-text-muted">
                           {pl.style.primary_style_name} · {pl.segments.length} segs · {fmtTime(pl.total_duration_seconds)}
                         </p>
                       </div>
@@ -1610,16 +1727,16 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
             </Card>
           )}
 
-          {/* Save Preset Drawer & Primary Generate Action */}
-          <Card className="p-4 space-y-3">
+          {/* Active Configuration Dock & Primary Generate Action */}
+          <Card className="p-4 rounded-2xl bg-surface border border-border space-y-3">
             {showSavePresetBox && (
-              <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-border">
+              <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-border">
                 <input
                   ref={presetInputRef}
                   value={presetSaveName}
                   onChange={(e) => setPresetSaveName(e.target.value)}
                   placeholder="Preset name (e.g., Dark Action Beat Sync)"
-                  className="flex-1 min-w-[180px] h-8 rounded bg-canvas border border-border px-2.5 text-xs"
+                  className="flex-1 min-w-[180px] h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none"
                   data-testid="preset-name-input"
                 />
                 <Button
@@ -1642,16 +1759,26 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-text-secondary">
-                <span className="font-medium text-text-primary">
+              <div className="min-w-0 space-y-1">
+                <div className="text-xs text-text-primary font-semibold truncate">
                   {studioTab === 'prompt' ? 'Custom Prompt-Driven Edit' : currentStyleSpec?.name || selectedStyleId}
-                </span>
-                {selectedModifiers.length > 0 && (
-                  <span className="text-text-muted"> + {selectedModifiers.map(humanizeToken).join(', ')}</span>
-                )}
+                  {selectedModifiers.length > 0 && (
+                    <span className="font-normal text-text-secondary">
+                      {' '}
+                      + {selectedModifiers.map(humanizeToken).join(', ')}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums text-text-muted">
+                  <span className="px-1.5 py-0.5 rounded bg-canvas-subtle border border-border">{aspectKey}</span>
+                  <span className="px-1.5 py-0.5 rounded bg-canvas-subtle border border-border">{targetDurationSec}s target</span>
+                  <span className="px-1.5 py-0.5 rounded bg-canvas-subtle border border-border">
+                    {subtitlesEnabled ? 'Captions ON' : 'Captions OFF'}
+                  </span>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <Button
                   size="sm"
                   variant="outline"
@@ -1662,9 +1789,10 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 </Button>
                 <Button
                   variant="primary"
+                  size="sm"
                   onClick={handleGenerateSequence}
                   isLoading={busyAction === 'generate'}
-                  leftIcon={<Sparkles className="w-4 h-4" />}
+                  leftIcon={<Sparkles className="w-3.5 h-3.5" />}
                   data-testid="generate-creative-sequence-btn"
                 >
                   Generate Editable Sequence
@@ -1675,12 +1803,12 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         </div>
 
         {/* Right Column: Live Pre-Render Sequence Preview & Recoverable Render */}
-        <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-4">
-          <Card className="p-4 space-y-4">
-            <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
-              <div>
-                <h3 className="text-xs font-medium text-text-primary">Pre-render sequence preview</h3>
-                <p className="text-[11px] font-mono text-text-muted">
+        <div className="lg:col-span-5 min-w-0 space-y-5 lg:sticky lg:top-4">
+          <Card className="p-4 rounded-2xl bg-surface border border-border space-y-4">
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+              <div className="min-w-0">
+                <h3 className="text-xs font-semibold text-text-primary">Pre-render sequence preview</h3>
+                <p className="text-[11px] font-mono tabular-nums text-text-muted mt-0.5 truncate">
                   {activePlan
                     ? `${activePlan.segments.length} segments · ${fmtTime(activePlan.total_duration_seconds)}`
                     : 'Compile any style to preview segments'}
@@ -1692,6 +1820,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                   size="sm"
                   variant="outline"
                   onClick={() => onOpenTimeline(activePlan.project_id)}
+                  className="shrink-0"
                 >
                   Open Timeline Editor
                 </Button>
@@ -1701,7 +1830,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
             {activePlan && currentPreviewSeg ? (
               <>
                 <div
-                  className={`relative bg-black rounded-lg border border-border overflow-hidden flex items-center justify-center ${
+                  className={`relative bg-black rounded-xl border border-border overflow-hidden flex items-center justify-center ${
                     aspectKey === '9:16'
                       ? 'aspect-[9/16] max-h-[420px] mx-auto'
                       : aspectKey === '1:1'
@@ -1720,40 +1849,45 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                     style={{ filter: previewCssFilter }}
                     data-testid="creative-preview-video"
                   />
-                  <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between bg-black/75 rounded px-2.5 py-1 text-[11px] font-mono text-white">
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between bg-black/80 border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums text-white">
                     <button
+                      type="button"
                       onClick={togglePreviewPlay}
-                      className="flex items-center gap-1 hover:text-indigo-300"
+                      className="flex items-center gap-1.5 hover:text-indigo-300 transition-colors"
                     >
                       {isPreviewPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                       <span>{isPreviewPlaying ? 'Pause' : 'Play Seq'}</span>
                     </button>
-                    <span>
+                    <span className="truncate ml-2">
                       Seg {activeSegIndex + 1}/{activeSegments.length} · {fmtTime(currentPreviewSeg.source_in)}→
                       {fmtTime(currentPreviewSeg.source_out)}
                     </span>
                   </div>
                 </div>
 
-                {/* Style & Signal Summary */}
-                <div className="grid grid-cols-2 gap-2 text-[11px] bg-canvas p-2.5 rounded-lg border border-border">
-                  <div>
-                    <span className="text-text-muted">Style:</span>{' '}
-                    <span className="text-text-primary font-medium">{activePlan.style.primary_style_name}</span>
+                {/* Style & Signal Summary (2x2 Grid) */}
+                <div className="grid grid-cols-2 gap-2.5 text-[11px]">
+                  <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border min-w-0">
+                    <span className="text-[10px] text-text-muted block">Style</span>
+                    <span className="text-text-primary font-medium truncate block">
+                      {activePlan.style.primary_style_name}
+                    </span>
                   </div>
-                  <div>
-                    <span className="text-text-muted">Subtitles:</span>{' '}
-                    <span className="font-mono text-text-primary">
+                  <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border min-w-0">
+                    <span className="text-[10px] text-text-muted block">Subtitles</span>
+                    <span className="font-mono text-text-primary block">
                       {activePlan.style.subtitles_enabled ? 'ON' : 'OFF (default)'}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-text-muted">Pacing:</span>{' '}
-                    <span className="font-mono text-text-primary">{activePlan.style.pacing}</span>
+                  <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border min-w-0">
+                    <span className="text-[10px] text-text-muted block">Pacing</span>
+                    <span className="font-mono text-text-primary capitalize block">
+                      {activePlan.style.pacing}
+                    </span>
                   </div>
-                  <div>
-                    <span className="text-text-muted">Layers:</span>{' '}
-                    <span className="font-mono text-text-primary">
+                  <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border min-w-0">
+                    <span className="text-[10px] text-text-muted block">Layers</span>
+                    <span className="font-mono tabular-nums text-text-primary truncate block">
                       {activePlan.voiceover_clips.length} VO · {activePlan.sfx_events.length} SFX ·{' '}
                       {activePlan.text_overlays.length} Text
                     </span>
@@ -1761,27 +1895,38 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 </div>
 
                 {/* Segment Storyboard List */}
-                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                   {activeSegments.map((seg, idx) => (
                     <button
                       key={`${seg.source_media_id}_${idx}`}
+                      type="button"
                       onClick={() => {
                         setActiveSegIndex(idx);
                         setIsPreviewPlaying(false);
                       }}
-                      className={`w-full p-2 rounded border text-left flex items-center justify-between gap-2 text-xs transition ${
+                      className={`w-full px-2.5 py-2 rounded-lg border text-left flex items-center justify-between gap-2 text-xs transition-colors ${
                         idx === activeSegIndex
-                          ? 'bg-surface-active border-border-focus text-text-primary'
-                          : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover'
+                          ? 'bg-indigo-500/[0.08] border-indigo-500/50 text-text-primary'
+                          : 'bg-canvas border-border text-text-secondary hover:bg-surface-hover hover:text-text-primary'
                       }`}
                     >
-                      <div className="min-w-0 flex-1 flex items-center gap-1.5">
-                        <span className="font-mono text-text-muted shrink-0">#{idx + 1}</span>
-                        <span className="truncate">{seg.label}</span>
+                      <div className="min-w-0 flex-1 flex items-center gap-2">
+                        <span className="text-[10px] font-mono tabular-nums text-text-muted shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <span className="truncate font-medium">{seg.label}</span>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] text-text-muted">
-                        {seg.transition_in && <span>{seg.transition_in}</span>}
-                        {seg.speed_segments?.length > 0 && <span>ramp</span>}
+                      <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-[10px] text-text-muted">
+                        {seg.transition_in && (
+                          <span className="px-1.5 py-0.5 rounded bg-canvas-subtle border border-border">
+                            {seg.transition_in}
+                          </span>
+                        )}
+                        {seg.speed_segments?.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
+                            ramp
+                          </span>
+                        )}
                         <span>
                           {seg.source_in.toFixed(1)}–{seg.source_out.toFixed(1)}s
                         </span>
@@ -1791,14 +1936,15 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 </div>
 
                 {/* Final Render & Recovery Controls */}
-                <div className="pt-3 border-t border-border space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="pt-3.5 border-t border-border space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <Button
                       variant="primary"
+                      size="sm"
                       onClick={handleRenderFinalVideo}
                       isLoading={busyAction === 'render' || renderJob?.status === 'running' || renderJob?.status === 'queued'}
                       disabled={!activePlan.timeline_id}
-                      leftIcon={<Download className="w-4 h-4" />}
+                      leftIcon={<Download className="w-3.5 h-3.5" />}
                       data-testid="render-final-mp4-btn"
                     >
                       Render Final MP4
@@ -1813,11 +1959,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
 
                   {renderJob && (
                     <div
-                      className="p-3 rounded-lg bg-canvas border border-border text-xs space-y-2"
+                      className="p-3.5 rounded-xl bg-canvas-subtle border border-border text-xs space-y-2.5"
                       data-testid="studio-render-job-card"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-text-secondary">{renderJob.id}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] text-text-secondary truncate">{renderJob.id}</span>
                         <Badge
                           variant={
                             renderJob.status === 'completed'
@@ -1832,23 +1978,25 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                       </div>
 
                       {(renderJob.status === 'running' || renderJob.status === 'queued') && (
-                        <div className="space-y-1">
-                          <div className="h-1.5 w-full rounded bg-surface-hover overflow-hidden">
+                        <div className="space-y-1.5">
+                          <div className="h-1.5 w-full rounded-full bg-surface-active overflow-hidden">
                             <div
-                              className="h-full bg-indigo-500 transition-all"
+                              className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
                               style={{ width: `${Math.max(5, renderJob.progress_pct || 0)}%` }}
                             />
                           </div>
-                          <p className="text-[11px] font-mono text-text-muted flex items-center gap-1.5">
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            {renderJob.current_stage || 'rendering'} ({Math.round(renderJob.progress_pct || 0)}%)
+                          <p className="text-[11px] font-mono tabular-nums text-text-muted flex items-center gap-1.5">
+                            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                            <span>
+                              {renderJob.current_stage || 'rendering'} ({Math.round(renderJob.progress_pct || 0)}%)
+                            </span>
                           </p>
                         </div>
                       )}
 
                       {(renderJob.status === 'failed' || renderJob.status === 'interrupted') && (
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                          <span className="text-[11px] text-red-400 truncate">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-red-700 dark:text-red-300 truncate flex-1">
                             {renderJob.error_message || 'Render interrupted — checkpoint preserved'}
                           </span>
                           <Button
@@ -1859,7 +2007,7 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                             leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
                             data-testid="recover-render-job-btn"
                           >
-                            Recover & Retry
+                            Recover &amp; Retry
                           </Button>
                         </div>
                       )}
@@ -1870,24 +2018,26 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                             src={getExportVideoUrl(activeProjectId, renderedExportId)}
                             controls
                             playsInline
-                            className="w-full max-h-56 rounded bg-black border border-border"
+                            className="w-full max-h-56 rounded-lg bg-black border border-border"
                             data-testid="rendered-mp4-player"
                           />
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                            <span className="text-emerald-400">Rendered export verified and ready</span>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                              Rendered export verified and ready
+                            </span>
                             <div className="flex items-center gap-3">
                               {onOpenGeneratedVideos && (
                                 <button
                                   type="button"
                                   onClick={onOpenGeneratedVideos}
-                                  className="text-indigo-300 hover:text-indigo-200 hover:underline font-medium"
+                                  className="text-indigo-700 dark:text-indigo-300 hover:underline font-medium"
                                 >
                                   Open Generated Videos
                                 </button>
                               )}
                               <a
                                 href={getExportDownloadUrl(activeProjectId, renderedExportId)}
-                                className="text-indigo-400 hover:underline font-mono"
+                                className="text-indigo-700 dark:text-indigo-300 hover:underline font-mono"
                               >
                                 Download MP4
                               </a>
@@ -1900,9 +2050,11 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 </div>
               </>
             ) : (
-              <div className="py-12 text-center text-xs text-text-muted space-y-2">
-                <Film className="w-7 h-7 mx-auto opacity-40" />
-                <p>Select source footage and a creative style or custom prompt, then compile an editable sequence.</p>
+              <div className="py-14 px-4 rounded-xl bg-canvas-subtle border border-dashed border-border text-center text-xs text-text-muted space-y-2">
+                <Film className="w-7 h-7 mx-auto opacity-45" />
+                <p className="max-w-xs mx-auto leading-relaxed">
+                  Select source footage and a creative style or custom prompt, then compile an editable sequence.
+                </p>
               </div>
             )}
           </Card>

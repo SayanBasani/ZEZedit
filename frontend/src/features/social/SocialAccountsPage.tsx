@@ -20,6 +20,7 @@ import {
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { Tooltip } from '../../components/ui/Tooltip';
 import {
   disconnectSocialAccount,
   fetchSocialAccounts,
@@ -187,21 +188,23 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
-          <h1 className="text-xl font-semibold text-white">Social Accounts</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Connect your YouTube channels, Instagram Professional accounts, and Facebook Pages once with official authorization.
-          </p>
+          <h1 className="text-xl font-semibold text-text-primary flex items-center gap-2">
+            Social Accounts
+            <Tooltip content="Connect YouTube channels, Instagram Professional accounts, and Facebook Pages once with official OAuth." side="bottom">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] font-normal text-text-muted cursor-help">?</span>
+            </Tooltip>
+          </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap rounded-lg bg-slate-900 p-0.5 border border-slate-800 mr-2">
+          <div className="flex flex-wrap rounded-lg bg-surface p-0.5 border border-border mr-2">
             <button
               type="button"
               onClick={() => setMainTab('accounts')}
               className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
                 mainTab === 'accounts'
                   ? 'bg-indigo-600 text-white shadow'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-text-muted hover:text-text-primary'
               }`}
             >
               Connected Accounts
@@ -212,7 +215,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
               className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
                 mainTab === 'history'
                   ? 'bg-indigo-600 text-white shadow'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-text-muted hover:text-text-primary'
               }`}
             >
               Publishing History
@@ -223,7 +226,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
               className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
                 mainTab === 'bulk'
                   ? 'bg-indigo-600 text-white shadow'
-                  : 'text-slate-400 hover:text-white'
+                  : 'text-text-muted hover:text-text-primary'
               }`}
             >
               Bulk Scheduler
@@ -304,12 +307,12 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="p-2.5 rounded-xl bg-slate-900 border border-border">
+                    <div className="p-2.5 rounded-xl bg-surface border border-border">
                       {renderPlatformLogo(plat.platform)}
                     </div>
                     <div>
-                      <h2 className="text-sm font-bold text-white">{plat.name}</h2>
-                      <div className="text-[11px] text-slate-400 font-mono">
+                      <h2 className="text-sm font-bold text-text-primary">{plat.name}</h2>
+                      <div className="text-[11px] text-text-muted font-mono">
                         {count} account{count === 1 ? '' : 's'} ({activeCount} active)
                       </div>
                     </div>
@@ -319,7 +322,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
                   </Badge>
                 </div>
 
-                <p className="text-xs text-slate-400">{plat.description}</p>
+                <p className="text-xs text-text-muted">{plat.description}</p>
               </div>
 
               <div className="pt-2 border-t border-border flex flex-wrap items-center gap-2">
@@ -363,7 +366,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
       {/* Connected Accounts List */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-white">
+          <h2 className="text-sm font-bold text-text-primary">
             {expandedPlatform
               ? `Connected ${expandedPlatform.charAt(0).toUpperCase() + expandedPlatform.slice(1)} Accounts (${visibleAccounts.length})`
               : `All Connected Accounts (${visibleAccounts.length})`}
@@ -381,9 +384,9 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
 
         {visibleAccounts.length === 0 ? (
           <Card className="p-8 rounded-2xl border-border bg-surface text-center space-y-2">
-            <ShieldCheck className="w-8 h-8 text-slate-500 mx-auto" />
-            <div className="text-xs font-semibold text-slate-300">No accounts connected yet</div>
-            <p className="text-[11px] text-slate-400 max-w-md mx-auto">
+            <ShieldCheck className="w-8 h-8 text-text-muted mx-auto" />
+            <div className="text-xs font-semibold text-text-secondary">No accounts connected yet</div>
+            <p className="text-[11px] text-text-muted max-w-md mx-auto">
               Click <strong>Add Account</strong> on any platform card above to launch the guided step-by-step connection wizard.
             </p>
           </Card>
@@ -393,7 +396,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
               <Card key={acc.id} className="p-4 rounded-xl border-border bg-surface space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex items-start gap-3 min-w-0">
-                    <div className="p-2 rounded-lg bg-slate-900 border border-border shrink-0">
+                    <div className="p-2 rounded-lg bg-surface border border-border shrink-0">
                       {renderPlatformLogo(acc.platform, 'w-5 h-5')}
                     </div>
 
@@ -405,7 +408,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
                               type="text"
                               value={editingLabelValue}
                               onChange={(e) => setEditingLabelValue(e.target.value)}
-                              className="px-2 py-1 text-xs rounded bg-slate-950 border border-indigo-500 text-white"
+                              className="px-2 py-1 text-xs rounded bg-canvas border border-indigo-500 text-text-primary"
                             />
                             <Button variant="primary" size="sm" onClick={() => void handleSaveLabel(acc.id)} className="text-[11px]">
                               Save
@@ -416,7 +419,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
                           </div>
                         ) : (
                           <>
-                            <h3 className="text-sm font-bold text-white truncate">
+                            <h3 className="text-sm font-bold text-text-primary truncate">
                               {acc.user_label || acc.account_name}
                             </h3>
                             <button
@@ -425,7 +428,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
                                 setEditingLabelId(acc.id);
                                 setEditingLabelValue(acc.user_label || acc.account_name);
                               }}
-                              className="text-slate-400 hover:text-white"
+                              className="text-text-muted hover:text-text-primary"
                               title="Edit display label"
                             >
                               <Edit3 className="w-3 h-3" />
@@ -437,7 +440,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
                         </Badge>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400 font-mono">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-text-muted font-mono">
                         <span>Name: {acc.account_name}</span>
                         <span>•</span>
                         <span>ID: {acc.account_id || acc.id}</span>
@@ -449,7 +452,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-3 text-[10px] text-text-muted">
                         <span>Authorized: {new Date(acc.authorized_at || acc.created_at).toLocaleString()}</span>
                         {acc.last_validated_at && (
                           <span>• Last checked: {new Date(acc.last_validated_at).toLocaleString()}</span>
@@ -462,7 +465,7 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
                       {acc.scopes && acc.scopes.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1 pt-1">
                           {acc.scopes.map((sc) => (
-                            <span key={sc} className="px-1.5 py-0.5 rounded bg-slate-900 border border-border text-[10px] font-mono text-slate-400">
+                            <span key={sc} className="px-1.5 py-0.5 rounded bg-surface border border-border text-[10px] font-mono text-text-muted">
                               {sc.replace('https://www.googleapis.com/auth/', '')}
                             </span>
                           ))}
@@ -561,22 +564,22 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
       {/* Disconnect Confirmation Modal */}
       {disconnectTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-red-800/50 bg-slate-900 p-6 space-y-4 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-red-800/50 bg-surface p-6 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-full bg-red-950 text-red-400 border border-red-800/40">
                 <ShieldAlert className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-text-primary">
                   Disconnect "{disconnectTarget.user_label || disconnectTarget.account_name}"?
                 </h3>
-                <p className="text-xs text-slate-400 mt-1">
+                <p className="text-xs text-text-muted mt-1">
                   Review what happens when disconnecting this {disconnectTarget.platform} account:
                 </p>
               </div>
             </div>
 
-            <ul className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-[11px] text-slate-300 list-disc list-inside">
+            <ul className="p-3 rounded-xl bg-canvas border border-border space-y-1.5 text-[11px] text-text-secondary list-disc list-inside">
               <li>ZEZEdit will revoke authorization (where supported) and delete stored credentials.</li>
               <li>This account will no longer be available for future publishing unless reconnected.</li>
               <li>Your existing publication history in ZEZEdit will remain preserved.</li>
@@ -628,22 +631,22 @@ export const SocialAccountsPage: React.FC<SocialAccountsPageProps> = ({
       {/* Troubleshooting Modal */}
       {showTroubleshooting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs overflow-y-auto">
-          <div className="w-full max-w-2xl rounded-2xl border border-border bg-slate-900 p-6 space-y-4 shadow-2xl max-h-[85vh] flex flex-col">
+          <div className="w-full max-w-2xl rounded-2xl border border-border bg-surface p-6 space-y-4 shadow-2xl max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-sm font-bold text-white">Social Account Connection Troubleshooting</h3>
-              <button onClick={() => setShowTroubleshooting(false)} className="text-slate-400 hover:text-white">
+              <h3 className="text-sm font-bold text-text-primary">Social Account Connection Troubleshooting</h3>
+              <button onClick={() => setShowTroubleshooting(false)} className="text-text-muted hover:text-text-primary">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
               {troubleshooting.map((item) => (
-                <div key={item.code} className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1 text-xs">
+                <div key={item.code} className="p-3 rounded-xl bg-canvas border border-border space-y-1 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-white">{item.title}</span>
-                    <span className="text-[10px] font-mono text-slate-400">{item.platforms.join(', ')}</span>
+                    <span className="font-bold text-text-primary">{item.title}</span>
+                    <span className="text-[10px] font-mono text-text-muted">{item.platforms.join(', ')}</span>
                   </div>
-                  <p className="text-[11px] text-slate-400">
-                    <strong className="text-slate-300">Cause:</strong> {item.cause}
+                  <p className="text-[11px] text-text-muted">
+                    <strong className="text-text-secondary">Cause:</strong> {item.cause}
                   </p>
                   <p className="text-[11px] text-emerald-300">
                     <strong>Fix:</strong> {item.resolution}

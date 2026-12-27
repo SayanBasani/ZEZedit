@@ -314,7 +314,7 @@ export const MediaRelinkModal: React.FC<MediaRelinkModalProps> = ({
                   <Upload className="w-8 h-8 mb-1 text-text-secondary" />
                   <p className="text-sm font-medium text-text-primary">Choose replacement video file</p>
                   <p className="text-xs">Drag and drop or click to browse</p>
-                  <p className="text-[10px] font-mono text-zinc-500 pt-1">Supported: MP4, MOV, MKV, AVI, WEBM</p>
+                  <p className="text-[10px] font-mono text-text-muted pt-1">Supported: MP4, MOV, MKV, AVI, WEBM</p>
                 </div>
               )}
             </div>
@@ -326,7 +326,7 @@ export const MediaRelinkModal: React.FC<MediaRelinkModalProps> = ({
                   <span className="text-text-primary font-medium">{uploadStatusText || 'Transferring...'}</span>
                   <span className="font-mono text-indigo-400">{uploadProgress}%</span>
                 </div>
-                <div className="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-surface-hover rounded-full overflow-hidden">
                   <div
                     className="h-full bg-indigo-500 transition-all duration-150"
                     style={{ width: `${uploadProgress}%` }}
@@ -432,7 +432,7 @@ export const MediaRelinkModal: React.FC<MediaRelinkModalProps> = ({
 
         {/* Force relink checkbox if mismatch or duration differs */}
         {(requiresForce || inspectionResult?.warnings.length) && (
-          <label className="flex items-start gap-2 p-2 bg-zinc-900 border border-border rounded-lg text-xs cursor-pointer">
+          <label className="flex items-start gap-2 p-2 bg-surface border border-border rounded-lg text-xs cursor-pointer">
             <input
               type="checkbox"
               checked={forceRelink}

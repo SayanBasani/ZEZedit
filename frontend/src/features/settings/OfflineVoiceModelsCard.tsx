@@ -14,6 +14,7 @@ import {
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
+import { Tooltip } from '../../components/ui/Tooltip';
 import {
   deleteKokoroVoiceModel,
   downloadKokoroVoiceModel,
@@ -147,7 +148,7 @@ export const OfflineVoiceModelsCard: React.FC = () => {
     <Card className="space-y-4" data-testid="offline-voice-models-card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-300">
+          <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center text-indigo-700 dark:text-indigo-300">
             <Volume2 className="w-4 h-4" />
           </div>
           <div>
@@ -176,13 +177,13 @@ export const OfflineVoiceModelsCard: React.FC = () => {
       </div>
 
       {notice && (
-        <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/35 text-xs text-emerald-300 flex items-center gap-2">
+        <div className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/35 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>{notice}</span>
         </div>
       )}
       {error && (
-        <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/35 text-xs text-red-300">
+        <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/35 text-xs text-red-700 dark:text-red-300">
           {error}
         </div>
       )}
@@ -292,21 +293,22 @@ export const OfflineVoiceModelsCard: React.FC = () => {
                 <span className="text-[11px] font-medium text-text-secondary">Male Voices</span>
                 <div className="flex flex-wrap gap-1.5">
                   {maleVoices.map((v) => (
-                    <button
-                      key={v.voice_id}
-                      type="button"
-                      disabled={busyAction !== null}
-                      onClick={() => void handlePreview(v.voice_id)}
-                      data-testid={`preview-voice-${v.voice_id}`}
-                      className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
-                        selectedVoice === v.voice_id
-                          ? 'bg-indigo-500/20 border-indigo-400/60 text-indigo-200'
-                          : 'bg-surface border-border text-text-secondary hover:text-text-primary'
-                      }`}
-                    >
-                      <Play className="w-2.5 h-2.5" />
-                      {v.display_name.split(' ')[0]}
-                    </button>
+                    <Tooltip key={v.voice_id} content={`${v.display_name} · ${v.language}`} side="top">
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() => void handlePreview(v.voice_id)}
+                        data-testid={`preview-voice-${v.voice_id}`}
+                        className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
+                          selectedVoice === v.voice_id
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-700 dark:text-indigo-200'
+                            : 'bg-surface border-border text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        <Play className="w-2.5 h-2.5" />
+                        {v.display_name.split(' ')[0]}
+                      </button>
+                    </Tooltip>
                   ))}
                 </div>
               </div>
@@ -314,21 +316,22 @@ export const OfflineVoiceModelsCard: React.FC = () => {
                 <span className="text-[11px] font-medium text-text-secondary">Female Voices</span>
                 <div className="flex flex-wrap gap-1.5">
                   {femaleVoices.map((v) => (
-                    <button
-                      key={v.voice_id}
-                      type="button"
-                      disabled={busyAction !== null}
-                      onClick={() => void handlePreview(v.voice_id)}
-                      data-testid={`preview-voice-${v.voice_id}`}
-                      className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
-                        selectedVoice === v.voice_id
-                          ? 'bg-indigo-500/20 border-indigo-400/60 text-indigo-200'
-                          : 'bg-surface border-border text-text-secondary hover:text-text-primary'
-                      }`}
-                    >
-                      <Play className="w-2.5 h-2.5" />
-                      {v.display_name.split(' ')[0]}
-                    </button>
+                    <Tooltip key={v.voice_id} content={`${v.display_name} · ${v.language}`} side="top">
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() => void handlePreview(v.voice_id)}
+                        data-testid={`preview-voice-${v.voice_id}`}
+                        className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 transition-colors cursor-pointer ${
+                          selectedVoice === v.voice_id
+                            ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-700 dark:text-indigo-200'
+                            : 'bg-surface border-border text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        <Play className="w-2.5 h-2.5" />
+                        {v.display_name.split(' ')[0]}
+                      </button>
+                    </Tooltip>
                   ))}
                 </div>
               </div>
@@ -352,7 +355,7 @@ export const OfflineVoiceModelsCard: React.FC = () => {
         <div className="p-2.5 rounded-lg bg-canvas border border-border space-y-0.5">
           <div className="flex items-center justify-between gap-1">
             <span className="font-medium text-text-primary flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-sky-400" />
+              <Cpu className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
               Ollama LLMs
             </span>
             <Badge variant={status?.ollama.online ? 'success' : 'default'} className="text-[10px]">
@@ -382,7 +385,7 @@ export const OfflineVoiceModelsCard: React.FC = () => {
         <div className="p-2.5 rounded-lg bg-canvas border border-border space-y-0.5">
           <div className="flex items-center justify-between gap-1">
             <span className="font-medium text-text-primary flex items-center gap-1.5">
-              <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+              <Volume2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
               Windows SAPI
             </span>
             <Badge variant={status?.windows_sapi.ready ? 'default' : 'warning'} className="text-[10px]">

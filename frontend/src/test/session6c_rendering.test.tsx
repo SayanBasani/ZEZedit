@@ -108,9 +108,10 @@ describe('Session 6C: Generated Videos and Batch Export UI', () => {
       expect(screen.getByText('Interview Clip')).toBeDefined();
     });
 
-    // Switch to Generated Videos tab (which now hosts Discovered Candidates per ZE-14.2)
+    // Switch to Generated Videos tab -> Discovered Candidates sub-tab
     const videosTab = screen.getByRole('button', { name: /Generated Videos/i });
     fireEvent.click(videosTab);
+    fireEvent.click(screen.getByRole('button', { name: /Discovered Candidates/i }));
 
     // Verify candidates load
     await waitFor(() => {

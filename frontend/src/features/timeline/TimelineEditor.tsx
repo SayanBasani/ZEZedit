@@ -1450,7 +1450,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
   if (!currentProject) {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-neutral-400">
+      <div className="flex h-full items-center justify-center p-8 text-text-secondary">
         Please select a project to open the Timeline Editor.
       </div>
     );
@@ -1458,7 +1458,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-neutral-400">
+      <div className="flex h-full items-center justify-center p-8 text-text-secondary">
         <Clock className="mr-2 h-5 w-5 animate-spin text-indigo-400" />
         Loading sequence and multi-track timeline...
       </div>
@@ -1472,7 +1472,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
         <p className="font-semibold">{error || 'Timeline sequence could not be loaded.'}</p>
         <button
           onClick={loadTimelineData}
-          className="mt-4 rounded bg-neutral-800 px-4 py-2 text-sm text-neutral-200 hover:bg-neutral-700"
+          className="mt-4 rounded bg-surface-hover px-4 py-2 text-sm text-text-primary hover:bg-surface-active"
         >
           Retry
         </button>
@@ -1484,64 +1484,64 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
   const totalRulerWidth = timelineDuration * zoomLevel;
 
   return (
-    <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
+    <div className="flex h-full flex-col bg-canvas text-text-primary">
       {/* 1. Header Toolbar */}
-      <div className="flex min-h-[56px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900 px-4 py-2">
-        <div className="flex items-center space-x-3 min-w-0">
-          <div className="flex items-center space-x-2 min-w-0">
-            <Layers className="h-5 w-5 text-indigo-400 shrink-0" />
-            <span className="font-semibold truncate max-w-[260px]" title={timeline.name}>{timeline.name}</span>
-            <span className="rounded bg-neutral-800 px-2 py-0.5 text-xs text-neutral-400 shrink-0">
+      <div className="flex min-h-[56px] shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-border bg-surface px-4 py-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="text-sm font-semibold text-text-primary truncate max-w-[240px]" title={timeline.name}>{timeline.name}</span>
+            <span className="rounded-md bg-canvas-subtle border border-border px-2 py-0.5 text-[11px] font-mono tabular-nums text-text-secondary shrink-0">
               Rev {timeline.revision}
             </span>
           </div>
 
-          <div className="h-4 w-px bg-neutral-800" />
+          <div className="h-4 w-px bg-border" />
 
           {/* Timecode readout */}
-          <div className="flex items-center space-x-1 font-mono tabular-nums text-sm text-indigo-300">
-            <Clock className="h-4 w-4 text-indigo-400" />
-            <span>{formatTimecode(playheadTime)}</span>
-            <span className="text-xs text-neutral-500">/ {formatTimecode(timeline.duration)}</span>
+          <div className="flex items-center gap-1.5 rounded-lg bg-canvas-subtle border border-border px-2.5 py-1 font-mono tabular-nums text-xs text-indigo-700 dark:text-indigo-300">
+            <Clock className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="font-semibold">{formatTimecode(playheadTime)}</span>
+            <span className="text-text-muted">/ {formatTimecode(timeline.duration)}</span>
           </div>
         </div>
 
         {/* Operation buttons */}
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Undo / Redo */}
-          <button
-            onClick={handleUndo}
-            disabled={!canUndo}
-            title="Undo (Ctrl+Z)"
-            className={`rounded p-1.5 transition-colors ${canUndo ? 'text-neutral-200 hover:bg-neutral-800' : 'text-neutral-600 cursor-not-allowed'}`}
-          >
-            <Undo2 className="h-4 w-4" />
-          </button>
-          <button
-            onClick={handleRedo}
-            disabled={!canRedo}
-            title="Redo (Ctrl+Y)"
-            className={`rounded p-1.5 transition-colors ${canRedo ? 'text-neutral-200 hover:bg-neutral-800' : 'text-neutral-600 cursor-not-allowed'}`}
-          >
-            <Redo2 className="h-4 w-4" />
-          </button>
-
-          <div className="h-4 w-px bg-neutral-800" />
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-canvas-subtle border border-border">
+            <button
+              onClick={handleUndo}
+              disabled={!canUndo}
+              title="Undo (Ctrl+Z)"
+              className={`rounded-md p-1.5 transition-colors ${canUndo ? 'text-text-primary hover:bg-surface-hover' : 'text-text-muted/50 cursor-not-allowed'}`}
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={handleRedo}
+              disabled={!canRedo}
+              title="Redo (Ctrl+Y)"
+              className={`rounded-md p-1.5 transition-colors ${canRedo ? 'text-text-primary hover:bg-surface-hover' : 'text-text-muted/50 cursor-not-allowed'}`}
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
           {/* Edit Actions */}
           <button
             onClick={handleSplitAtPlayhead}
             title="Split Clip at Playhead (S)"
-            className="flex items-center space-x-1 rounded-lg bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-700 transition-colors"
+            className="flex h-8 items-center gap-1 rounded-lg bg-canvas-subtle border border-border px-2.5 text-xs font-medium text-text-primary hover:bg-surface-hover transition-colors"
           >
-            <Scissors className="h-3.5 w-3.5 text-indigo-400" />
+            <Scissors className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>Split</span>
           </button>
           <button
             onClick={handleDuplicateSelected}
             disabled={!selectedClipId}
             title="Duplicate Selected Clip (D)"
-            className={`flex items-center space-x-1 rounded px-2.5 py-1 text-xs transition-colors ${selectedClipId ? 'bg-neutral-800 text-neutral-200 hover:bg-neutral-700' : 'bg-neutral-900 text-neutral-600 cursor-not-allowed'}`}
+            className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${selectedClipId ? 'bg-canvas-subtle border-border text-text-primary hover:bg-surface-hover' : 'bg-canvas-subtle/50 border-border/60 text-text-muted/60 cursor-not-allowed'}`}
           >
             <Copy className="h-3.5 w-3.5" />
             <span>Duplicate</span>
@@ -1550,7 +1550,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             onClick={handleDeleteSelected}
             disabled={!selectedClipId}
             title="Delete Selected Clip (Del)"
-            className={`flex items-center space-x-1 rounded px-2.5 py-1 text-xs transition-colors ${selectedClipId ? 'bg-red-950/60 text-red-300 hover:bg-red-900/80' : 'bg-neutral-900 text-neutral-600 cursor-not-allowed'}`}
+            className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${selectedClipId ? 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300 hover:bg-red-500/20' : 'bg-canvas-subtle/50 border-border/60 text-text-muted/60 cursor-not-allowed'}`}
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Delete</span>
@@ -1559,45 +1559,45 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             onClick={handleRippleDeleteSelected}
             disabled={!selectedClipId}
             title="Ripple Delete Selected Clip (Shift+Del)"
-            className={`flex items-center space-x-1 rounded px-2.5 py-1 text-xs transition-colors ${selectedClipId ? 'bg-rose-950/80 text-rose-200 border border-rose-800/60 hover:bg-rose-900' : 'bg-neutral-900 text-neutral-600 cursor-not-allowed'}`}
+            className={`flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${selectedClipId ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20' : 'bg-canvas-subtle/50 border-border/60 text-text-muted/60 cursor-not-allowed'}`}
             data-testid="timeline-ripple-delete"
           >
-            <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+            <Trash2 className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
             <span>Ripple Del</span>
           </button>
           {selectedClip && selectedClip.linked_clip_id ? (
             <button
               onClick={handleUnlinkSelected}
               title="Unlink Synchronized Partner Clip"
-              className="flex items-center space-x-1 rounded bg-indigo-950/80 border border-indigo-800/60 px-2.5 py-1 text-xs text-indigo-300 hover:bg-indigo-900"
+              className="flex h-8 items-center gap-1 rounded-lg bg-indigo-500/15 border border-indigo-500/35 px-2.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/25 transition-colors"
               data-testid="timeline-unlink-btn"
             >
-              <Unlink className="h-3.5 w-3.5 text-indigo-400" />
+              <Unlink className="h-3.5 w-3.5" />
               <span>Unlink</span>
             </button>
           ) : selectedClip ? (
             <button
               onClick={handleLinkSelectedPrompt}
               title="Link with Video/Audio Clip"
-              className="flex items-center space-x-1 rounded-lg bg-neutral-800 px-2.5 py-1 text-xs text-neutral-300 hover:bg-neutral-700 transition-colors"
+              className="flex h-8 items-center gap-1 rounded-lg bg-canvas-subtle border border-border px-2.5 text-xs font-medium text-text-primary hover:bg-surface-hover transition-colors"
               data-testid="timeline-link-btn"
             >
-              <Link2 className="h-3.5 w-3.5 text-indigo-400" />
+              <Link2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>Link</span>
             </button>
           ) : null}
           <button
             onClick={handleAddTextOverlay}
             title="Add Text Overlay"
-            className="flex items-center space-x-1 rounded-lg bg-neutral-800 border border-neutral-700/60 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-700 transition-colors"
+            className="flex h-8 items-center gap-1 rounded-lg bg-canvas-subtle border border-border px-2.5 text-xs font-medium text-text-primary hover:bg-surface-hover transition-colors"
           >
-            <Type className="h-3.5 w-3.5 text-indigo-400" />
+            <Type className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>Add Text</span>
           </button>
           <button
             onClick={handleOpenCandidatesPicker}
             title="Add Discovered Highlight Candidates to Sequence"
-            className="flex items-center space-x-1 rounded-lg bg-indigo-500/15 px-2.5 py-1 text-xs text-indigo-300 hover:bg-indigo-500/25 border border-indigo-500/30 transition-colors"
+            className="flex h-8 items-center gap-1 rounded-lg bg-indigo-500/12 border border-indigo-500/30 px-2.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5" />
             <span>Add Highlights</span>
@@ -1606,48 +1606,48 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             onClick={handleValidateSequence}
             title="Pre-export sequence validation & clip health check"
             disabled={isValidating}
-            className="flex items-center space-x-1 rounded bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-700"
+            className="flex h-8 items-center gap-1 rounded-lg bg-canvas-subtle border border-border px-2.5 text-xs font-medium text-text-primary hover:bg-surface-hover transition-colors disabled:opacity-60"
           >
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>{isValidating ? 'Validating...' : 'Validate Sequence'}</span>
           </button>
 
           <button
             onClick={() => setShowCaptionsModal(true)}
             title="Generate Animated Karaoke Captions from Speech Transcripts"
-            className="flex items-center space-x-1 rounded-lg bg-indigo-500/15 px-2.5 py-1 text-xs text-indigo-300 hover:bg-indigo-500/25 border border-indigo-500/30 transition-colors"
+            className="flex h-8 items-center gap-1 rounded-lg bg-indigo-500/12 border border-indigo-500/30 px-2.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors"
             data-testid="timeline-generate-captions-btn"
           >
-            <Captions className="h-3.5 w-3.5 text-indigo-400" />
+            <Captions className="h-3.5 w-3.5" />
             <span>Auto Captions</span>
           </button>
-          <div className="flex items-center space-x-1 bg-neutral-800/80 rounded-lg p-0.5 border border-neutral-700/50">
+          <div className="inline-flex h-8 items-center gap-0.5 bg-canvas-subtle rounded-lg p-0.5 border border-border">
             <button
               onClick={() => handleExportSidecar('srt')}
               title="Export Subtitles as SubRip (.SRT)"
-              className="flex items-center space-x-1 rounded px-2 py-0.5 text-[10px] text-neutral-300 hover:text-white hover:bg-neutral-700 transition-colors"
+              className="flex h-full items-center gap-1 rounded-md px-2 text-[10px] font-mono text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
               data-testid="export-sidecar-srt-btn"
             >
-              <FileText className="h-3 w-3 text-indigo-400" />
+              <FileText className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
               <span>.SRT</span>
             </button>
             <button
               onClick={() => handleExportSidecar('vtt')}
               title="Export Subtitles as WebVTT (.VTT)"
-              className="flex items-center space-x-1 rounded px-2 py-0.5 text-[10px] text-neutral-300 hover:text-white hover:bg-neutral-700 transition-colors"
+              className="flex h-full items-center gap-1 rounded-md px-2 text-[10px] font-mono text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
               data-testid="export-sidecar-vtt-btn"
             >
-              <FileText className="h-3 w-3 text-sky-400" />
+              <FileText className="h-3 w-3 text-sky-600 dark:text-sky-400" />
               <span>.VTT</span>
             </button>
           </div>
 
-          <div className="h-4 w-px bg-neutral-800" />
+          <div className="h-4 w-px bg-border mx-0.5" />
 
           {/* Render Timeline Button */}
           <button
             onClick={handleRenderTimeline}
-            className="flex items-center space-x-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white border border-indigo-500/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-indigo-500 transition-colors"
+            className="flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white border border-indigo-500/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-indigo-500 transition-colors"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Render Video</span>
@@ -1657,36 +1657,41 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
       {/* Render status message */}
       {renderStatus && (
-        <div className="flex items-center justify-between bg-amber-950/60 border-b border-amber-900/60 px-4 py-1.5 text-xs text-amber-200">
+        <div className="flex items-center justify-between bg-amber-500/12 border-b border-amber-500/30 px-4 py-1.5 text-xs text-amber-800 dark:text-amber-200">
           <span>{renderStatus}</span>
-          <button onClick={() => setRenderStatus(null)} className="hover:text-white">✕</button>
+          <button onClick={() => setRenderStatus(null)} className="hover:text-text-primary font-medium">✕</button>
         </div>
       )}
 
       {/* 2. Main Middle Workspace: Preview Monitor & Side Panel */}
-      <div className="flex flex-col lg:flex-row flex-1 min-h-0 lg:min-h-[300px] border-b border-neutral-800 overflow-hidden">
+      <div className="flex flex-col lg:flex-row flex-1 min-h-0 lg:min-h-[300px] border-b border-border overflow-hidden">
         {/* Left: Preview Monitor */}
-        <div className="flex flex-1 min-w-0 flex-col items-center justify-between bg-neutral-900/60 p-3 relative overflow-hidden">
+        <div className="flex flex-1 min-w-0 flex-col items-center justify-between bg-canvas-subtle p-3.5 relative overflow-hidden">
           {/* Aspect Ratio & Controls Header Row */}
-          <div className="w-full flex items-center space-x-2 shrink-0 mb-2">
-            <span className="text-xs text-neutral-400">Aspect Ratio:</span>
-            <button
-              onClick={() => setAspectRatio('9:16')}
-              className={`rounded-md px-2.5 py-1 text-xs transition-colors ${aspectRatio === '9:16' ? 'bg-indigo-600 text-white font-medium border border-indigo-500/40' : 'bg-neutral-800 text-neutral-400 hover:text-neutral-200'}`}
-            >
-              9:16 Portrait
-            </button>
-            <button
-              onClick={() => setAspectRatio('16:9')}
-              className={`rounded-md px-2.5 py-1 text-xs transition-colors ${aspectRatio === '16:9' ? 'bg-indigo-600 text-white font-medium border border-indigo-500/40' : 'bg-neutral-800 text-neutral-400 hover:text-neutral-200'}`}
-            >
-              16:9 Landscape
-            </button>
+          <div className="w-full flex flex-wrap items-center justify-between gap-2 shrink-0 mb-2">
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-surface border border-border">
+              <span className="text-[11px] text-text-muted px-2">Canvas</span>
+              <button
+                onClick={() => setAspectRatio('9:16')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${aspectRatio === '9:16' ? 'bg-indigo-600 text-white' : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'}`}
+              >
+                9:16 Portrait
+              </button>
+              <button
+                onClick={() => setAspectRatio('16:9')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${aspectRatio === '16:9' ? 'bg-indigo-600 text-white' : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'}`}
+              >
+                16:9 Landscape
+              </button>
+            </div>
+            <span className="text-[11px] font-mono tabular-nums text-text-muted">
+              {timeline.canvas_width}×{timeline.canvas_height} · {timeline.fps} fps
+            </span>
           </div>
 
           {/* Canvas Box */}
           <div
-            className={`border border-neutral-700 bg-black rounded shadow-2xl relative flex flex-col items-center justify-center overflow-hidden transition-[width,height] duration-200 max-w-full ${
+            className={`border border-border bg-black rounded-xl shadow-lg relative flex flex-col items-center justify-center overflow-hidden transition-[width,height] duration-200 max-w-full ${
               aspectRatio === '9:16' ? 'h-[240px] sm:h-[280px] aspect-[9/16]' : 'h-[190px] sm:h-[220px] max-w-[391px] aspect-video'
             }`}
           >
@@ -1695,7 +1700,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                 <video
                   ref={videoRef}
                   src={`/api/v1/media/${activeMediaClip.source_media_id}/stream`}
-                  className="w-full h-full object-cover transition-all"
+                  className="w-full h-full object-cover"
                   playsInline
                   muted={isVideoMuted}
                   style={{
@@ -1715,15 +1720,15 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   />
                 ) : null}
                 {/* Active Clip Title pill */}
-                <div className="absolute top-2 left-2 bg-black/70 px-1.5 py-0.5 rounded text-[9px] font-mono text-neutral-300 truncate max-w-[120px] pointer-events-none">
+                <div className="absolute top-2 left-2 bg-black/75 border border-white/10 px-2 py-0.5 rounded-md text-[10px] font-mono text-white/90 truncate max-w-[160px] pointer-events-none">
                   Preview: {activeMediaClip.name}
                 </div>
               </div>
             ) : (
               /* Fallback representation when no video clip is at playhead */
-              <div className="text-center p-2">
-                <Film className="mx-auto h-8 w-8 text-neutral-700 mb-1" />
-                <p className="text-[10px] text-neutral-400 font-mono">
+              <div className="text-center p-3">
+                <Film className="mx-auto h-8 w-8 text-white/30 mb-1.5" />
+                <p className="text-[11px] text-white/75 font-mono">
                   {selectedClip ? `Selected: ${selectedClip.name}` : 'Sequence Preview'}
                 </p>
                 <p className="text-[10px] text-indigo-300 font-mono tabular-nums mt-0.5">
@@ -1824,7 +1829,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
           </div>
 
           {/* Transport Controls */}
-          <div className="mt-3 flex items-center space-x-3">
+          <div className="mt-3 inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-surface border border-border">
             <button
               onClick={() => setIsPlaying(!isPlaying)}
               className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-white border border-indigo-500/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-indigo-500 transition-colors"
@@ -1835,40 +1840,40 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             <button
               onClick={() => setIsVideoMuted(!isVideoMuted)}
               title={isVideoMuted ? 'Unmute Preview' : 'Mute Preview'}
-              className="p-1 rounded text-neutral-400 hover:text-white"
+              className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
             >
               {isVideoMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
-            <span className="text-xs font-mono tabular-nums text-neutral-400">
+            <span className="text-xs font-mono tabular-nums text-text-primary">
               {playheadTime.toFixed(2)}s
             </span>
           </div>
         </div>
 
         {/* Right Side Panel: Inspector & AI Assistant */}
-        <div className="w-80 border-l border-neutral-800 bg-neutral-900 flex flex-col">
+        <div className="w-full lg:w-80 xl:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-surface flex flex-col min-h-0">
           {/* Tabs */}
-          <div className="flex border-b border-neutral-800">
+          <div className="flex gap-1 p-1.5 border-b border-border bg-canvas-subtle">
             <button
               onClick={() => setActiveTab('inspector')}
-              className={`flex-1 py-2.5 text-xs font-medium border-b-2 transition-colors ${
+              className={`flex-1 py-2 rounded-lg text-xs font-medium transition-colors ${
                 activeTab === 'inspector'
-                  ? 'border-indigo-500 text-indigo-400 bg-neutral-800/40'
-                  : 'border-transparent text-neutral-400 hover:text-neutral-200'
+                  ? 'bg-surface border border-border text-text-primary shadow-2xs'
+                  : 'border border-transparent text-text-secondary hover:text-text-primary'
               }`}
             >
-              <Sliders className="inline mr-1.5 h-3.5 w-3.5" />
+              <Sliders className="inline mr-1.5 h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
               Inspector
             </button>
             <button
               onClick={() => setActiveTab('ai')}
-              className={`flex-1 py-2.5 text-xs font-medium border-b-2 transition-colors ${
+              className={`flex-1 py-2 rounded-lg text-xs font-medium transition-colors ${
                 activeTab === 'ai'
-                  ? 'border-indigo-500 text-indigo-400 bg-neutral-800/40'
-                  : 'border-transparent text-neutral-400 hover:text-neutral-200'
+                  ? 'bg-surface border border-border text-text-primary shadow-2xs'
+                  : 'border border-transparent text-text-secondary hover:text-text-primary'
               }`}
             >
-              <Sparkles className="inline mr-1.5 h-3.5 w-3.5" />
+              <Sparkles className="inline mr-1.5 h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
               AI Editor
             </button>
           </div>
@@ -1879,7 +1884,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
               {selectedClip ? (
                 <>
                   <div>
-                    <label className="text-neutral-400 font-semibold block mb-1">Clip Name</label>
+                    <label className="text-text-secondary font-semibold block mb-1">Clip Name</label>
                     <input
                       type="text"
                       value={selectedClip.name}
@@ -1900,27 +1905,27 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                           );
                         })
                       }
-                      className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-neutral-100 text-xs"
+                      className="w-full rounded bg-surface-hover border border-border px-2 py-1 text-text-primary text-xs"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <span className="text-neutral-400 block mb-0.5">Start Time</span>
-                      <span className="font-mono text-neutral-200">{selectedClip.timeline_start.toFixed(2)}s</span>
+                      <span className="text-text-secondary block mb-0.5">Start Time</span>
+                      <span className="font-mono text-text-primary">{selectedClip.timeline_start.toFixed(2)}s</span>
                     </div>
                     <div>
-                      <span className="text-neutral-400 block mb-0.5">Duration</span>
-                      <span className="font-mono text-neutral-200">{getClipDuration(selectedClip).toFixed(2)}s</span>
+                      <span className="text-text-secondary block mb-0.5">Duration</span>
+                      <span className="font-mono text-text-primary">{getClipDuration(selectedClip).toFixed(2)}s</span>
                     </div>
                   </div>
 
                   {/* Sequence Reordering */}
-                  <div className="bg-neutral-800/60 p-2.5 rounded-lg border border-neutral-700/60 space-y-1.5">
-                    <span className="text-neutral-300 font-semibold block text-[11px] flex items-center justify-between">
+                  <div className="bg-canvas-subtle p-2.5 rounded-lg border border-border space-y-1.5">
+                    <span className="text-text-secondary font-semibold block text-[11px] flex items-center justify-between">
                       <span>Clip Sequencing</span>
                       {selectedClip.candidate_id && (
-                        <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 text-[9px] px-1.5 py-0.5 rounded font-mono">
+                        <span className="bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/35 text-[9px] px-1.5 py-0.5 rounded font-mono">
                           Candidate
                         </span>
                       )}
@@ -1928,7 +1933,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     <div className="flex gap-2">
                       <button
                         onClick={() => handleMoveClip('left')}
-                        className="flex-1 flex items-center justify-center gap-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 py-1.5 rounded text-neutral-200 hover:text-white transition"
+                        className="flex-1 flex items-center justify-center gap-1 bg-surface-hover hover:bg-surface-active border border-border py-1.5 rounded text-text-primary hover:text-text-primary transition"
                         title="Move clip earlier in timeline order"
                       >
                         <ArrowLeft className="h-3 w-3" />
@@ -1936,7 +1941,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       </button>
                       <button
                         onClick={() => handleMoveClip('right')}
-                        className="flex-1 flex items-center justify-center gap-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 py-1.5 rounded text-neutral-200 hover:text-white transition"
+                        className="flex-1 flex items-center justify-center gap-1 bg-surface-hover hover:bg-surface-active border border-border py-1.5 rounded text-text-primary hover:text-text-primary transition"
                         title="Move clip later in timeline order"
                       >
                         <span>Move Right</span>
@@ -1947,9 +1952,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Source Trimming */}
                   {selectedClip.clip_type === 'video' && (
-                    <div className="grid grid-cols-2 gap-2 bg-neutral-800/40 p-2 rounded-lg border border-neutral-700/50">
+                    <div className="grid grid-cols-2 gap-2 bg-canvas-subtle p-2 rounded-lg border border-border">
                       <div>
-                        <label className="text-neutral-400 block mb-0.5 text-[10px]">Source In (s)</label>
+                        <label className="text-text-secondary block mb-0.5 text-[10px]">Source In (s)</label>
                         <input
                           type="number"
                           step="0.1"
@@ -1975,11 +1980,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               });
                             }
                           }}
-                          className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                          className="w-full rounded bg-surface border border-border px-1.5 py-0.5 text-xs text-text-primary font-mono"
                         />
                       </div>
                       <div>
-                        <label className="text-neutral-400 block mb-0.5 text-[10px]">Source Out (s)</label>
+                        <label className="text-text-secondary block mb-0.5 text-[10px]">Source Out (s)</label>
                         <input
                           type="number"
                           step="0.1"
@@ -2005,7 +2010,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               });
                             }
                           }}
-                          className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                          className="w-full rounded bg-surface border border-border px-1.5 py-0.5 text-xs text-text-primary font-mono"
                         />
                       </div>
                     </div>
@@ -2013,7 +2018,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Volume Slider */}
                   <div>
-                    <div className="flex justify-between text-neutral-400 mb-1">
+                    <div className="flex justify-between text-text-secondary mb-1">
                       <span>Audio Volume</span>
                       <span>{Math.round(selectedClip.volume * 100)}%</span>
                     </div>
@@ -2046,11 +2051,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Audio Fades (In / Out) */}
                   {(selectedClip.clip_type === 'audio' || selectedClip.clip_type === 'video') && (
-                    <div className="bg-neutral-800/40 p-2.5 rounded-lg border border-neutral-700/50 space-y-2">
-                      <span className="text-neutral-300 font-semibold block text-[11px]">Audio Fades & Pacing</span>
+                    <div className="bg-canvas-subtle p-2.5 rounded-lg border border-border space-y-2">
+                      <span className="text-text-secondary font-semibold block text-[11px]">Audio Fades & Pacing</span>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade In (s)</label>
+                          <label className="text-text-secondary block mb-0.5 text-[10px]">Fade In (s)</label>
                           <input
                             type="number"
                             step="0.1"
@@ -2075,12 +2080,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                 );
                               });
                             }}
-                            className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                            className="w-full rounded bg-surface border border-border px-1.5 py-0.5 text-xs text-text-primary font-mono"
                             data-testid="clip-fade-in-input"
                           />
                         </div>
                         <div>
-                          <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade Out (s)</label>
+                          <label className="text-text-secondary block mb-0.5 text-[10px]">Fade Out (s)</label>
                           <input
                             type="number"
                             step="0.1"
@@ -2105,7 +2110,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                 );
                               });
                             }}
-                            className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                            className="w-full rounded bg-surface border border-border px-1.5 py-0.5 text-xs text-text-primary font-mono"
                             data-testid="clip-fade-out-input"
                           />
                         </div>
@@ -2114,21 +2119,21 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   )}
 
                   {/* Linked Clip Status */}
-                  <div className="bg-neutral-800/40 p-2.5 rounded-lg border border-neutral-700/50 space-y-2">
+                  <div className="bg-canvas-subtle p-2.5 rounded-lg border border-border space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-neutral-300 font-semibold">Clip Linking</span>
-                      <span className="text-[10px] font-mono text-neutral-400">
+                      <span className="text-text-secondary font-semibold">Clip Linking</span>
+                      <span className="text-[10px] font-mono text-text-secondary">
                         {selectedClip.linked_clip_id ? 'Linked' : 'Independent'}
                       </span>
                     </div>
                     {selectedClip.linked_clip_id ? (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-amber-300 font-mono truncate">
+                        <span className="text-[10px] text-amber-800 dark:text-amber-300 font-mono truncate">
                           🔗 Partner: {selectedClip.linked_clip_id}
                         </span>
                         <button
                           onClick={handleUnlinkSelected}
-                          className="px-2 py-1 rounded bg-neutral-800 hover:bg-neutral-750 text-neutral-200 text-[10px] border border-neutral-700"
+                          className="px-2 py-1 rounded bg-surface-hover hover:bg-surface-active text-text-primary text-[10px] border border-border"
                         >
                           Unlink
                         </button>
@@ -2136,7 +2141,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     ) : (
                       <button
                         onClick={handleLinkSelectedPrompt}
-                        className="w-full py-1.5 rounded bg-neutral-800 hover:bg-neutral-750 text-neutral-200 text-xs border border-neutral-700 flex items-center justify-center gap-1.5"
+                        className="w-full py-1.5 rounded bg-surface-hover hover:bg-surface-active text-text-primary text-xs border border-border flex items-center justify-center gap-1.5"
                       >
                         <Link2 className="h-3 w-3 text-amber-400" />
                         <span>Pair with Video/Audio Clip</span>
@@ -2146,7 +2151,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Speed Slider */}
                   <div>
-                    <div className="flex justify-between text-neutral-400 mb-1">
+                    <div className="flex justify-between text-text-secondary mb-1">
                       <span>Playback Speed</span>
                       <span>{selectedClip.speed}x</span>
                     </div>
@@ -2179,16 +2184,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Visual Effects & Color Grading (P3.3) */}
                   {selectedClip.clip_type === 'video' && (
-                    <div className="border-t border-neutral-800 pt-3 space-y-3" data-testid="video-effects-inspector">
+                    <div className="border-t border-border pt-3 space-y-3" data-testid="video-effects-inspector">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center space-x-1.5">
                           <Palette className="h-4 w-4 text-indigo-400" />
-                          <span className="font-semibold text-indigo-300 text-xs">Visual Effects & Color Grading</span>
+                          <span className="font-semibold text-indigo-700 dark:text-indigo-300 text-xs">Visual Effects & Color Grading</span>
                         </div>
                         <button
                           type="button"
                           onClick={handleResetVideoProps}
-                          className="px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-neutral-200 text-[10px] flex items-center space-x-1 border border-neutral-700/60"
+                          className="px-2 py-0.5 rounded bg-surface-hover hover:bg-surface-active text-text-secondary hover:text-text-primary text-[10px] flex items-center space-x-1 border border-border"
                           data-testid="btn-reset-video-effects"
                         >
                           <RotateCcw className="h-2.5 w-2.5" />
@@ -2198,7 +2203,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                       {/* Style Presets */}
                       <div className="space-y-1">
-                        <span className="text-[10px] font-medium text-neutral-400">Effect Presets</span>
+                        <span className="text-[10px] font-medium text-text-secondary">Effect Presets</span>
                         <div className="flex flex-wrap gap-1">
                           {(videoEffectPresets.length > 0
                             ? videoEffectPresets
@@ -2221,8 +2226,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                 onClick={() => handleApplyVideoPreset(preset as VideoEffectPreset)}
                                 className={`px-2 py-0.5 rounded text-[10px] transition border ${
                                   isCurrent
-                                    ? 'bg-indigo-500/20 border-indigo-500/60 text-indigo-200 font-semibold'
-                                    : 'bg-neutral-800/80 border-neutral-700/60 text-neutral-300 hover:text-white hover:bg-neutral-750'
+                                    ? 'bg-indigo-500/20 border-indigo-500/60 text-indigo-700 dark:text-indigo-200 font-semibold'
+                                    : 'bg-canvas-subtle border-border text-text-secondary hover:text-text-primary hover:bg-surface-active'
                                 }`}
                                 data-testid={`preset-pill-${preset.id}`}
                               >
@@ -2234,12 +2239,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       </div>
 
                       {/* Color Grading Sliders */}
-                      <div className="bg-neutral-850 p-2.5 rounded-lg border border-neutral-800 space-y-2">
-                        <span className="text-[10px] font-semibold text-neutral-300 block">Color Grading</span>
+                      <div className="bg-surface-hover p-2.5 rounded-lg border border-border space-y-2">
+                        <span className="text-[10px] font-semibold text-text-secondary block">Color Grading</span>
 
                         {/* Brightness */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Brightness</span>
                             <span className="font-mono">{selectedClip.video_props?.color_grading?.brightness ?? 0}</span>
                           </div>
@@ -2263,7 +2268,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Contrast */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Contrast</span>
                             <span className="font-mono">{selectedClip.video_props?.color_grading?.contrast ?? 0}</span>
                           </div>
@@ -2287,7 +2292,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Saturation */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Saturation</span>
                             <span className="font-mono">{selectedClip.video_props?.color_grading?.saturation ?? 0}</span>
                           </div>
@@ -2311,7 +2316,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Gamma */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Gamma</span>
                             <span className="font-mono">{(selectedClip.video_props?.color_grading?.gamma ?? 1.0).toFixed(2)}</span>
                           </div>
@@ -2335,7 +2340,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Temperature */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Temperature (Cool ↔ Warm)</span>
                             <span className="font-mono">{selectedClip.video_props?.color_grading?.temperature ?? 0}</span>
                           </div>
@@ -2359,7 +2364,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Tint */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Tint (Green ↔ Magenta)</span>
                             <span className="font-mono">{selectedClip.video_props?.color_grading?.tint ?? 0}</span>
                           </div>
@@ -2383,12 +2388,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       </div>
 
                       {/* Stylization & Blur/Vignette */}
-                      <div className="bg-neutral-850 p-2.5 rounded-lg border border-neutral-800 space-y-2">
-                        <span className="text-[10px] font-semibold text-neutral-300 block">Stylization & Effects</span>
+                      <div className="bg-surface-hover p-2.5 rounded-lg border border-border space-y-2">
+                        <span className="text-[10px] font-semibold text-text-secondary block">Stylization & Effects</span>
 
                         {/* Grayscale Toggle */}
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] text-neutral-400">Black & White (B&W)</span>
+                          <span className="text-[10px] text-text-secondary">Black & White (B&W)</span>
                           <input
                             type="checkbox"
                             checked={Boolean(selectedClip.video_props?.effects?.is_grayscale)}
@@ -2406,7 +2411,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Blur */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Blur</span>
                             <span className="font-mono">{(selectedClip.video_props?.effects?.blur ?? 0).toFixed(1)}px</span>
                           </div>
@@ -2430,7 +2435,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Sharpen */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Sharpen</span>
                             <span className="font-mono">{(selectedClip.video_props?.effects?.sharpen ?? 0).toFixed(1)}</span>
                           </div>
@@ -2454,7 +2459,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         {/* Vignette */}
                         <div>
-                          <div className="flex justify-between text-[10px] text-neutral-400 mb-0.5">
+                          <div className="flex justify-between text-[10px] text-text-secondary mb-0.5">
                             <span>Vignette</span>
                             <span className="font-mono">{selectedClip.video_props?.effects?.vignette ?? 0}%</span>
                           </div>
@@ -2478,11 +2483,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       </div>
 
                       {/* In-Clip Video Fades */}
-                      <div className="bg-neutral-850 p-2.5 rounded-lg border border-neutral-800 space-y-2">
-                        <span className="text-[10px] font-semibold text-neutral-300 block">Video In-Clip Fades</span>
+                      <div className="bg-surface-hover p-2.5 rounded-lg border border-border space-y-2">
+                        <span className="text-[10px] font-semibold text-text-secondary block">Video In-Clip Fades</span>
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade In (s)</label>
+                            <label className="text-text-secondary block mb-0.5 text-[10px]">Fade In (s)</label>
                             <input
                               type="number"
                               step="0.1"
@@ -2495,12 +2500,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                   fade_in: val,
                                 });
                               }}
-                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                              className="w-full rounded bg-surface border border-border px-1.5 py-0.5 text-xs text-text-primary font-mono"
                               data-testid="input-video-fade-in"
                             />
                           </div>
                           <div>
-                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Fade Out (s)</label>
+                            <label className="text-text-secondary block mb-0.5 text-[10px]">Fade Out (s)</label>
                             <input
                               type="number"
                               step="0.1"
@@ -2513,7 +2518,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                   fade_out: val,
                                 });
                               }}
-                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-1.5 py-0.5 text-xs text-neutral-100 font-mono"
+                              className="w-full rounded bg-surface border border-border px-1.5 py-0.5 text-xs text-text-primary font-mono"
                               data-testid="input-video-fade-out"
                             />
                           </div>
@@ -2524,25 +2529,25 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Transform, Speed Ramping & Motion Graphics Drawer (P3.4) */}
                   {(selectedClip.clip_type === 'video' || selectedClip.clip_type === 'text' || selectedClip.clip_type === 'overlay') && (
-                    <div className="border-t border-neutral-800 pt-3 space-y-4" data-testid="transform-motion-drawer">
+                    <div className="border-t border-border pt-3 space-y-4" data-testid="transform-motion-drawer">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center space-x-1.5">
                           <Sliders className="h-4 w-4 text-cyan-400" />
-                          <span className="font-semibold text-cyan-300 text-xs">Transform & Motion</span>
+                          <span className="font-semibold text-cyan-700 dark:text-cyan-300 text-xs">Transform & Motion</span>
                         </div>
-                        <span className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-950 border border-cyan-500/40 text-cyan-300 font-mono">
+                        <span className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-950 border border-cyan-500/40 text-cyan-700 dark:text-cyan-300 font-mono">
                           P3.4 Motion
                         </span>
                       </div>
 
                       {/* Section 1: Spatial Transform Keyframing */}
                       {selectedClip.clip_type === 'video' && (
-                        <div className="space-y-2 bg-neutral-900/60 p-2.5 rounded border border-neutral-800">
+                        <div className="space-y-2 bg-canvas-subtle p-2.5 rounded border border-border">
                           <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-medium text-neutral-300">Spatial Keyframes</span>
+                            <span className="text-[11px] font-medium text-text-secondary">Spatial Keyframes</span>
                             <button
                               onClick={handleAddKeyframe}
-                              className="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 text-[10px] font-medium flex items-center space-x-1 transition"
+                              className="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-700 dark:text-indigo-200 border border-indigo-500/40 text-[10px] font-medium flex items-center space-x-1 transition"
                               data-testid="add-keyframe-btn"
                             >
                               <span>◆</span>
@@ -2565,7 +2570,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                     className={`px-2 py-0.5 rounded text-[10px] font-mono transition flex items-center space-x-1 border ${
                                       isSel
                                         ? 'bg-indigo-500 text-white font-bold border-white'
-                                        : 'bg-neutral-800 text-neutral-300 border-neutral-700 hover:border-neutral-500'
+                                        : 'bg-surface-hover text-text-secondary border-border hover:border-border-focus'
                                     }`}
                                     data-testid="keyframe-pill"
                                   >
@@ -2576,17 +2581,17 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               })}
                             </div>
                           ) : (
-                            <p className="text-[10px] text-neutral-500 italic">No keyframes on this clip. Click "+ Keyframe" to pin transform at playhead.</p>
+                            <p className="text-[10px] text-text-muted italic">No keyframes on this clip. Click "+ Keyframe" to pin transform at playhead.</p>
                           )}
 
                           {/* Selected Keyframe Inspector */}
                           {currentKeyframe && (
-                            <div className="pt-2 space-y-2 border-t border-neutral-800/80">
-                              <div className="flex items-center justify-between text-[10px] text-neutral-400">
+                            <div className="pt-2 space-y-2 border-t border-border">
+                              <div className="flex items-center justify-between text-[10px] text-text-secondary">
                                 <span>Editing Keyframe at <strong className="text-white">{currentKeyframe.time_offset.toFixed(2)}s</strong></span>
                                 <button
                                   onClick={() => handleDeleteKeyframe(currentKeyframe.id)}
-                                  className="text-red-400 hover:text-red-300 text-[10px] flex items-center space-x-1"
+                                  className="text-red-400 hover:text-red-700 dark:text-red-300 text-[10px] flex items-center space-x-1"
                                   data-testid="delete-keyframe-btn"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -2596,7 +2601,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                               <div className="grid grid-cols-2 gap-2">
                                 <div>
-                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Position X ({currentKeyframe.x}px)</label>
+                                  <label className="text-text-secondary block mb-0.5 text-[10px]">Position X ({currentKeyframe.x}px)</label>
                                   <input
                                     type="range"
                                     min="-500"
@@ -2604,12 +2609,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                     step="5"
                                     value={currentKeyframe.x}
                                     onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { x: parseFloat(e.target.value) || 0 })}
-                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                                    className="w-full h-1 bg-border rounded-lg appearance-none cursor-pointer accent-indigo-500"
                                     data-testid="keyframe-pos-x"
                                   />
                                 </div>
                                 <div>
-                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Position Y ({currentKeyframe.y}px)</label>
+                                  <label className="text-text-secondary block mb-0.5 text-[10px]">Position Y ({currentKeyframe.y}px)</label>
                                   <input
                                     type="range"
                                     min="-500"
@@ -2617,7 +2622,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                     step="5"
                                     value={currentKeyframe.y}
                                     onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { y: parseFloat(e.target.value) || 0 })}
-                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                                    className="w-full h-1 bg-border rounded-lg appearance-none cursor-pointer accent-indigo-500"
                                     data-testid="keyframe-pos-y"
                                   />
                                 </div>
@@ -2625,7 +2630,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                               <div className="grid grid-cols-2 gap-2">
                                 <div>
-                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Scale ({Math.round(currentKeyframe.scale * 100)}%)</label>
+                                  <label className="text-text-secondary block mb-0.5 text-[10px]">Scale ({Math.round(currentKeyframe.scale * 100)}%)</label>
                                   <input
                                     type="range"
                                     min="0.2"
@@ -2633,12 +2638,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                     step="0.05"
                                     value={currentKeyframe.scale}
                                     onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { scale: parseFloat(e.target.value) || 1.0 })}
-                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                                    className="w-full h-1 bg-border rounded-lg appearance-none cursor-pointer accent-indigo-500"
                                     data-testid="keyframe-scale"
                                   />
                                 </div>
                                 <div>
-                                  <label className="text-neutral-400 block mb-0.5 text-[10px]">Rotation ({currentKeyframe.rotation}°)</label>
+                                  <label className="text-text-secondary block mb-0.5 text-[10px]">Rotation ({currentKeyframe.rotation}°)</label>
                                   <input
                                     type="range"
                                     min="-180"
@@ -2646,18 +2651,18 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                     step="5"
                                     value={currentKeyframe.rotation}
                                     onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { rotation: parseFloat(e.target.value) || 0 })}
-                                    className="w-full h-1 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                                    className="w-full h-1 bg-border rounded-lg appearance-none cursor-pointer accent-indigo-500"
                                     data-testid="keyframe-rotation"
                                   />
                                 </div>
                               </div>
 
                               <div>
-                                <label className="text-neutral-400 block mb-0.5 text-[10px]">Transition Easing</label>
+                                <label className="text-text-secondary block mb-0.5 text-[10px]">Transition Easing</label>
                                 <select
                                   value={currentKeyframe.easing}
                                   onChange={(e) => handleUpdateKeyframe(currentKeyframe.id, { easing: e.target.value as KeyframeEasing })}
-                                  className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                                  className="w-full rounded bg-surface-hover border border-border px-2 py-1 text-xs text-text-primary"
                                   data-testid="keyframe-easing"
                                 >
                                   <option value="linear">Linear</option>
@@ -2673,15 +2678,15 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                       {/* Section 2: Speed Ramping Engine */}
                       {selectedClip.clip_type === 'video' && (
-                        <div className="space-y-2 bg-neutral-900/60 p-2.5 rounded border border-neutral-800">
+                        <div className="space-y-2 bg-canvas-subtle p-2.5 rounded border border-border">
                           <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-medium text-neutral-300">Speed Ramping & Curve</span>
+                            <span className="text-[11px] font-medium text-text-secondary">Speed Ramping & Curve</span>
                             {selectedClip.motion_props?.speed_segments && selectedClip.motion_props.speed_segments.length > 0 ? (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono">
+                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/40 font-mono">
                                 {selectedClip.motion_props.speed_segments.length} segments
                               </span>
                             ) : (
-                              <span className="text-[9px] text-neutral-500 font-mono">{selectedClip.speed}x constant</span>
+                              <span className="text-[9px] text-text-muted font-mono">{selectedClip.speed}x constant</span>
                             )}
                           </div>
 
@@ -2689,7 +2694,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                             <select
                               value={speedRampPreset}
                               onChange={(e) => setSpeedRampPreset(e.target.value)}
-                              className="flex-1 rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                              className="flex-1 rounded bg-surface-hover border border-border px-2 py-1 text-xs text-text-primary"
                               data-testid="speed-ramp-preset"
                             >
                               <option value="hero">Hero Ramp (1.0x → 0.5x Slow-Mo → 1.5x)</option>
@@ -2706,7 +2711,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                             </button>
                             <button
                               onClick={handleClearSpeedCurve}
-                              className="px-2 py-1 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs border border-neutral-700 transition"
+                              className="px-2 py-1 rounded bg-surface-hover hover:bg-surface-active text-text-secondary text-xs border border-border transition"
                               title="Reset to 1.0x constant speed"
                               data-testid="reset-speed-curve-btn"
                             >
@@ -2717,14 +2722,14 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       )}
 
                       {/* Section 3: Motion Graphics & Lower Thirds Templates */}
-                      <div className="space-y-2 bg-neutral-900/60 p-2.5 rounded border border-neutral-800">
+                      <div className="space-y-2 bg-canvas-subtle p-2.5 rounded border border-border">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-medium text-neutral-300">Motion Graphics & Lower Thirds</span>
-                          <span className="text-[9px] text-neutral-400 font-mono">libass</span>
+                          <span className="text-[11px] font-medium text-text-secondary">Motion Graphics & Lower Thirds</span>
+                          <span className="text-[9px] text-text-secondary font-mono">libass</span>
                         </div>
 
                         <div>
-                          <label className="text-neutral-400 block mb-0.5 text-[10px]">Template Preset</label>
+                          <label className="text-text-secondary block mb-0.5 text-[10px]">Template Preset</label>
                           <select
                             value={selectedMotionPresetId}
                             onChange={(e) => {
@@ -2738,7 +2743,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                 } catch {}
                               }
                             }}
-                            className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                            className="w-full rounded bg-surface-hover border border-border px-2 py-1 text-xs text-text-primary"
                             data-testid="motion-preset-select"
                           >
                             {motionPresets.length > 0 ? (
@@ -2760,24 +2765,24 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Title Text</label>
+                            <label className="text-text-secondary block mb-0.5 text-[10px]">Title Text</label>
                             <input
                               type="text"
                               placeholder="Presenter Name / Title"
                               value={motionTitle}
                               onChange={(e) => setMotionTitle(e.target.value)}
-                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                              className="w-full rounded bg-surface border border-border px-2 py-1 text-xs text-text-primary"
                               data-testid="motion-title-input"
                             />
                           </div>
                           <div>
-                            <label className="text-neutral-400 block mb-0.5 text-[10px]">Subtitle Text</label>
+                            <label className="text-text-secondary block mb-0.5 text-[10px]">Subtitle Text</label>
                             <input
                               type="text"
                               placeholder="Role / Location"
                               value={motionSubtitle}
                               onChange={(e) => setMotionSubtitle(e.target.value)}
-                              className="w-full rounded bg-neutral-900 border border-neutral-700 px-2 py-1 text-xs text-neutral-100"
+                              className="w-full rounded bg-surface border border-border px-2 py-1 text-xs text-text-primary"
                               data-testid="motion-subtitle-input"
                             />
                           </div>
@@ -2797,16 +2802,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Subtitle & Caption Styler / Text Overlay Properties (P3.2) */}
                   {(selectedClip.clip_type === 'text' || selectedClip.clip_type === 'caption') && (
-                    <div className="border-t border-neutral-800 pt-3 space-y-3" data-testid="subtitle-styler-inspector">
+                    <div className="border-t border-border pt-3 space-y-3" data-testid="subtitle-styler-inspector">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center space-x-1.5">
                           <Captions className="h-4 w-4 text-indigo-400" />
-                          <span className="font-semibold text-indigo-300 text-xs">
+                          <span className="font-semibold text-indigo-700 dark:text-indigo-300 text-xs">
                             {selectedClip.clip_type === 'caption' ? 'Subtitle & Caption Styler' : 'Text Overlay'}
                           </span>
                         </div>
                         {selectedClip.clip_type === 'caption' && (
-                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-indigo-950/70 border border-indigo-500/40 text-indigo-300 font-mono">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-indigo-500/15 border border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-mono">
                             P3.2 Karaoke
                           </span>
                         )}
@@ -2815,7 +2820,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       {/* Style Preset Selector Pills */}
                       {captionPresets.length > 0 && (
                         <div>
-                          <label className="text-neutral-400 block mb-1 text-[10px] font-semibold">Style Presets</label>
+                          <label className="text-text-secondary block mb-1 text-[10px] font-semibold">Style Presets</label>
                           <div className="grid grid-cols-2 gap-1.5">
                             {captionPresets.map((preset) => (
                               <button
@@ -2850,13 +2855,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                     );
                                   });
                                 }}
-                                className="px-2 py-1 rounded text-[10px] text-left border border-neutral-700 bg-neutral-850 hover:bg-neutral-800 transition flex items-center justify-between"
+                                className="px-2 py-1 rounded text-[10px] text-left border border-border bg-surface-hover hover:bg-surface-hover transition flex items-center justify-between"
                                 title={`Apply ${preset.name} preset`}
                               >
-                                <span className="text-neutral-200 truncate">{preset.name}</span>
+                                <span className="text-text-primary truncate">{preset.name}</span>
                                 <div className="flex space-x-1 shrink-0 ml-1">
-                                  <span className="w-2 h-2 rounded-full border border-neutral-600" style={{ backgroundColor: preset.color }} />
-                                  <span className="w-2 h-2 rounded-full border border-neutral-600" style={{ backgroundColor: preset.highlight_color }} />
+                                  <span className="w-2 h-2 rounded-full border border-border" style={{ backgroundColor: preset.color }} />
+                                  <span className="w-2 h-2 rounded-full border border-border" style={{ backgroundColor: preset.highlight_color }} />
                                 </div>
                               </button>
                             ))}
@@ -2866,7 +2871,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                       {/* Animation Preset Dropdown */}
                       <div>
-                        <label className="text-neutral-400 block mb-1 text-[10px]">Animation Effect</label>
+                        <label className="text-text-secondary block mb-1 text-[10px]">Animation Effect</label>
                         <select
                           value={selectedClip.content_props.animation_preset || 'karaoke_highlight'}
                           onChange={(e) =>
@@ -2886,7 +2891,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               );
                             })
                           }
-                          className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-neutral-100 text-xs"
+                          className="w-full rounded bg-surface-hover border border-border px-2 py-1 text-text-primary text-xs"
                           data-testid="caption-animation-preset-select"
                         >
                           <option value="karaoke_highlight">Karaoke Highlight (Word by Word)</option>
@@ -2900,7 +2905,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       {/* Color Palette (Base, Highlight, Outline) */}
                       <div className="grid grid-cols-3 gap-2">
                         <div>
-                          <label className="text-neutral-400 block mb-1 text-[10px]">Base Color</label>
+                          <label className="text-text-secondary block mb-1 text-[10px]">Base Color</label>
                           <div className="flex items-center space-x-1">
                             <input
                               type="color"
@@ -2922,15 +2927,15 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                   );
                                 })
                               }
-                              className="h-6 w-8 rounded border border-neutral-700 bg-transparent cursor-pointer"
+                              className="h-6 w-8 rounded border border-border bg-transparent cursor-pointer"
                               data-testid="caption-base-color-picker"
                             />
-                            <span className="text-[10px] text-neutral-400 font-mono truncate">{selectedClip.content_props.color || '#FFF'}</span>
+                            <span className="text-[10px] text-text-secondary font-mono truncate">{selectedClip.content_props.color || '#FFF'}</span>
                           </div>
                         </div>
 
                         <div>
-                          <label className="text-neutral-400 block mb-1 text-[10px]">Highlight</label>
+                          <label className="text-text-secondary block mb-1 text-[10px]">Highlight</label>
                           <div className="flex items-center space-x-1">
                             <input
                               type="color"
@@ -2952,15 +2957,15 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                   );
                                 })
                               }
-                              className="h-6 w-8 rounded border border-neutral-700 bg-transparent cursor-pointer"
+                              className="h-6 w-8 rounded border border-border bg-transparent cursor-pointer"
                               data-testid="caption-highlight-color-picker"
                             />
-                            <span className="text-[10px] text-neutral-400 font-mono truncate">{selectedClip.content_props.highlight_color || '#FFD700'}</span>
+                            <span className="text-[10px] text-text-secondary font-mono truncate">{selectedClip.content_props.highlight_color || '#FFD700'}</span>
                           </div>
                         </div>
 
                         <div>
-                          <label className="text-neutral-400 block mb-1 text-[10px]">Outline</label>
+                          <label className="text-text-secondary block mb-1 text-[10px]">Outline</label>
                           <div className="flex items-center space-x-1">
                             <input
                               type="color"
@@ -2982,10 +2987,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                                   );
                                 })
                               }
-                              className="h-6 w-8 rounded border border-neutral-700 bg-transparent cursor-pointer"
+                              className="h-6 w-8 rounded border border-border bg-transparent cursor-pointer"
                               data-testid="caption-outline-color-picker"
                             />
-                            <span className="text-[10px] text-neutral-400 font-mono truncate">{selectedClip.content_props.outline_color || '#000'}</span>
+                            <span className="text-[10px] text-text-secondary font-mono truncate">{selectedClip.content_props.outline_color || '#000'}</span>
                           </div>
                         </div>
                       </div>
@@ -2993,7 +2998,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       {/* Font Size & Margin V */}
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="text-neutral-400 block mb-1 text-[10px]">Font Size ({selectedClip.content_props.font_size || 48}pt)</label>
+                          <label className="text-text-secondary block mb-1 text-[10px]">Font Size ({selectedClip.content_props.font_size || 48}pt)</label>
                           <input
                             type="range"
                             min="12"
@@ -3023,7 +3028,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                         </div>
 
                         <div>
-                          <label className="text-neutral-400 block mb-1 text-[10px]">Outline ({selectedClip.content_props.outline_width ?? 2}px)</label>
+                          <label className="text-text-secondary block mb-1 text-[10px]">Outline ({selectedClip.content_props.outline_width ?? 2}px)</label>
                           <input
                             type="range"
                             min="0"
@@ -3054,7 +3059,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                       {/* Text Content */}
                       <div>
-                        <label className="text-neutral-400 block mb-1 text-[10px]">Text Content</label>
+                        <label className="text-text-secondary block mb-1 text-[10px]">Text Content</label>
                         <textarea
                           rows={2}
                           value={selectedClip.content_props.text}
@@ -3075,23 +3080,23 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               );
                             })
                           }
-                          className="w-full rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-neutral-100 text-xs"
+                          className="w-full rounded bg-surface-hover border border-border px-2 py-1 text-text-primary text-xs"
                           data-testid="caption-text-content-input"
                         />
                       </div>
 
                       {/* Word Timing List */}
                       {selectedClip.content_props.words && selectedClip.content_props.words.length > 0 && (
-                        <div className="bg-neutral-850 p-2 rounded border border-neutral-800 space-y-1.5">
+                        <div className="bg-surface-hover p-2 rounded border border-border space-y-1.5">
                           <div className="flex items-center justify-between text-[10px]">
-                            <span className="font-semibold text-neutral-300">Word Timings ({selectedClip.content_props.words.length} words)</span>
-                            <span className="text-neutral-500 font-mono">Conditioned</span>
+                            <span className="font-semibold text-text-secondary">Word Timings ({selectedClip.content_props.words.length} words)</span>
+                            <span className="text-text-muted font-mono">Conditioned</span>
                           </div>
                           <div className="max-h-28 overflow-y-auto space-y-1 text-[10px] font-mono pr-1">
                             {selectedClip.content_props.words.map((w, idx) => (
-                              <div key={idx} className="flex items-center justify-between bg-neutral-900/80 px-1.5 py-0.5 rounded text-neutral-300">
-                                <span className="font-sans font-medium text-indigo-300">{w.word}</span>
-                                <span className="text-neutral-500 tabular-nums">
+                              <div key={idx} className="flex items-center justify-between bg-canvas-subtle px-1.5 py-0.5 rounded text-text-secondary">
+                                <span className="font-sans font-medium text-indigo-700 dark:text-indigo-300">{w.word}</span>
+                                <span className="text-text-muted tabular-nums">
                                   {w.start.toFixed(2)}s → {w.end.toFixed(2)}s ({((w.end - w.start) * 1000).toFixed(0)}ms)
                                 </span>
                               </div>
@@ -3104,7 +3109,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       {selectedClip.clip_type === 'caption' && (
                         <button
                           onClick={() => handleMergeCaptions(selectedClip.id)}
-                          className="w-full py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs flex items-center justify-center space-x-1 transition-colors"
+                          className="w-full py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-700 dark:text-indigo-200 text-xs flex items-center justify-center space-x-1 transition-colors"
                           data-testid="merge-caption-btn"
                         >
                           <Captions className="h-3 w-3 text-indigo-400" />
@@ -3115,7 +3120,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   )}
                 </>
               ) : (
-                <div className="text-center py-12 text-neutral-500">
+                <div className="text-center py-12 text-text-muted">
                   Select a clip on the timeline to inspect and edit properties.
                 </div>
               )}
@@ -3126,8 +3131,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
           {activeTab === 'ai' && (
             <div className="flex flex-1 flex-col overflow-hidden relative">
               {/* AI Assistant Sub-Header with Version History Drawer Toggle */}
-              <div className="flex items-center justify-between border-b border-neutral-800 bg-neutral-900/90 px-3 py-1.5 text-xs shrink-0">
-                <div className="flex items-center space-x-1.5 text-neutral-300">
+              <div className="flex items-center justify-between border-b border-border bg-surface px-3 py-1.5 text-xs shrink-0">
+                <div className="flex items-center space-x-1.5 text-text-secondary">
                   <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
                   <span className="font-medium text-[11px]">AI Assistant</span>
                 </div>
@@ -3135,8 +3140,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   onClick={() => setShowVersionDrawer(!showVersionDrawer)}
                   className={`flex items-center space-x-1 rounded px-2 py-0.5 text-[11px] font-medium transition ${
                     showVersionDrawer
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      : 'bg-neutral-800 text-neutral-400 hover:text-neutral-200 border border-neutral-700/60'
+                      ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40'
+                      : 'bg-surface-hover text-text-secondary hover:text-text-primary border border-border'
                   }`}
                   title="Toggle Plan Version History Drawer"
                 >
@@ -3147,20 +3152,20 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
               {/* Version History Drawer (ZEZ-080) */}
               {showVersionDrawer ? (
-                <div className="flex-1 flex flex-col overflow-hidden bg-neutral-900/95">
-                  <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-2 bg-neutral-900">
+                <div className="flex-1 flex flex-col overflow-hidden bg-surface">
+                  <div className="flex items-center justify-between border-b border-border px-3 py-2 bg-surface">
                     <div>
-                      <div className="text-xs font-semibold text-neutral-200 flex items-center space-x-1.5">
+                      <div className="text-xs font-semibold text-text-primary flex items-center space-x-1.5">
                         <History className="h-3.5 w-3.5 text-amber-400" />
                         <span>Plan Version History</span>
                       </div>
-                      <p className="text-[10px] text-neutral-400 mt-0.5">
+                      <p className="text-[10px] text-text-secondary mt-0.5">
                         {plans.length} plan {plans.length === 1 ? 'version' : 'versions'} recorded
                       </p>
                     </div>
                     <button
                       onClick={() => setShowVersionDrawer(false)}
-                      className="rounded p-1 text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition"
+                      className="rounded p-1 text-text-secondary hover:text-text-primary hover:bg-surface-hover transition"
                       aria-label="Close Version History Drawer"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -3169,10 +3174,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
                     {plans.length === 0 ? (
-                      <div className="text-center py-12 text-neutral-500 text-xs">
-                        <History className="mx-auto h-8 w-8 text-neutral-700 mb-2" />
+                      <div className="text-center py-12 text-text-muted text-xs">
+                        <History className="mx-auto h-8 w-8 text-text-muted mb-2" />
                         <p>No edit plan versions yet.</p>
-                        <p className="text-[10px] text-neutral-600 mt-1">
+                        <p className="text-[10px] text-text-muted mt-1">
                           Ask AI to edit clips to generate versioned edit plans.
                         </p>
                       </div>
@@ -3180,25 +3185,25 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       plans.map((p) => {
                         const isRestoring = restoringPlanId === p.id;
                         const statusColors: Record<string, string> = {
-                          executed: 'bg-emerald-950/50 text-emerald-300 border-emerald-800/60',
-                          approved: 'bg-emerald-950/50 text-emerald-300 border-emerald-800/60',
-                          proposed: 'bg-amber-950/50 text-amber-300 border-amber-800/60',
-                          rejected: 'bg-neutral-800 text-neutral-400 border-neutral-700',
-                          failed: 'bg-rose-950/50 text-rose-300 border-rose-800/60',
+                          executed: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+                          approved: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+                          proposed: 'bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-800/60',
+                          rejected: 'bg-surface-hover text-text-secondary border-border',
+                          failed: 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35',
                         };
-                        const statusStyle = statusColors[p.status] || 'bg-neutral-800 text-neutral-400 border-neutral-700';
+                        const statusStyle = statusColors[p.status] || 'bg-surface-hover text-text-secondary border-border';
 
                         return (
                           <div
                             key={p.id}
-                            className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 space-y-2 hover:border-neutral-700 transition"
+                            className="rounded-lg border border-border bg-canvas p-3 space-y-2 hover:border-border transition"
                           >
                             <div className="flex items-center justify-between text-[10px]">
-                              <span className="font-mono text-neutral-400">
+                              <span className="font-mono text-text-secondary">
                                 Rev #{p.target_revision}
                               </span>
                               <div className="flex items-center space-x-2">
-                                <span className="text-neutral-500">
+                                <span className="text-text-muted">
                                   {new Date(p.created_at).toLocaleTimeString([], {
                                     hour: '2-digit',
                                     minute: '2-digit',
@@ -3213,25 +3218,25 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               </div>
                             </div>
 
-                            <p className="text-xs text-neutral-200 font-medium leading-snug">
+                            <p className="text-xs text-text-primary font-medium leading-snug">
                               &ldquo;{p.user_instruction}&rdquo;
                             </p>
 
                             {p.explanation && (
-                              <p className="text-[10px] text-neutral-400 leading-normal">
+                              <p className="text-[10px] text-text-secondary leading-normal">
                                 {p.explanation}
                               </p>
                             )}
 
                             {/* Operations diff breakdown */}
                             <div className="space-y-1 pt-1">
-                              <span className="text-[10px] font-semibold text-neutral-400 uppercase tracking-wider block">
+                              <span className="text-[10px] font-semibold text-text-secondary uppercase tracking-wider block">
                                 Operations ({p.operations.length})
                               </span>
                               {p.operations.map((op, idx) => (
                                 <div
                                   key={idx}
-                                  className="rounded bg-neutral-900/90 border border-neutral-800/80 px-2 py-1 text-[10px] text-neutral-300 flex items-start space-x-1.5"
+                                  className="rounded bg-surface border border-border px-2 py-1 text-[10px] text-text-secondary flex items-start space-x-1.5"
                                 >
                                   <span className="text-amber-400">•</span>
                                   <span className="break-words">{op.description}</span>
@@ -3243,7 +3248,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                             <button
                               onClick={() => handleRestorePlan(p.id)}
                               disabled={isRestoring}
-                              className="w-full mt-2 flex items-center justify-center space-x-1.5 rounded bg-neutral-800 hover:bg-neutral-750 border border-neutral-700 hover:border-amber-500/50 py-1.5 text-[11px] font-medium text-neutral-200 hover:text-white transition disabled:opacity-50"
+                              className="w-full mt-2 flex items-center justify-center space-x-1.5 rounded bg-surface-hover hover:bg-surface-active border border-border hover:border-amber-500/50 py-1.5 text-[11px] font-medium text-text-primary hover:text-text-primary transition disabled:opacity-50"
                             >
                               <RotateCcw className={`h-3 w-3 text-amber-400 ${isRestoring ? 'animate-spin' : ''}`} />
                               <span>{isRestoring ? 'Restoring version...' : 'Restore to this version'}</span>
@@ -3264,40 +3269,40 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                         className={`rounded p-2.5 max-w-[90%] ${
                           m.role === 'user'
                             ? 'ml-auto bg-amber-600/30 text-amber-100 border border-amber-500/30'
-                            : 'bg-neutral-800/80 text-neutral-200 border border-neutral-700'
+                            : 'bg-canvas-subtle text-text-primary border border-border'
                         }`}
                       >
-                        <div className="text-[10px] text-neutral-400 mb-0.5 font-semibold">
+                        <div className="text-[10px] text-text-secondary mb-0.5 font-semibold">
                           {m.role === 'user' ? 'You' : 'ZezEdit AI'}
                         </div>
                         <div>{m.content}</div>
 
                         {/* Proposed Plan Box */}
                         {m.plan && m.plan.status === 'proposed' && (
-                          <div className="mt-2.5 rounded bg-neutral-900 border border-amber-500/40 p-2.5 space-y-2">
+                          <div className="mt-2.5 rounded bg-surface border border-amber-500/40 p-2.5 space-y-2">
                             <div className="flex items-center text-amber-400 font-semibold text-[11px]">
                               <Sparkles className="mr-1.5 h-3.5 w-3.5" />
                               Proposed Editing Plan
                             </div>
-                            <p className="text-neutral-300 text-[10px]">{m.plan.explanation}</p>
+                            <p className="text-text-secondary text-[10px]">{m.plan.explanation}</p>
 
                             {/* Operations list */}
                             <div className="space-y-1.5">
                               {m.plan.operations.map((op, idx) => (
-                                <div key={idx} className="rounded bg-neutral-800/90 border border-neutral-700/60 p-1.5 text-[10px] text-neutral-300 space-y-1">
+                                <div key={idx} className="rounded bg-canvas-subtle border border-border p-1.5 text-[10px] text-text-secondary space-y-1">
                                   <div className="flex items-center justify-between">
-                                    <span className="font-mono text-[9px] font-semibold text-amber-400 bg-amber-950/60 border border-amber-800/60 px-1.5 py-0.5 rounded">
+                                    <span className="font-mono text-[9px] font-semibold text-amber-400 bg-amber-500/12 border border-amber-800/60 px-1.5 py-0.5 rounded">
                                       {op.command_type}
                                     </span>
                                   </div>
-                                  <p className="text-neutral-200">• {op.description}</p>
+                                  <p className="text-text-primary">• {op.description}</p>
                                 </div>
                               ))}
                             </div>
 
                             {/* Warnings */}
                             {m.plan.warnings.length > 0 && (
-                              <div className="flex items-start text-amber-400/90 text-[10px] bg-amber-950/40 border border-amber-500/30 rounded p-1.5">
+                              <div className="flex items-start text-amber-400/90 text-[10px] bg-amber-500/10 border border-amber-500/30 rounded p-1.5">
                                 <AlertTriangle className="mr-1.5 h-3.5 w-3.5 shrink-0 text-amber-400 mt-0.5" />
                                 <span>{m.plan.warnings.join(' ')}</span>
                               </div>
@@ -3313,7 +3318,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               </button>
                               <button
                                 onClick={() => handleRejectPlan(m.plan!.id)}
-                                className="rounded bg-neutral-800 hover:bg-neutral-700 px-3 py-1.5 text-neutral-400 hover:text-white transition"
+                                className="rounded bg-surface-hover hover:bg-surface-active px-3 py-1.5 text-text-secondary hover:text-text-primary transition"
                               >
                                 Reject
                               </button>
@@ -3324,7 +3329,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     ))}
 
                     {aiLoading && (
-                      <div className="flex items-center space-x-2 text-neutral-400 text-xs py-2">
+                      <div className="flex items-center space-x-2 text-text-secondary text-xs py-2">
                         <Sparkles className="h-4 w-4 animate-spin text-indigo-400" />
                         <span>ZezEdit AI is analyzing sequence...</span>
                       </div>
@@ -3332,48 +3337,48 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   </div>
 
                   {/* Suggestions Chips */}
-                  <div className="border-t border-neutral-800 p-2 flex flex-wrap gap-1.5 bg-neutral-900/60">
+                  <div className="border-t border-border p-2 flex flex-wrap gap-1.5 bg-canvas-subtle">
                     <button
                       onClick={() => handleSendAIMessage('Assemble teaser from highlights')}
-                      className="rounded-full bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2.5 py-0.5 text-[10px] transition"
+                      className="rounded-full bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30 px-2.5 py-0.5 text-[10px] transition"
                     >
                       ✨ Assemble teaser
                     </button>
                     <button
                       onClick={() => handleSendAIMessage('Remove silences and tighten dialogue pacing')}
-                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
+                      className="rounded-full bg-surface-hover hover:bg-surface-active px-2.5 py-0.5 text-[10px] text-text-secondary transition"
                     >
                       ⚡ Tighten pacing
                     </button>
                     <button
                       onClick={() => handleSendAIMessage('Split clip at playhead')}
-                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
+                      className="rounded-full bg-surface-hover hover:bg-surface-active px-2.5 py-0.5 text-[10px] text-text-secondary transition"
                     >
                       ✂️ Split at playhead
                     </button>
                     <button
                       onClick={() => handleSendAIMessage('Add text overlay "Watch this!"')}
-                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
+                      className="rounded-full bg-surface-hover hover:bg-surface-active px-2.5 py-0.5 text-[10px] text-text-secondary transition"
                     >
                       💬 Add text overlay
                     </button>
                     <button
                       onClick={() => handleSendAIMessage('Shorten this clip')}
-                      className="rounded-full bg-neutral-800 hover:bg-neutral-700 px-2.5 py-0.5 text-[10px] text-neutral-300 transition"
+                      className="rounded-full bg-surface-hover hover:bg-surface-active px-2.5 py-0.5 text-[10px] text-text-secondary transition"
                     >
-                      ⏱️ Shorten clip
+                      Shorten clip
                     </button>
                   </div>
 
                   {/* Input Area */}
-                  <div className="border-t border-neutral-800 p-2 flex items-center space-x-2 bg-neutral-900">
+                  <div className="border-t border-border p-2 flex items-center space-x-2 bg-surface">
                     <input
                       type="text"
                       placeholder="Ask AI to trim, split, add text..."
                       value={aiInput}
                       onChange={(e) => setAiInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleSendAIMessage()}
-                      className="flex-1 rounded bg-neutral-800 border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-100 placeholder-neutral-400 focus:outline-none focus:border-indigo-500"
+                      className="flex-1 rounded bg-surface-hover border border-border px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-indigo-500"
                     />
                     <button
                       onClick={() => handleSendAIMessage()}
@@ -3391,11 +3396,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       </div>
 
       {/* 3. Bottom: Multi-Track Timeline Canvas */}
-      <div className="h-64 flex flex-col bg-neutral-950 select-none overflow-hidden">
+      <div className="h-72 flex flex-col bg-canvas border-t border-border select-none overflow-hidden">
         {/* Timeline Control Strip */}
-        <div className="flex h-8 items-center justify-between border-b border-neutral-800 bg-neutral-900/80 px-4 text-xs text-neutral-400">
+        <div className="flex h-8 items-center justify-between border-b border-border bg-canvas-subtle px-4 text-xs text-text-secondary">
           <div className="flex items-center space-x-3">
-            <span className="font-semibold text-neutral-300">Tracks ({timeline.tracks.length})</span>
+            <span className="font-semibold text-text-secondary">Tracks ({timeline.tracks.length})</span>
             <button
               onClick={() => handleAddTrack('video')}
               className="hover:text-indigo-400 flex items-center space-x-1 transition-colors"
@@ -3425,8 +3430,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
               onClick={() => setRippleMode(!rippleMode)}
               className={`flex items-center space-x-1 rounded px-2 py-0.5 text-xs font-semibold border transition ${
                 rippleMode
-                  ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-300'
-                  : 'bg-neutral-800 border-neutral-700 text-neutral-400 hover:text-white'
+                  ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-700 dark:text-indigo-300'
+                  : 'bg-surface-hover border-border text-text-secondary hover:text-text-primary'
               }`}
               title="Toggle Ripple Editing mode (shifts subsequent clips when editing/deleting)"
               data-testid="timeline-ripple-toggle"
@@ -3437,7 +3442,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             {/* Snapping */}
             <button
               onClick={() => setSnapping(!snapping)}
-              className={`flex items-center space-x-1 transition-colors ${snapping ? 'text-indigo-400' : 'text-neutral-500'}`}
+              className={`flex items-center space-x-1 transition-colors ${snapping ? 'text-indigo-400' : 'text-text-muted'}`}
             >
               <span>Snap</span>
             </button>
@@ -3445,7 +3450,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             {/* Zoom */}
             <div className="flex items-center space-x-1">
               <ZoomOut
-                className="h-3.5 w-3.5 cursor-pointer hover:text-white"
+                className="h-3.5 w-3.5 cursor-pointer hover:text-text-primary"
                 onClick={() => setZoomLevel((z) => Math.max(20, z - 10))}
               />
               <input
@@ -3457,7 +3462,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                 className="w-16 accent-indigo-500"
               />
               <ZoomIn
-                className="h-3.5 w-3.5 cursor-pointer hover:text-white"
+                className="h-3.5 w-3.5 cursor-pointer hover:text-text-primary"
                 onClick={() => setZoomLevel((z) => Math.min(120, z + 10))}
               />
             </div>
@@ -3467,18 +3472,18 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
         {/* Tracks + Lanes Container */}
         <div className="flex flex-1 overflow-x-auto overflow-y-auto" ref={timelineContainerRef}>
           {/* Track Headers (Fixed left column) */}
-          <div className="w-64 shrink-0 border-r border-neutral-800 bg-neutral-900/95 z-20">
+          <div className="w-64 shrink-0 border-r border-border bg-surface z-20">
             {/* Ruler header spacer */}
-            <div className="h-6 border-b border-neutral-800 bg-neutral-900 px-3 flex items-center justify-between text-[10px] text-neutral-500">
-              <span>TRACKS</span>
-              <span>AUDIO MIX</span>
+            <div className="h-7 border-b border-border bg-canvas-subtle px-3 flex items-center justify-between text-[11px] font-medium text-text-muted">
+              <span>Tracks</span>
+              <span>Mix</span>
             </div>
 
             {/* Headers for each track */}
             {timeline.tracks.map((tr) => (
               <div
                 key={tr.id}
-                className="flex flex-col justify-center h-16 border-b border-neutral-800 px-3 hover:bg-neutral-800/40 space-y-1"
+                className="flex flex-col justify-center h-16 border-b border-border px-3 hover:bg-surface-hover/50 space-y-1.5 transition-colors"
               >
                 {/* Row 1: Track title + Solo / Mute / Lock / Add / Delete */}
                 <div className="flex items-center justify-between">
@@ -3492,9 +3497,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     ) : (
                       <Type className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
                     )}
-                    <span className="text-xs font-semibold truncate text-neutral-200">{tr.name}</span>
+                    <span className="text-xs font-semibold truncate text-text-primary">{tr.name}</span>
                     {(tr.track_subtype === 'caption' || tr.name.toLowerCase().includes('caption')) && (
-                      <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-950/70 border border-indigo-500/40 text-indigo-300 font-mono" data-testid="caption-track-badge">
+                      <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/15 border border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-mono" data-testid="caption-track-badge">
                         CC
                       </span>
                     )}
@@ -3506,7 +3511,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       onClick={() => handleToggleTrackSolo(tr)}
                       title="Solo Track (S) - isolations matrix"
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase transition ${
-                        tr.is_solo ? 'bg-amber-500 text-neutral-950 font-extrabold shadow' : 'bg-neutral-800 text-neutral-400 hover:text-white'
+                        tr.is_solo ? 'bg-amber-500 text-black font-extrabold shadow' : 'bg-surface-hover text-text-secondary hover:text-text-primary'
                       }`}
                       data-testid="track-solo-btn"
                     >
@@ -3517,7 +3522,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       onClick={() => handleToggleTrackMute(tr)}
                       title="Mute Track (M)"
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase transition ${
-                        tr.is_muted ? 'bg-red-500 text-white font-extrabold shadow' : 'bg-neutral-800 text-neutral-400 hover:text-white'
+                        tr.is_muted ? 'bg-red-500 text-white font-extrabold shadow' : 'bg-surface-hover text-text-secondary hover:text-text-primary'
                       }`}
                       data-testid="track-mute-btn"
                     >
@@ -3526,14 +3531,14 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     <button
                       onClick={() => handleToggleTrackLock(tr)}
                       title={tr.is_locked ? 'Unlock Track' : 'Lock Track'}
-                      className={`p-1 hover:text-white ${tr.is_locked ? 'text-amber-400' : 'text-neutral-500'}`}
+                      className={`p-1 hover:text-text-primary ${tr.is_locked ? 'text-amber-400' : 'text-text-muted'}`}
                     >
                       {tr.is_locked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
                     </button>
                     <button
                       onClick={() => handleToggleTrackVisibility(tr)}
                       title={tr.is_visible ? 'Hide Track' : 'Show Track'}
-                      className={`p-1 hover:text-white ${tr.is_visible ? 'text-neutral-400' : 'text-neutral-600'}`}
+                      className={`p-1 hover:text-text-primary ${tr.is_visible ? 'text-text-secondary' : 'text-text-muted'}`}
                     >
                       {tr.is_visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
                     </button>
@@ -3543,14 +3548,14 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                         setShowMediaModal(true);
                       }}
                       title="Add Media to Track"
-                      className="p-1 text-neutral-400 hover:text-indigo-400"
+                      className="p-1 text-text-secondary hover:text-indigo-400"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
                     <button
                       onClick={() => handleDeleteTrack(tr.id)}
                       title="Delete Track"
-                      className="p-1 text-neutral-500 hover:text-red-400"
+                      className="p-1 text-text-muted hover:text-red-400"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -3561,7 +3566,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                 <div className="flex items-center justify-between space-x-2 text-[10px]">
                   {/* Volume Slider */}
                   <div className="flex items-center space-x-1 min-w-0" title={`Track Volume: ${Math.round((tr.volume ?? 1.0) * 100)}%`}>
-                    <span className="text-[9px] text-neutral-400 font-mono">Vol</span>
+                    <span className="text-[9px] text-text-secondary font-mono">Vol</span>
                     <input
                       type="range"
                       min="0"
@@ -3576,7 +3581,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
                   {/* Pan Slider */}
                   <div className="flex items-center space-x-1 min-w-0" title={`Pan: ${(tr.pan ?? 0) === 0 ? 'C' : (tr.pan ?? 0) < 0 ? `L${Math.round(Math.abs(tr.pan ?? 0) * 100)}` : `R${Math.round((tr.pan ?? 0) * 100)}`}`}>
-                    <span className="text-[9px] text-neutral-400 font-mono">Pan</span>
+                    <span className="text-[9px] text-text-secondary font-mono">Pan</span>
                     <input
                       type="range"
                       min="-1"
@@ -3595,7 +3600,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       onClick={() => handleToggleTrackDucking(tr)}
                       title={tr.ducking_enabled ? `Sidechain Ducking Active (against ${tr.ducking_source_track_id || 'Voice'})` : 'Enable Sidechain Ducking'}
                       className={`px-1.5 py-0.5 rounded text-[9px] font-mono border transition ${
-                        tr.ducking_enabled ? 'bg-indigo-600 text-white border-indigo-400 font-bold' : 'bg-neutral-800 text-neutral-400 border-neutral-700 hover:text-white'
+                        tr.ducking_enabled ? 'bg-indigo-600 text-white border-indigo-400 font-bold' : 'bg-surface-hover text-text-secondary border-border hover:text-text-primary'
                       }`}
                       data-testid="track-ducking-toggle"
                     >
@@ -3607,7 +3612,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   <button
                     onClick={() => handleCloseGapsOnTrack(tr.id)}
                     title="Close empty gaps between clips on this track"
-                    className="text-[9px] text-neutral-400 hover:text-indigo-400 px-1 py-0.5 rounded bg-neutral-800/80 hover:bg-neutral-700 border border-neutral-700"
+                    className="text-[9px] text-text-secondary hover:text-indigo-400 px-1 py-0.5 rounded bg-canvas-subtle hover:bg-surface-active border border-border"
                   >
                     Pack
                   </button>
@@ -3618,7 +3623,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
           {/* Timeline Lanes & Canvas */}
           <div
-            className="flex-1 relative bg-neutral-950 overflow-x-visible cursor-pointer"
+            className="flex-1 relative bg-canvas overflow-x-visible cursor-pointer"
             style={{ width: `${totalRulerWidth}px` }}
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
@@ -3628,11 +3633,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             }}
           >
             {/* Time Ruler */}
-            <div className="h-6 border-b border-neutral-800 bg-neutral-900/50 flex relative">
+            <div className="h-7 border-b border-border bg-canvas-subtle flex relative">
               {Array.from({ length: Math.ceil(timelineDuration) + 1 }).map((_, sec) => (
                 <div
                   key={sec}
-                  className="absolute top-0 bottom-0 border-l border-neutral-800 text-[9px] font-mono text-neutral-500 pl-2"
+                  className="absolute top-0 bottom-0 border-l border-border text-[10px] font-mono tabular-nums text-text-muted pl-1.5 pt-1"
                   style={{ left: `${sec * zoomLevel}px` }}
                 >
                   {sec % 5 === 0 ? `${sec}s` : ''}
@@ -3652,7 +3657,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             {timeline.tracks.map((tr) => (
               <div
                 key={tr.id}
-                className="h-16 border-b border-neutral-850 relative flex items-center"
+                className="h-16 border-b border-border relative flex items-center"
               >
                 {/* Clips in this track */}
                 {tr.clips.map((clip) => {
@@ -3661,13 +3666,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   const isSelected = clip.id === selectedClipId;
                   const hasLink = Boolean(clip.linked_clip_id);
 
-                  let bgColor = 'bg-blue-900/80 border-blue-500/50 text-blue-100';
+                  let bgColor = 'bg-blue-500/15 border-blue-500/45 text-blue-950 dark:text-blue-100';
                   if (clip.clip_type === 'audio') {
-                    bgColor = 'bg-emerald-950/80 border-emerald-500/50 text-emerald-100';
+                    bgColor = 'bg-emerald-500/15 border-emerald-500/45 text-emerald-950 dark:text-emerald-100';
                   } else if (clip.clip_type === 'text') {
-                    bgColor = 'bg-amber-950/80 border-amber-500/50 text-amber-100';
+                    bgColor = 'bg-amber-500/15 border-amber-500/45 text-amber-950 dark:text-amber-100';
                   } else if (clip.clip_type === 'caption') {
-                    bgColor = 'bg-indigo-950/80 border-indigo-500/50 text-indigo-100';
+                    bgColor = 'bg-indigo-500/15 border-indigo-500/45 text-indigo-950 dark:text-indigo-100';
                   }
 
                   return (
@@ -3678,8 +3683,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                         setSelectedClipId(clip.id);
                         setSelectedTrackId(tr.id);
                       }}
-                      className={`absolute top-1 bottom-1 rounded border px-2 flex items-center justify-between text-xs overflow-hidden select-none cursor-pointer transition shadow-sm ${bgColor} ${
-                        isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-neutral-950' : ''
+                      className={`absolute top-1.5 bottom-1.5 rounded-lg border px-2 flex items-center justify-between text-xs overflow-hidden select-none cursor-pointer transition-colors shadow-2xs ${bgColor} ${
+                        isSelected ? 'ring-2 ring-indigo-500 ring-offset-1 ring-offset-[var(--color-canvas)]' : ''
                       }`}
                       style={{ left: `${left}px`, width: `${width}px` }}
                       data-testid={clip.clip_type === 'caption' ? "caption-clip-element" : "timeline-clip-element"}
@@ -3709,7 +3714,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               <span
                                 key={kf.id}
                                 style={{ left: `${kfPct}%` }}
-                                className="absolute top-0.5 -translate-x-1/2 text-[9px] text-amber-300 font-bold"
+                                className="absolute top-0.5 -translate-x-1/2 text-[9px] text-amber-800 dark:text-amber-300 font-bold"
                                 title={`Keyframe at ${kf.time_offset.toFixed(2)}s`}
                                 data-testid="keyframe-marker"
                               >
@@ -3734,7 +3739,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                           )}
                           {clip.clip_type === 'caption' && (
                             <span
-                              className="text-[9px] px-1 py-0.2 rounded bg-indigo-800/60 border border-indigo-500/40 text-indigo-200 font-mono shrink-0"
+                              className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-700 dark:text-indigo-200 font-mono shrink-0"
                               data-testid="caption-word-count-badge"
                             >
                               {clip.content_props?.words ? `${clip.content_props.words.length}w` : 'CC'}
@@ -3742,7 +3747,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                           )}
                           {clip.video_props && (clip.video_props.effects?.blur || clip.video_props.effects?.sharpen || clip.video_props.effects?.vignette || clip.video_props.effects?.is_grayscale || clip.video_props.color_grading?.brightness || clip.video_props.color_grading?.contrast || clip.video_props.color_grading?.temperature) ? (
                             <span
-                              className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono shrink-0"
+                              className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 border border-amber-500/40 text-amber-800 dark:text-amber-300 font-mono shrink-0"
                               title="Color grading / effects applied"
                               data-testid="clip-fx-badge"
                             >
@@ -3751,7 +3756,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                           ) : null}
                           {clip.motion_props?.speed_segments && clip.motion_props.speed_segments.length > 0 ? (
                             <span
-                              className="text-[9px] px-1 py-0.2 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-mono shrink-0"
+                              className="text-[9px] px-1 py-0.2 rounded bg-cyan-500/20 border border-cyan-500/40 text-cyan-700 dark:text-cyan-300 font-mono shrink-0"
                               title="Speed curve ramping applied"
                               data-testid="clip-speed-curve-badge"
                             >
@@ -3809,7 +3814,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                               e.stopPropagation();
                               handleOpenTransitionModal(clipA, clipB);
                             }}
-                            className="w-5 h-5 rounded-full bg-neutral-850 hover:bg-indigo-500 border border-neutral-600 hover:border-indigo-400 text-neutral-400 hover:text-white flex items-center justify-center text-[10px] font-bold shadow transition"
+                            className="w-5 h-5 rounded-full bg-surface-hover hover:bg-indigo-500 border border-border hover:border-indigo-400 text-text-secondary hover:text-white flex items-center justify-center text-[10px] font-bold shadow transition"
                             title="Add Transition between clips"
                             data-testid={`add-transition-btn-${clipA.id}-${clipB.id}`}
                           >
@@ -3829,27 +3834,27 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       {/* Media Picker Modal */}
       {showMediaModal && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-lg max-w-lg w-full p-4 space-y-4">
-            <div className="flex justify-between items-center border-b border-neutral-800 pb-2">
-              <span className="font-semibold text-neutral-100">Add Asset to Track</span>
-              <button onClick={() => setShowMediaModal(false)} className="text-neutral-400 hover:text-white">✕</button>
+          <div className="bg-surface border border-border rounded-lg max-w-lg w-full p-4 space-y-4">
+            <div className="flex justify-between items-center border-b border-border pb-2">
+              <span className="font-semibold text-text-primary">Add Asset to Track</span>
+              <button onClick={() => setShowMediaModal(false)} className="text-text-secondary hover:text-text-primary">✕</button>
             </div>
             <div className="max-h-64 overflow-y-auto space-y-2">
               {mediaAssets.map((m) => (
                 <div
                   key={m.id}
                   onClick={() => handleInsertMediaClip(m)}
-                  className="flex items-center justify-between p-2 rounded bg-neutral-800 hover:bg-neutral-700 cursor-pointer text-xs"
+                  className="flex items-center justify-between p-2 rounded bg-surface-hover hover:bg-surface-active cursor-pointer text-xs"
                 >
                   <div className="flex items-center space-x-2">
                     <FileVideo className="h-4 w-4 text-indigo-400" />
-                    <span className="text-neutral-200">{m.original_filename}</span>
+                    <span className="text-text-primary">{m.original_filename}</span>
                   </div>
-                  <span className="text-neutral-400 font-mono">{(Number(m.duration_seconds) || 0).toFixed(1)}s</span>
+                  <span className="text-text-secondary font-mono">{(Number(m.duration_seconds) || 0).toFixed(1)}s</span>
                 </div>
               ))}
               {mediaAssets.length === 0 && (
-                <p className="text-center text-xs text-neutral-500 py-4">No media assets in project.</p>
+                <p className="text-center text-xs text-text-muted py-4">No media assets in project.</p>
               )}
             </div>
           </div>
@@ -3859,31 +3864,31 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       {/* Highlights Candidate Picker Modal (P2.4) */}
       {showCandidatesModal && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-xl max-w-xl w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex justify-between items-center border-b border-neutral-800 pb-3">
+          <div className="bg-surface border border-border rounded-xl max-w-xl w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-border pb-3">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-indigo-400" />
-                <span className="font-semibold text-neutral-100 text-sm">Add Discovered Highlights to Timeline</span>
+                <span className="font-semibold text-text-primary text-sm">Add Discovered Highlights to Timeline</span>
               </div>
               <button
                 onClick={() => setShowCandidatesModal(false)}
-                className="text-neutral-400 hover:text-white p-1 rounded"
+                className="text-text-secondary hover:text-text-primary p-1 rounded"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="text-xs text-neutral-400">
+            <div className="text-xs text-text-secondary">
               Select AI-discovered moments from this project to sequence directly on the primary video track.
             </div>
 
             {loadingCandidates ? (
-              <div className="py-8 text-center text-xs text-neutral-400 space-y-2">
+              <div className="py-8 text-center text-xs text-text-secondary space-y-2">
                 <Sparkles className="w-5 h-5 text-indigo-400 animate-spin mx-auto" />
                 <p>Loading candidate highlights...</p>
               </div>
             ) : projectCandidates.length === 0 ? (
-              <div className="py-8 text-center text-xs text-neutral-500">
+              <div className="py-8 text-center text-xs text-text-muted">
                 No highlight candidates discovered for this project yet. Run analysis or short discovery first.
               </div>
             ) : (
@@ -3897,8 +3902,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       key={cand.id}
                       className={`flex items-center justify-between p-3 rounded-lg border transition ${
                         isChecked
-                          ? 'bg-indigo-500/10 border-indigo-500/40 text-neutral-100'
-                          : 'bg-neutral-850 border-neutral-800 text-neutral-200 hover:border-neutral-700'
+                          ? 'bg-indigo-500/10 border-indigo-500/40 text-text-primary'
+                          : 'bg-surface-hover border-border text-text-primary hover:border-border'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -3919,18 +3924,18 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                           <p className="font-medium text-xs truncate">
                             {cand.suggested_title || cand.title || 'Highlight Moment'}
                           </p>
-                          <div className="flex items-center gap-2 text-[10px] text-neutral-400 mt-0.5">
+                          <div className="flex items-center gap-2 text-[10px] text-text-secondary mt-0.5">
                             <span className="font-mono">{cand.start_time.toFixed(1)}s → {cand.end_time.toFixed(1)}s</span>
                             <span>•</span>
                             <span className="font-mono">{dur.toFixed(1)}s</span>
                             <span>•</span>
-                            <span className="text-indigo-300 font-semibold">{score}% score</span>
+                            <span className="text-indigo-700 dark:text-indigo-300 font-semibold">{score}% score</span>
                           </div>
                         </div>
                       </div>
                       <button
                         onClick={() => handleAddCandidateClip(cand)}
-                        className="px-2.5 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700 text-indigo-300 font-medium ml-3 shrink-0 transition"
+                        className="px-2.5 py-1 text-xs rounded bg-surface-hover hover:bg-surface-active text-indigo-700 dark:text-indigo-300 font-medium ml-3 shrink-0 transition"
                       >
                         + Add Single
                       </button>
@@ -3940,14 +3945,14 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
               </div>
             )}
 
-            <div className="flex justify-between items-center pt-3 border-t border-neutral-800">
-              <span className="text-xs text-neutral-400">
+            <div className="flex justify-between items-center pt-3 border-t border-border">
+              <span className="text-xs text-text-secondary">
                 {selectedCandIds.size} candidate(s) selected
               </span>
               <div className="flex gap-2">
                 <button
                   onClick={() => setShowCandidatesModal(false)}
-                  className="px-3 py-1.5 text-xs rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                  className="px-3 py-1.5 text-xs rounded bg-surface-hover text-text-secondary hover:bg-surface-active"
                 >
                   Close
                 </button>
@@ -3967,15 +3972,15 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       {/* Sequence Validation Modal (P2.4) */}
       {showValidationModal && validationResult && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
-          <div className="bg-neutral-900 border border-neutral-800 rounded-xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex justify-between items-center border-b border-neutral-800 pb-3">
+          <div className="bg-surface border border-border rounded-xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-border pb-3">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                <span className="font-semibold text-neutral-100 text-sm">Sequence Validation & Export Readiness</span>
+                <span className="font-semibold text-text-primary text-sm">Sequence Validation & Export Readiness</span>
               </div>
               <button
                 onClick={() => setShowValidationModal(false)}
-                className="text-neutral-400 hover:text-white p-1 rounded"
+                className="text-text-secondary hover:text-text-primary p-1 rounded"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3985,8 +3990,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             <div
               className={`p-3 rounded-lg border flex items-center gap-3 ${
                 validationResult.is_valid
-                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                  : 'bg-red-950/40 border-red-500/40 text-red-200'
+                  ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200'
+                  : 'bg-red-500/10 border-red-500/40 text-red-200'
               }`}
             >
               {validationResult.is_valid ? (
@@ -4010,30 +4015,30 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
             {/* Errors List */}
             {validationResult.errors.length > 0 && (
-              <div className="bg-red-950/20 border border-red-500/30 rounded-lg p-3 space-y-1 text-xs">
+              <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 space-y-1 text-xs">
                 <span className="font-semibold text-red-400 block">Errors:</span>
                 {validationResult.errors.map((err, idx) => (
-                  <p key={idx} className="text-red-300 font-mono text-[11px]">• {err}</p>
+                  <p key={idx} className="text-red-700 dark:text-red-300 font-mono text-[11px]">• {err}</p>
                 ))}
               </div>
             )}
 
             {/* Warnings List */}
             {validationResult.warnings.length > 0 && (
-              <div className="bg-amber-950/20 border border-amber-500/30 rounded-lg p-3 space-y-1 text-xs">
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 space-y-1 text-xs">
                 <span className="font-semibold text-amber-400 block">Warnings:</span>
                 {validationResult.warnings.map((warn, idx) => (
-                  <p key={idx} className="text-amber-300 font-mono text-[11px]">• {warn}</p>
+                  <p key={idx} className="text-amber-800 dark:text-amber-300 font-mono text-[11px]">• {warn}</p>
                 ))}
               </div>
             )}
 
             {/* Clips Sequence Table */}
             <div className="space-y-1.5">
-              <span className="text-xs font-semibold text-neutral-300 block">Sequence Breakdown:</span>
-              <div className="max-h-56 overflow-y-auto border border-neutral-800 rounded-lg">
+              <span className="text-xs font-semibold text-text-secondary block">Sequence Breakdown:</span>
+              <div className="max-h-56 overflow-y-auto border border-border rounded-lg">
                 <table className="w-full text-left text-[11px]">
-                  <thead className="bg-neutral-800/80 text-neutral-400 font-mono">
+                  <thead className="bg-canvas-subtle text-text-secondary font-mono">
                     <tr>
                       <th className="p-2">#</th>
                       <th className="p-2">Name</th>
@@ -4043,16 +4048,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       <th className="p-2">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-neutral-800 font-mono text-neutral-300">
+                  <tbody className="divide-y divide-border font-mono text-text-secondary">
                     {validationResult.clips.map((clip, idx) => (
-                      <tr key={clip.clip_id} className="hover:bg-neutral-800/40">
-                        <td className="p-2 text-neutral-500">{idx + 1}</td>
-                        <td className="p-2 font-sans font-medium text-neutral-200 truncate max-w-[140px]" title={clip.name}>
+                      <tr key={clip.clip_id} className="hover:bg-canvas-subtle">
+                        <td className="p-2 text-text-muted">{idx + 1}</td>
+                        <td className="p-2 font-sans font-medium text-text-primary truncate max-w-[140px]" title={clip.name}>
                           {clip.name}
                         </td>
                         <td className="p-2">{clip.timeline_start.toFixed(2)}s → {clip.timeline_end.toFixed(2)}s</td>
                         <td className="p-2 text-amber-400">{clip.duration.toFixed(2)}s</td>
-                        <td className="p-2 text-neutral-400">{clip.source_in.toFixed(2)}s → {clip.source_out.toFixed(2)}s</td>
+                        <td className="p-2 text-text-secondary">{clip.source_in.toFixed(2)}s → {clip.source_out.toFixed(2)}s</td>
                         <td className="p-2">
                           {clip.is_valid ? (
                             <span className="text-emerald-400 font-sans text-[10px]">Valid</span>
@@ -4069,10 +4074,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-neutral-800">
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
               <button
                 onClick={() => setShowValidationModal(false)}
-                className="px-3 py-1.5 text-xs rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                className="px-3 py-1.5 text-xs rounded bg-surface-hover text-text-secondary hover:bg-surface-active"
               >
                 Close
               </button>
@@ -4105,13 +4110,13 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                   <Captions className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-neutral-100">Generate Dynamic Karaoke Captions</h3>
-                  <p className="text-[11px] text-neutral-400">Word-level conditioned subtitle clips with kinetic animations</p>
+                  <h3 className="text-sm font-semibold text-text-primary">Generate Dynamic Karaoke Captions</h3>
+                  <p className="text-[11px] text-text-secondary">Word-level conditioned subtitle clips with kinetic animations</p>
                 </div>
               </div>
               <button
                 onClick={() => setShowCaptionsModal(false)}
-                className="text-neutral-400 hover:text-white text-xs"
+                className="text-text-secondary hover:text-text-primary text-xs"
               >
                 ✕
               </button>
@@ -4120,11 +4125,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             {/* Media Asset Selection */}
             {mediaAssets.length > 0 && (
               <div>
-                <label className="text-neutral-300 block mb-1 text-xs font-medium">Source Speech Media</label>
+                <label className="text-text-secondary block mb-1 text-xs font-medium">Source Speech Media</label>
                 <select
                   value={selectedMediaForCaptions}
                   onChange={(e) => setSelectedMediaForCaptions(e.target.value)}
-                  className="w-full rounded bg-neutral-800 border border-neutral-700 px-2.5 py-1.5 text-neutral-200 text-xs"
+                  className="w-full rounded bg-surface-hover border border-border px-2.5 py-1.5 text-text-primary text-xs"
                   data-testid="caption-source-media-select"
                 >
                   <option value="">Auto-detect from Sequence Media</option>
@@ -4139,7 +4144,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
             {/* Style Preset Selector */}
             <div>
-              <label className="text-neutral-300 block mb-1.5 text-xs font-medium">Style Preset</label>
+              <label className="text-text-secondary block mb-1.5 text-xs font-medium">Style Preset</label>
               <div className="grid grid-cols-2 gap-2">
                 {captionPresets.map((preset) => (
                   <button
@@ -4148,16 +4153,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     onClick={() => setSelectedPresetId(preset.id)}
                     className={`p-2 rounded-lg border text-left transition-colors text-xs flex flex-col justify-between ${
                       selectedPresetId === preset.id
-                        ? 'bg-indigo-500/15 border-indigo-500/60 text-indigo-200'
+                        ? 'bg-indigo-500/15 border-indigo-500/60 text-indigo-700 dark:text-indigo-200'
                         : 'bg-canvas border-border text-text-secondary hover:text-text-primary hover:border-border-focus'
                     }`}
                     data-testid={`preset-choice-${preset.id}`}
                   >
                     <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-[11px] text-neutral-200">{preset.name}</span>
+                      <span className="font-semibold text-[11px] text-text-primary">{preset.name}</span>
                       <div className="flex space-x-1">
-                        <span className="w-2.5 h-2.5 rounded-full border border-neutral-700" style={{ backgroundColor: preset.color }} />
-                        <span className="w-2.5 h-2.5 rounded-full border border-neutral-700" style={{ backgroundColor: preset.highlight_color }} />
+                        <span className="w-2.5 h-2.5 rounded-full border border-border" style={{ backgroundColor: preset.color }} />
+                        <span className="w-2.5 h-2.5 rounded-full border border-border" style={{ backgroundColor: preset.highlight_color }} />
                       </div>
                     </div>
                     <span className="text-[10px] opacity-75">{preset.animation_preset}</span>
@@ -4168,7 +4173,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
             {/* Words per Line */}
             <div>
-              <div className="flex justify-between text-xs text-neutral-300 mb-1">
+              <div className="flex justify-between text-xs text-text-secondary mb-1">
                 <span>Max Words per Caption Block</span>
                 <span className="font-mono tabular-nums text-indigo-400">{captionMaxWords} words</span>
               </div>
@@ -4182,7 +4187,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                 className="w-full accent-indigo-500 h-1"
                 data-testid="caption-max-words-slider"
               />
-              <span className="text-[10px] text-neutral-500 mt-0.5 block">
+              <span className="text-[10px] text-text-muted mt-0.5 block">
                 Short chunks (2–4 words) create high-engagement viral subtitle pacing.
               </span>
             </div>
@@ -4222,24 +4227,24 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
           data-testid="transition-editor-modal"
         >
-          <div className="w-full max-w-md rounded-xl border border-indigo-500/35 bg-neutral-900 p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+          <div className="w-full max-w-md rounded-xl border border-indigo-500/35 bg-surface p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-300">
+                <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-700 dark:text-indigo-300">
                   <Zap className="h-5 w-5 fill-current" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-neutral-100">
+                  <h3 className="text-sm font-semibold text-text-primary">
                     {activeTransitionPair.existingTransition ? 'Edit Transition' : 'Add Cut Transition'}
                   </h3>
-                  <p className="text-[11px] text-neutral-400">
-                    Between <span className="text-amber-300 font-medium truncate max-w-[100px] inline-block align-bottom">{activeTransitionPair.fromClip.name}</span> and <span className="text-amber-300 font-medium truncate max-w-[100px] inline-block align-bottom">{activeTransitionPair.toClip.name}</span>
+                  <p className="text-[11px] text-text-secondary">
+                    Between <span className="text-amber-800 dark:text-amber-300 font-medium truncate max-w-[100px] inline-block align-bottom">{activeTransitionPair.fromClip.name}</span> and <span className="text-amber-800 dark:text-amber-300 font-medium truncate max-w-[100px] inline-block align-bottom">{activeTransitionPair.toClip.name}</span>
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setShowTransitionModal(false)}
-                className="text-neutral-400 hover:text-white text-xs"
+                className="text-text-secondary hover:text-text-primary text-xs"
               >
                 ✕
               </button>
@@ -4247,7 +4252,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
             {/* Transition Error Message */}
             {transitionError && (
-              <div className="p-2 rounded bg-red-950/40 border border-red-500/40 text-red-300 text-xs flex items-center space-x-1.5">
+              <div className="p-2 rounded bg-red-500/10 border border-red-500/40 text-red-700 dark:text-red-300 text-xs flex items-center space-x-1.5">
                 <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
                 <span>{transitionError}</span>
               </div>
@@ -4255,7 +4260,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
             {/* Transition Type Selector */}
             <div>
-              <label className="text-neutral-300 block mb-1.5 text-xs font-medium">Transition Style</label>
+              <label className="text-text-secondary block mb-1.5 text-xs font-medium">Transition Style</label>
               <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
                 {(supportedTransitions.length > 0
                   ? supportedTransitions
@@ -4280,12 +4285,12 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                       onClick={() => setTransitionType(tid)}
                       className={`p-2 rounded-lg border text-left transition text-xs flex items-center justify-between ${
                         transitionType === tid
-                          ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                          : 'bg-neutral-800/60 border-neutral-700/60 text-neutral-400 hover:text-neutral-200 hover:border-neutral-600'
+                          ? 'bg-indigo-500/20 border-indigo-500 text-indigo-700 dark:text-indigo-200'
+                          : 'bg-canvas-subtle border-border text-text-secondary hover:text-text-primary hover:border-border'
                       }`}
                       data-testid={`transition-choice-${tid}`}
                     >
-                      <span className="font-semibold text-[11px] text-neutral-200">{t.name}</span>
+                      <span className="font-semibold text-[11px] text-text-primary">{t.name}</span>
                       {transitionType === tid && <CheckCircle2 className="h-3.5 w-3.5 text-indigo-400 shrink-0" />}
                     </button>
                   );
@@ -4295,9 +4300,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
             {/* Transition Duration */}
             <div>
-              <div className="flex justify-between text-xs text-neutral-300 mb-1">
+              <div className="flex justify-between text-xs text-text-secondary mb-1">
                 <span>Duration</span>
-                <span className="font-mono text-indigo-300">{transitionDuration.toFixed(2)}s</span>
+                <span className="font-mono text-indigo-700 dark:text-indigo-300">{transitionDuration.toFixed(2)}s</span>
               </div>
               <input
                 type="range"
@@ -4316,7 +4321,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
 
             {/* Alignment */}
             <div>
-              <label className="text-neutral-300 block mb-1 text-xs font-medium">Cut Alignment</label>
+              <label className="text-text-secondary block mb-1 text-xs font-medium">Cut Alignment</label>
               <div className="grid grid-cols-3 gap-2">
                 {[
                   { id: 'center', label: 'Center Cut' },
@@ -4329,8 +4334,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                     onClick={() => setTransitionAlignment(align.id as TransitionAlignment)}
                     className={`py-1.5 px-2 rounded border text-xs text-center transition ${
                       transitionAlignment === align.id
-                        ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200 font-semibold'
-                        : 'bg-neutral-850 border-neutral-750 text-neutral-400 hover:text-neutral-200'
+                        ? 'bg-indigo-500/20 border-indigo-500 text-indigo-700 dark:text-indigo-200 font-semibold'
+                        : 'bg-surface-hover border-border text-text-secondary hover:text-text-primary'
                     }`}
                     data-testid={`transition-alignment-${align.id}`}
                   >
@@ -4341,14 +4346,14 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
             </div>
 
             {/* Modal Actions */}
-            <div className="flex items-center justify-between pt-2 border-t border-neutral-800">
+            <div className="flex items-center justify-between pt-2 border-t border-border">
               <div>
                 {activeTransitionPair.existingTransition && (
                   <button
                     type="button"
                     onClick={handleDeleteTransition}
                     disabled={savingTransition}
-                    className="px-2.5 py-1.5 rounded bg-red-950/60 hover:bg-red-900 border border-red-700/60 text-red-300 text-xs flex items-center space-x-1 transition disabled:opacity-50"
+                    className="px-2.5 py-1.5 rounded bg-red-500/12 hover:bg-red-500/20 border border-red-500/35 text-red-700 dark:text-red-300 text-xs flex items-center space-x-1 transition disabled:opacity-50"
                     data-testid="delete-transition-btn"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -4360,7 +4365,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
                 <button
                   type="button"
                   onClick={() => setShowTransitionModal(false)}
-                  className="px-3 py-1.5 text-xs rounded bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                  className="px-3 py-1.5 text-xs rounded bg-surface-hover text-text-secondary hover:bg-surface-active"
                 >
                   Cancel
                 </button>

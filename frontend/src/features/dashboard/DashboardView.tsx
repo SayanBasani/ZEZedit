@@ -2,8 +2,9 @@ import React, { useMemo } from 'react';
 import {
   Activity,
   Cpu,
-  FileCode,
   Film,
+  Music,
+  Play,
   Settings as SettingsIcon,
   Sliders,
   Sparkles,
@@ -13,6 +14,8 @@ import {
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Skeleton } from '../../components/ui/States';
+import { Tooltip } from '../../components/ui/Tooltip';
+import { getGlobalThumbnailUrl } from '../../services/apiClient';
 import { JobItem, MediaAssetItem, ProjectItem } from '../../types/projects';
 import {
   formatBytes,
@@ -40,288 +43,193 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenVideo,
 }) => {
   const activeJobs = jobs.filter((j) => j.status === 'running' || j.status === 'queued');
+  const videoMedia = useMemo(() => media.filter((m) => m.media_type === 'video'), [media]);
+  const featuredVideo = videoMedia[0] || null;
 
   const totalDurationSec = useMemo(() => {
     return media.reduce((acc, m) => acc + (m.duration_seconds || 0), 0);
   }, [media]);
 
-  const formatTotalTime = (sec: number) => formatCompactDuration(sec);
-
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 select-none">
-      {/* =========================================================================
-          INPUT C & A: ASYMMETRIC SPLIT LAYOUT + CODE-BASED PRODUCT PREVIEW
-          Grounded, clear copy without hype words. Quiet graphite chrome.
-         ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left Column: 7 Cols (Grounded Introduction & Key Metrics) */}
-        <div className="lg:col-span-7 flex flex-col justify-between p-6 sm:p-8 rounded-xl bg-surface border border-border space-y-6">
+    <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6 select-none">
+      {/* Visual Hero Stage: Featured Video Thumbnail + Compact Icon KPIs */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left: Visual Launchpad */}
+        <div className="lg:col-span-7 flex flex-col justify-between p-5 sm:p-6 rounded-2xl bg-surface border border-border space-y-5">
           <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono text-text-secondary bg-surface-hover border border-border">
-                <Cpu className="w-3.5 h-3.5 text-text-muted" />
-                Local studio engine • v2.0.0
+            <div className="flex flex-wrap items-center gap-2">
+              <Tooltip content="Local-first CPU engine — no cloud fees required" side="bottom">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono text-text-secondary bg-canvas-subtle border border-border cursor-default">
+                  <Cpu className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  v2.0 · CPU-First
+                </span>
+              </Tooltip>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono text-text-secondary bg-canvas-subtle border border-border">
+                <Sparkles className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                33 Styles
               </span>
-              <span className="text-[11px] font-mono text-text-muted">CPU-first neural NLE</span>
             </div>
 
             <h1 className="text-xl sm:text-2xl font-semibold text-text-primary tracking-tight">
-              Video intelligence and short generation studio
+              ZEZEdit Studio
             </h1>
 
-            <p className="text-xs sm:text-sm text-text-secondary leading-relaxed max-w-2xl">
-              Analyze long videos and movies on your local hardware using on-device Whisper speech
-              transcription, scene transition cut detection, and facial subject tracking. Discover
-              naturally bounded short-video moments without cloud APIs or recurring compute fees.
-            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <Button
+                variant="primary"
+                onClick={() => onNavigate('videos')}
+                leftIcon={<Upload className="w-4 h-4" />}
+              >
+                Import &amp; Generate
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => onNavigate('creative-studio')}
+                leftIcon={<Sliders className="w-4 h-4" />}
+              >
+                Creative Studio
+              </Button>
+              <Tooltip content="View live rendering & analysis queue" side="bottom">
+                <Button
+                  variant="outline"
+                  onClick={() => onNavigate('queue')}
+                  aria-label="Inspect Working Queue"
+                  leftIcon={<Activity className="w-4 h-4" />}
+                >
+                  Queue ({activeJobs.length})
+                </Button>
+              </Tooltip>
+            </div>
           </div>
 
-          {/* Action Row */}
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Button
-              variant="primary"
-              onClick={() => onNavigate('videos')}
-              leftIcon={<Sparkles className="w-4 h-4" />}
-            >
-              Open Short Video Generator
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => onNavigate('creative-studio')}
-              leftIcon={<Sliders className="w-4 h-4" />}
-            >
-              Creative Studio (33 Styles)
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => onNavigate('queue')}
-              leftIcon={<Activity className="w-4 h-4" />}
-            >
-              Inspect Working Queue
-            </Button>
-          </div>
-
-          {/* 4-Stat Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-border">
-            <div className="space-y-0.5">
-              <span className="text-[11px] text-text-muted">Indexed videos</span>
-              <div className="text-lg font-semibold text-text-primary font-mono tabular-nums">
-                {loading ? <Skeleton className="h-6 w-10" /> : media.length}
+          {/* Visual 4-KPI Icon Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-4 border-t border-border">
+            <Tooltip content="Total videos & audio indexed in your studio" side="top">
+              <div className="w-full p-3 rounded-xl bg-canvas-subtle border border-border flex items-center gap-2.5">
+                <Film className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-base font-semibold text-text-primary font-mono tabular-nums leading-tight">
+                    {loading ? <Skeleton className="h-5 w-8" /> : media.length}
+                  </div>
+                  <span className="text-[10px] text-text-muted">Videos</span>
+                </div>
               </div>
-            </div>
+            </Tooltip>
 
-            <div className="space-y-0.5">
-              <span className="text-[11px] text-text-muted">Total ingested</span>
-              <div className="text-lg font-semibold text-text-primary font-mono tabular-nums">
-                {loading ? <Skeleton className="h-6 w-14" /> : formatTotalTime(totalDurationSec)}
+            <Tooltip content="Combined runtime of all uploaded media" side="top">
+              <div className="w-full p-3 rounded-xl bg-canvas-subtle border border-border flex items-center gap-2.5">
+                <Video className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-base font-semibold text-text-primary font-mono tabular-nums leading-tight truncate">
+                    {loading ? <Skeleton className="h-5 w-12" /> : formatCompactDuration(totalDurationSec)}
+                  </div>
+                  <span className="text-[10px] text-text-muted">Runtime</span>
+                </div>
               </div>
-            </div>
+            </Tooltip>
 
-            <div className="space-y-0.5">
-              <span className="text-[11px] text-text-muted">Active queue jobs</span>
-              <div className="text-lg font-semibold text-text-primary font-mono tabular-nums">
-                {loading ? <Skeleton className="h-6 w-8" /> : activeJobs.length}
+            <Tooltip content="Running or queued background tasks" side="top">
+              <div className="w-full p-3 rounded-xl bg-canvas-subtle border border-border flex items-center gap-2.5">
+                <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-base font-semibold text-text-primary font-mono tabular-nums leading-tight">
+                    {loading ? <Skeleton className="h-5 w-6" /> : activeJobs.length}
+                  </div>
+                  <span className="text-[10px] text-text-muted">Active</span>
+                </div>
               </div>
-            </div>
+            </Tooltip>
 
-            <div className="space-y-0.5">
-              <span className="text-[11px] text-text-muted">Hardware mode</span>
-              <div className="text-lg font-semibold text-text-primary font-mono whitespace-nowrap">
-                CPU-First
+            <Tooltip content="Hardware acceleration & local inference mode" side="top">
+              <div className="w-full p-3 rounded-xl bg-canvas-subtle border border-border flex items-center gap-2.5">
+                <Cpu className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-text-primary font-mono leading-tight whitespace-nowrap">
+                    Local
+                  </div>
+                  <span className="text-[10px] text-text-muted">Offline AI</span>
+                </div>
               </div>
-            </div>
+            </Tooltip>
           </div>
         </div>
 
-        {/* Right Column: 5 Cols (Real Code-Based Product Preview) */}
-        <div className="lg:col-span-5 flex flex-col justify-between p-5 rounded-xl bg-surface border border-border font-mono text-xs space-y-4">
-          {/* Terminal Window Chrome */}
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border text-[11px]">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40 shrink-0" />
-              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40 shrink-0" />
-              <div className="w-2.5 h-2.5 rounded-full bg-text-muted/40 shrink-0" />
-              <span className="text-text-muted pl-1.5 flex items-center gap-1.5 truncate">
-                <FileCode className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">engine.pipeline.config.json</span>
-              </span>
-            </div>
-            <span className="text-text-muted font-mono shrink-0">JSON</span>
-          </div>
-
-          {/* Syntax Highlighted Code Preview */}
-          <pre className="text-[11px] leading-relaxed text-text-secondary overflow-x-auto p-3 rounded bg-canvas-subtle border border-border">
-            <code>
-              <span className="text-text-muted">&#123;</span>{'\n'}
-              {'  '}<span className="text-text-muted">"pipeline":</span> <span className="text-text-primary">"multimodal_short_discovery"</span>,{'\n'}
-              {'  '}<span className="text-text-muted">"speech_engine":</span> <span className="text-text-primary">"whisper_int8_cpu"</span>,{'\n'}
-              {'  '}<span className="text-text-muted">"scene_detector":</span> <span className="text-text-primary">"content_adaptive_cuts"</span>,{'\n'}
-              {'  '}<span className="text-text-muted">"subject_tracker":</span> <span className="text-text-primary">"haar_cascade_frontal"</span>,{'\n'}
-              {'  '}<span className="text-text-muted">"scoring_weights":</span> &#123;{'\n'}
-              {'    '}<span className="text-text-muted">"hook_punch":</span> <span className="text-text-primary">0.30</span>,{'\n'}
-              {'    '}<span className="text-text-muted">"speech_engagement":</span> <span className="text-text-primary">0.25</span>,{'\n'}
-              {'    '}<span className="text-text-muted">"motion_saliency":</span> <span className="text-text-primary">0.25</span>,{'\n'}
-              {'    '}<span className="text-text-muted">"persistent_novelty":</span> <span className="text-text-primary">0.20</span>{'\n'}
-              {'  '}&#125;,{'\n'}
-              {'  '}<span className="text-text-muted">"aspect_crops":</span> [<span className="text-text-primary">"9:16"</span>, <span className="text-text-primary">"1:1"</span>]{'\n'}
-              <span className="text-text-muted">&#125;</span>
-            </code>
-          </pre>
-
-          {/* Pipeline Stage Latency Indicators */}
-          <div className="space-y-1.5 pt-1">
-            <div className="flex items-center justify-between text-[11px] text-text-muted">
-              <span>Stage execution status</span>
-              <span className="text-text-secondary">Measured nominal</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2 text-[10px]">
-              <div className="p-2 rounded bg-surface-hover border border-border text-center">
-                <span className="block text-text-muted">Demux</span>
-                <span className="font-semibold text-text-primary">42 ms</span>
+        {/* Right: Real Visual Featured Media Card (replaces JSON code block) */}
+        <div
+          onClick={() => (featuredVideo ? onOpenVideo?.(featuredVideo) : onNavigate('videos'))}
+          className="lg:col-span-5 relative rounded-2xl border border-border bg-black overflow-hidden min-h-[220px] flex items-end cursor-pointer group"
+        >
+          {featuredVideo ? (
+            <>
+              <img
+                src={getGlobalThumbnailUrl(featuredVideo.id)}
+                alt={(featuredVideo.metadata?.title as string) || featuredVideo.original_filename}
+                className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-opacity duration-200"
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <span className="w-12 h-12 rounded-full bg-black/55 border border-white/30 text-white flex items-center justify-center group-hover:bg-indigo-600/90 transition-colors">
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                </span>
               </div>
-              <div className="p-2 rounded bg-surface-hover border border-border text-center">
-                <span className="block text-text-muted">Whisper</span>
-                <span className="font-semibold text-text-primary">1.2x rt</span>
+              <div className="relative z-10 w-full p-4 flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/80 text-white inline-block mb-1">
+                    Latest
+                  </span>
+                  <h3 className="text-sm font-semibold text-white truncate">
+                    {(featuredVideo.metadata?.title as string) || featuredVideo.original_filename}
+                  </h3>
+                </div>
+                <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded bg-black/75 border border-white/15 text-white shrink-0">
+                  {formatSeconds(featuredVideo.duration_seconds)}
+                </span>
               </div>
-              <div className="p-2 rounded bg-surface-hover border border-border text-center">
-                <span className="block text-text-muted">Haar Track</span>
-                <span className="font-semibold text-text-primary">60 fps</span>
+            </>
+          ) : (
+            <div className="w-full h-full bg-canvas-subtle flex flex-col items-center justify-center gap-3 p-6 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-surface border border-border flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+                <Upload className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-medium text-text-primary">Drop your first video</h3>
+                <p className="text-xs text-text-muted mt-0.5">MP4, MKV, MOV or YouTube URL</p>
               </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* =========================================================================
-          INPUT A: FOCUSED TELEMETRY CHART MOMENT
-          Quiet chrome into graphite neutrals, focusing color into one telemetry chart.
-         ========================================================================= */}
-      <Card className="p-5 sm:p-6">
-        <details className="group">
-          <summary className="list-none cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                <Activity className="w-4 h-4 text-text-muted" />
-                Processing telemetry & pipeline stage performance
-              </h2>
-              <p className="text-xs text-text-muted mt-0.5">
-                Stage latencies, neural worker thread allocation, and memory footprint on workstation.
-              </p>
-            </div>
-            <span className="text-[11px] font-mono text-text-secondary px-2.5 py-1 rounded bg-surface-hover border border-border shrink-0 self-start sm:self-center">
-              Throughput: Nominal · Click to expand
-            </span>
-          </summary>
-
-          {/* Focused Telemetry Visual: Multi-Stage Telemetry Waveform */}
-          <div className="space-y-4 pt-4 mt-3 border-t border-border">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-            <div className="p-3 rounded-lg bg-surface-hover border border-border space-y-1">
-              <span className="text-[11px] text-text-muted block">Audio demux</span>
-              <div className="text-base font-semibold text-text-primary font-mono">42 ms</div>
-              <div className="w-full bg-border h-1 rounded-full overflow-hidden">
-                <div className="bg-text-secondary h-full rounded-full" style={{ width: '22%' }} />
-              </div>
-            </div>
-
-            <div className="p-3 rounded-lg bg-surface-hover border border-border space-y-1">
-              <span className="text-[11px] text-text-muted block">Speech Whisper</span>
-              <div className="text-base font-semibold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">184 ms</div>
-              <div className="w-full bg-border h-1 rounded-full overflow-hidden">
-                <div className="bg-emerald-600 dark:bg-emerald-400 h-full rounded-full" style={{ width: '68%' }} />
-              </div>
-            </div>
-
-            <div className="p-3 rounded-lg bg-surface-hover border border-border space-y-1">
-              <span className="text-[11px] text-text-muted block">Scene cut detector</span>
-              <div className="text-base font-semibold text-text-primary font-mono">96 ms</div>
-              <div className="w-full bg-border h-1 rounded-full overflow-hidden">
-                <div className="bg-text-secondary h-full rounded-full" style={{ width: '45%' }} />
-              </div>
-            </div>
-
-            <div className="p-3 rounded-lg bg-surface-hover border border-border space-y-1">
-              <span className="text-[11px] text-text-muted block">Haar facial tracking</span>
-              <div className="text-base font-semibold text-text-primary font-mono">142 ms</div>
-              <div className="w-full bg-border h-1 rounded-full overflow-hidden">
-                <div className="bg-text-secondary h-full rounded-full" style={{ width: '58%' }} />
-              </div>
-            </div>
-
-            <div className="p-3 rounded-lg bg-surface-hover border border-border space-y-1 col-span-2 sm:col-span-1">
-              <span className="text-[11px] text-text-muted block">Novelty scoring</span>
-              <div className="text-base font-semibold text-text-primary font-mono">18 ms</div>
-              <div className="w-full bg-border h-1 rounded-full overflow-hidden">
-                <div className="bg-text-secondary h-full rounded-full" style={{ width: '12%' }} />
-              </div>
-            </div>
-          </div>
-
-          {/* SVG Telemetry Curve */}
-          <div className="h-20 w-full p-2 rounded-lg bg-canvas-subtle border border-border flex items-end">
-            <svg viewBox="0 0 500 60" className="w-full h-full stroke-current" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="telemetryGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#4cc38a" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#4cc38a" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M 0,45 Q 50,15 100,35 T 200,10 T 300,28 T 400,18 T 500,22 L 500,60 L 0,60 Z"
-                fill="url(#telemetryGrad)"
-              />
-              <path
-                d="M 0,45 Q 50,15 100,35 T 200,10 T 300,28 T 400,18 T 500,22"
-                fill="none"
-                stroke="#4cc38a"
-                strokeWidth="2"
-              />
-            </svg>
-          </div>
-        </div>
-        </details>
-      </Card>
-
-      {/* =========================================================================
-          RECENT INGESTED VIDEOS (Direct Dashboard Access)
-         ========================================================================= */}
-      <div className="space-y-4">
+      {/* Visual Media Gallery (Thumbnails First, Metadata on Hover/Footer) */}
+      <div className="space-y-3.5">
         <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-              <Film className="w-4 h-4 text-text-muted" />
-              Indexed source videos
-            </h2>
-            <p className="text-xs text-text-secondary">
-              Select any ingested media to open its dedicated 10-tab studio dashboard.
-            </p>
-          </div>
-
+          <h2 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+            <Film className="w-4 h-4 text-text-muted" />
+            Your Videos
+          </h2>
           <button
             onClick={() => onNavigate('videos')}
-            className="text-xs text-text-secondary hover:text-text-primary font-medium"
+            className="text-xs text-text-secondary hover:text-text-primary font-medium transition-colors"
           >
-            View all videos →
+            All videos →
           </button>
         </div>
 
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <Skeleton className="h-32 w-full" />
-            <Skeleton className="h-32 w-full" />
-            <Skeleton className="h-32 w-full" />
+            <Skeleton className="h-44 w-full rounded-2xl" />
+            <Skeleton className="h-44 w-full rounded-2xl" />
+            <Skeleton className="h-44 w-full rounded-2xl" />
           </div>
         ) : media.length === 0 ? (
-          <Card className="p-8 text-center space-y-3">
+          <Card className="p-8 rounded-2xl text-center space-y-3">
             <div className="w-10 h-10 rounded-full bg-surface-hover border border-border flex items-center justify-center mx-auto text-text-muted">
               <Video className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-sm font-medium text-text-primary">No videos ingested yet</h3>
-              <p className="text-xs text-text-muted max-w-sm mx-auto mt-1">
-                Upload your first video directly into Short Video Generator to begin discovery.
-              </p>
-            </div>
+            <h3 className="text-sm font-medium text-text-primary">No videos yet</h3>
             <Button
               variant="outline"
               size="sm"
@@ -340,95 +248,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ? `${v.width}x${v.height}`
                   : v.audio_codec?.toUpperCase() || v.media_type.toUpperCase();
               return (
-                <div
+                <Tooltip
                   key={v.id}
-                  onClick={() => onOpenVideo?.(v)}
-                  className="min-w-0 p-4 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/50 cursor-pointer transition-colors duration-150 flex flex-col justify-between space-y-3 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+                  content={`${title} · ${formatSeconds(v.duration_seconds)} · ${formatBytes(v.file_size_bytes)}`}
+                  side="top"
+                  className="w-full"
                 >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-sm font-medium text-text-primary truncate" title={title}>
-                        {title}
-                      </h3>
-                      <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-surface-hover border border-border text-text-muted shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onOpenVideo?.(v)}
+                    className="w-full min-w-0 rounded-2xl bg-surface border border-border hover:border-border-focus overflow-hidden text-left transition-colors group flex flex-col"
+                  >
+                    <div className="relative aspect-video w-full bg-black overflow-hidden">
+                      <img
+                        src={getGlobalThumbnailUrl(v.id)}
+                        alt={title}
+                        loading="lazy"
+                        className="w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-opacity duration-200"
+                        onError={(e) => {
+                          (e.target as HTMLElement).style.display = 'none';
+                        }}
+                      />
+                      <div className="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition-colors flex items-center justify-center">
+                        <span className="w-9 h-9 rounded-full bg-black/60 border border-white/25 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                      <span className="absolute top-2 left-2 text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-white">
                         {badgeLabel}
                       </span>
+                      <span className="absolute bottom-2 right-2 text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-white">
+                        {formatSeconds(v.duration_seconds)}
+                      </span>
                     </div>
-                    {title !== v.original_filename && (
-                      <p className="text-xs text-text-muted truncate">{v.original_filename}</p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-text-secondary font-mono tabular-nums pt-3 border-t border-border">
-                    <span>{formatSeconds(v.duration_seconds)}</span>
-                    <span>{formatBytes(v.file_size_bytes)}</span>
-                    <span className="text-emerald-700 dark:text-emerald-400 font-sans text-xs font-medium">Open studio →</span>
-                  </div>
-                </div>
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-text-primary truncate">{title}</span>
+                      <span className="text-[11px] font-mono tabular-nums text-text-muted shrink-0">
+                        {formatBytes(v.file_size_bytes)}
+                      </span>
+                    </div>
+                  </button>
+                </Tooltip>
               );
             })}
           </div>
         )}
       </div>
 
-      {/* =========================================================================
-          INPUT B: QUIET NAVIGATION DESTINATIONS (Sentence Case, 16px line icons)
-         ========================================================================= */}
-      <div className="space-y-3 pt-2">
-        <h2 className="text-xs text-text-muted font-medium">Quick studio actions</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div
-            onClick={() => onNavigate('videos')}
-            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
-          >
-            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div className="truncate">
-              <span className="block text-xs font-medium text-text-primary truncate">Short generator</span>
-              <span className="block text-[11px] text-text-muted truncate">Central video library</span>
-            </div>
-          </div>
-
-          <div
-            onClick={() => onNavigate('queue')}
-            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
-          >
-            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
-              <Activity className="w-4 h-4" />
-            </div>
-            <div className="truncate">
-              <span className="block text-xs font-medium text-text-primary truncate">Working queue</span>
-              <span className="block text-[11px] text-text-muted tabular-nums truncate">{activeJobs.length} active jobs</span>
-            </div>
-          </div>
-
-          <div
-            onClick={() => onNavigate('ai-providers')}
-            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
-          >
-            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
-              <Cpu className="w-4 h-4" />
-            </div>
-            <div className="truncate">
-              <span className="block text-xs font-medium text-text-primary truncate">AI providers</span>
-              <span className="block text-[11px] text-text-muted truncate">On-device neural</span>
-            </div>
-          </div>
-
-          <div
-            onClick={() => onNavigate('settings')}
-            className="min-w-0 p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/40 cursor-pointer transition-colors duration-150 flex items-center gap-3"
-          >
-            <div className="p-2 rounded-lg bg-surface-hover border border-border text-text-muted shrink-0">
-              <SettingsIcon className="w-4 h-4" />
-            </div>
-            <div className="truncate">
-              <span className="block text-xs font-medium text-text-primary truncate">Studio settings</span>
-              <span className="block text-[11px] text-text-muted truncate">Storage & hardware</span>
-            </div>
-          </div>
-        </div>
+      {/* Compact Icon-Led Quick Actions (Tooltips show details on hover) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[
+          { tab: 'videos', icon: Sparkles, label: 'Videos', tip: 'Short Video Generator & central media library', color: 'text-indigo-600 dark:text-indigo-400' },
+          { tab: 'music', icon: Music, label: 'Music', tip: 'Multi-mood music library, hooks & waveforms', color: 'text-emerald-600 dark:text-emerald-400' },
+          { tab: 'queue', icon: Activity, label: `Queue (${activeJobs.length})`, tip: 'Live background render & analysis tasks', color: 'text-sky-600 dark:text-sky-400' },
+          { tab: 'settings', icon: SettingsIcon, label: 'Settings', tip: '7 themes, AI models, voices, storage & backups', color: 'text-amber-600 dark:text-amber-400' },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <Tooltip key={item.tab} content={item.tip} side="top" className="w-full">
+              <button
+                type="button"
+                onClick={() => onNavigate(item.tab)}
+                className="w-full p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus hover:bg-surface-hover/50 transition-colors flex items-center justify-center gap-2.5"
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${item.color}`} />
+                <span className="text-xs font-medium text-text-primary truncate">{item.label}</span>
+              </button>
+            </Tooltip>
+          );
+        })}
       </div>
     </div>
   );

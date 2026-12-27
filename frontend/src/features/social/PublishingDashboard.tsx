@@ -15,7 +15,6 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
-  Search,
   Server,
   Upload,
   XCircle,
@@ -23,6 +22,8 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { FilterBar } from '../../components/ui/FilterBar';
+import { Tooltip } from '../../components/ui/Tooltip';
 import {
   cancelPublishJob,
   fetchPublishRequestStatus,
@@ -296,10 +297,10 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
               <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
                 <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 Publishing History &amp; Publication Management
+                <Tooltip content="Audit publishing records, verify remote statuses, inspect failures, and safely retry jobs." side="bottom">
+                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] font-normal text-text-muted cursor-help">?</span>
+                </Tooltip>
               </h3>
-              <p className="text-[11px] text-text-secondary">
-                Audit publishing records, verify remote statuses, inspect failures, and safely retry jobs.
-              </p>
             </div>
           )}
         </div>
@@ -638,56 +639,55 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
       {/* ========================================================================= */}
       {activeTab === 'history' && (
         <div data-testid="publishing-history-view" className="space-y-4">
-          {/* Controls: Search & Filters */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-text-secondary absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search video title, account, ID, or link..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div>
-              <select
-                aria-label="Filter by Platform"
-                value={platformFilter}
-                onChange={(e) => {
-                  setPlatformFilter(e.target.value);
+          {/* Controls: Search & Filters (Linear single-row toolbar) */}
+          <FilterBar
+            data-testid="publishing-history-filter-bar"
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Search video title, account, ID, or link"
+            filterGroups={[
+              {
+                id: 'platform',
+                label: 'Platform',
+                value: platformFilter,
+                onChange: (val) => {
+                  setPlatformFilter(val);
                   setPage(0);
-                }}
-                className="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary focus:outline-none focus:border-indigo-500"
-              >
-                <option value="all">All Platforms</option>
-                <option value="youtube">YouTube</option>
-                <option value="instagram">Instagram</option>
-                <option value="facebook">Facebook</option>
-              </select>
-            </div>
-
-            <div>
-              <select
-                aria-label="Filter by Status"
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
+                },
+                options: [
+                  { value: 'all', label: 'All Platforms' },
+                  { value: 'youtube', label: 'YouTube' },
+                  { value: 'instagram', label: 'Instagram' },
+                  { value: 'facebook', label: 'Facebook' },
+                ],
+              },
+              {
+                id: 'status',
+                label: 'Status',
+                value: statusFilter,
+                onChange: (val) => {
+                  setStatusFilter(val);
                   setPage(0);
-                }}
-                className="w-full px-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary focus:outline-none focus:border-indigo-500"
-              >
-                <option value="all">All Statuses</option>
-                <option value="published">Published</option>
-                <option value="failed">Failed</option>
-                <option value="outcome_unknown">Outcome Unknown</option>
-                <option value="cancelled">Cancelled</option>
-                <option value="processing">Processing</option>
-                <option value="manual_fallback">Manual Fallback</option>
-              </select>
-            </div>
-          </div>
+                },
+                options: [
+                  { value: 'all', label: 'All Statuses' },
+                  { value: 'published', label: 'Published' },
+                  { value: 'failed', label: 'Failed' },
+                  { value: 'outcome_unknown', label: 'Outcome Unknown' },
+                  { value: 'cancelled', label: 'Cancelled' },
+                  { value: 'processing', label: 'Processing' },
+                  { value: 'manual_fallback', label: 'Manual Fallback' },
+                ],
+              },
+            ]}
+            resultCount={loadingHistory ? 'Loading…' : `${totalCount} records`}
+            onResetAll={() => {
+              setSearchQuery('');
+              setPlatformFilter('all');
+              setStatusFilter('all');
+              setPage(0);
+            }}
+          />
 
           {/* Table / List */}
           {loadingHistory ? (

@@ -533,19 +533,19 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs overflow-y-auto">
-      <div className="w-full max-w-2xl rounded-2xl border border-border bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-2xl rounded-2xl border border-border bg-surface shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="p-4 border-b border-border bg-slate-950/70 flex items-center justify-between">
+        <div className="p-4 border-b border-border bg-canvas/70 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-slate-800 border border-border">{renderIcon()}</div>
+            <div className="p-2 rounded-lg bg-surface-hover border border-border">{renderIcon()}</div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-white capitalize">Connect {platform}</h2>
+                <h2 className="text-sm font-bold text-text-primary capitalize">Connect {platform}</h2>
                 <Badge variant="info" className="text-[10px] font-mono">
                   STEP {stepIndex + 1} OF {steps.length}
                 </Badge>
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-text-muted">
                 Guided authorization — ZEZEdit never asks for your {platform} password.
               </p>
             </div>
@@ -555,7 +555,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
             <button
               type="button"
               onClick={() => setShowHelp((v) => !v)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+              className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover transition"
               title="Help & Common Errors"
             >
               <HelpCircle className="w-4 h-4" />
@@ -563,7 +563,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
             <button
               type="button"
               onClick={clearProgressAndClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+              className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover transition"
               title="Cancel wizard"
             >
               <X className="w-4 h-4" />
@@ -572,7 +572,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
         </div>
 
         {/* Step progress bar */}
-        <div className="h-1 w-full bg-slate-800">
+        <div className="h-1 w-full bg-surface-hover">
           <div
             className="h-full bg-indigo-500 transition-all duration-300"
             style={{ width: `${((stepIndex + 1) / steps.length) * 100}%` }}
@@ -607,7 +607,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
               </p>
 
               {platform !== 'youtube' && (
-                <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-300">
+                <ol className="list-decimal pl-4 space-y-1 text-[11px] text-text-secondary">
                   <li>
                     Open{' '}
                     <a
@@ -630,7 +630,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
               )}
 
               {platformInfo.redirect_uri && (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-200">
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-canvas border border-border font-mono text-[11px] text-text-secondary">
                   <span className="truncate">{platformInfo.redirect_uri}</span>
                   <button
                     type="button"
@@ -650,7 +650,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
               <form onSubmit={handleSaveInlineCredentials} className="space-y-2.5 pt-1">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] text-slate-300 mb-1">
+                    <label className="block text-[11px] text-text-secondary mb-1">
                       {platform === 'youtube' ? 'Google Client ID' : 'Meta App ID'}
                     </label>
                     <input
@@ -658,11 +658,11 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
                       value={cfgClientId}
                       onChange={(e) => setCfgClientId(e.target.value)}
                       placeholder={platform === 'youtube' ? '123456-abc.apps.googleusercontent.com' : '123456789012345'}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-hidden focus:border-indigo-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-canvas border border-border text-xs text-text-primary font-mono focus:outline-hidden focus:border-indigo-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-300 mb-1">
+                    <label className="block text-[11px] text-text-secondary mb-1">
                       {platform === 'youtube' ? 'Google Client Secret' : 'Meta App Secret'}
                     </label>
                     <input
@@ -670,7 +670,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
                       value={cfgClientSecret}
                       onChange={(e) => setCfgClientSecret(e.target.value)}
                       placeholder="Paste secret here"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono focus:outline-hidden focus:border-indigo-500"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-canvas border border-border text-xs text-text-primary font-mono focus:outline-hidden focus:border-indigo-500"
                     />
                   </div>
                 </div>
@@ -691,20 +691,20 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
 
           {/* Step Guidance Card */}
           <div className="space-y-3">
-            <h3 className="text-base font-bold text-white">{currentStep.title}</h3>
+            <h3 className="text-base font-bold text-text-primary">{currentStep.title}</h3>
 
-            <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
+            <div className="p-3.5 rounded-xl bg-canvas border border-border space-y-2 text-xs">
               <div>
-                <span className="font-semibold text-slate-200">What to do: </span>
-                <span className="text-slate-300">{currentStep.whatYouDo}</span>
+                <span className="font-semibold text-text-secondary">What to do: </span>
+                <span className="text-text-secondary">{currentStep.whatYouDo}</span>
               </div>
               <div>
-                <span className="font-semibold text-slate-200">Why it is required: </span>
-                <span className="text-slate-400">{currentStep.whyRequired}</span>
+                <span className="font-semibold text-text-secondary">Why it is required: </span>
+                <span className="text-text-muted">{currentStep.whyRequired}</span>
               </div>
               <div>
                 <span className="font-semibold text-emerald-400">Expected result: </span>
-                <span className="text-slate-300">{currentStep.expectedResult}</span>
+                <span className="text-text-secondary">{currentStep.expectedResult}</span>
               </div>
             </div>
           </div>
@@ -734,7 +734,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
           {(currentStep.kind === 'discover' || currentStep.kind === 'validate') && sessionStatus && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">
+                <span className="text-xs font-semibold text-text-secondary">
                   Discovered {platform === 'youtube' ? 'Channels' : platform === 'facebook' ? 'Pages' : 'Accounts'} (
                   {sessionStatus.discovered_accounts.length})
                 </span>
@@ -751,7 +751,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
               </div>
 
               {sessionStatus.discovered_accounts.length === 0 ? (
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
+                <div className="p-4 rounded-xl bg-canvas border border-border text-xs text-text-muted">
                   No eligible accounts were discovered yet. Complete authorization first or retry.
                 </div>
               ) : (
@@ -766,7 +766,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
                             ? 'border-amber-800/40 bg-amber-950/20 opacity-85'
                             : checked
                             ? 'border-indigo-500 bg-indigo-950/25'
-                            : 'border-border bg-slate-950'
+                            : 'border-border bg-canvas'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-3">
@@ -776,13 +776,13 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
                               checked={checked}
                               disabled={!item.eligible}
                               onChange={() => toggleAccount(item)}
-                              className="rounded bg-slate-900 border-border text-indigo-600"
+                              className="rounded bg-surface border-border text-indigo-600"
                             />
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-white truncate">
+                              <div className="text-xs font-bold text-text-primary truncate">
                                 {item.account_name}
                               </div>
-                              <div className="text-[10px] font-mono text-slate-400">
+                              <div className="text-[10px] font-mono text-text-muted">
                                 ID: {item.account_id} • Type: {item.account_type}
                               </div>
                             </div>
@@ -800,7 +800,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
 
                         {item.eligible && checked && (
                           <div className="pt-1">
-                            <label className="text-[10px] text-slate-400 block mb-1">
+                            <label className="text-[10px] text-text-muted block mb-1">
                               Display Label in ZEZEdit (optional)
                             </label>
                             <input
@@ -810,7 +810,7 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
                                 setLabels((prev) => ({ ...prev, [item.account_id]: e.target.value }))
                               }
                               placeholder={item.account_name}
-                              className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white"
+                              className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary"
                             />
                           </div>
                         )}
@@ -830,14 +830,14 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
                 <span>Connection saved and encrypted with AES-256-GCM</span>
               </div>
               {connectedAccounts.map((acc) => (
-                <div key={acc.id} className="p-2.5 rounded-lg bg-slate-950/70 border border-emerald-900/40 space-y-1">
-                  <div className="font-semibold text-white">
+                <div key={acc.id} className="p-2.5 rounded-lg bg-canvas/70 border border-emerald-900/40 space-y-1">
+                  <div className="font-semibold text-text-primary">
                     {acc.user_label || acc.account_name}
                   </div>
-                  <div className="text-[11px] font-mono text-slate-400">
+                  <div className="text-[11px] font-mono text-text-muted">
                     ID: {acc.account_id || acc.id} • Status: {acc.connection_status}
                   </div>
-                  <div className="text-[10px] text-slate-500">
+                  <div className="text-[10px] text-text-muted">
                     Connected: {new Date(acc.authorized_at || acc.created_at).toLocaleString()}
                   </div>
                 </div>
@@ -849,19 +849,19 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
           {currentStep.commonErrors.length > 0 && (
             <details
               open={showHelp}
-              className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] group"
+              className="p-3 rounded-xl bg-canvas/70 border border-border text-[11px] group"
             >
-              <summary className="font-semibold text-slate-400 hover:text-slate-200 cursor-pointer flex items-center justify-between select-none">
+              <summary className="font-semibold text-text-muted hover:text-text-secondary cursor-pointer flex items-center justify-between select-none">
                 <span className="flex items-center gap-1.5">
                   <HelpCircle className="w-3.5 h-3.5 text-indigo-400" />
                   <span>Troubleshooting Tips & Common Questions</span>
                 </span>
-                <span className="text-[10px] text-slate-500 group-open:rotate-180 transition-transform">▼</span>
+                <span className="text-[10px] text-text-muted group-open:rotate-180 transition-transform">▼</span>
               </summary>
-              <div className="pt-2 space-y-1.5 border-t border-slate-800/60 mt-2">
+              <div className="pt-2 space-y-1.5 border-t border-border/60 mt-2">
                 {currentStep.commonErrors.map((ce, idx) => (
-                  <div key={idx} className="text-slate-400">
-                    <span className="text-slate-200 font-medium">{ce.error}:</span> {ce.fix}
+                  <div key={idx} className="text-text-muted">
+                    <span className="text-text-secondary font-medium">{ce.error}:</span> {ce.fix}
                   </div>
                 ))}
               </div>
@@ -870,13 +870,13 @@ export const SocialConnectionWizard: React.FC<SocialConnectionWizardProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div className="p-4 border-t border-border bg-slate-950/70 flex items-center justify-between gap-3">
+        <div className="p-4 border-t border-border bg-canvas/70 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
               onClick={clearProgressAndClose}
-              className="text-xs text-slate-400"
+              className="text-xs text-text-muted"
             >
               Cancel
             </Button>

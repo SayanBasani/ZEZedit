@@ -444,7 +444,7 @@ export const App: React.FC = () => {
         className={`${
           mobileMenuOpen ? 'fixed inset-y-0 left-0 z-50 flex shadow-2xl' : 'hidden md:flex'
         } ${
-          sidebarCollapsed ? 'w-16' : 'w-60'
+          sidebarCollapsed ? 'w-16' : 'w-64'
         } h-full shrink-0 flex-col bg-surface border-r border-border transition-[width,transform] duration-200 select-none`}
       >
         {/* Sidebar Brand Header */}
@@ -917,7 +917,7 @@ const SidebarNavButton: React.FC<SidebarNavButtonProps> = ({
     <button
       onClick={disabled ? undefined : onClick}
       disabled={disabled}
-      title={title || (collapsed ? label : undefined)}
+      title={title || label}
       className={`w-full h-[34px] flex items-center gap-2 px-2.5 rounded-lg text-xs font-medium transition-colors duration-150 select-none ${
         disabled
           ? 'opacity-40 cursor-not-allowed text-text-muted'

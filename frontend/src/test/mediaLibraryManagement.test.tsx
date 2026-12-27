@@ -112,13 +112,14 @@ describe('P1.6 Media Library & Asset Management Frontend Acceptance', () => {
       expect(screen.getByText('Raw MKV Interview')).toBeDefined();
     });
 
-    // Check filter labels
+    // Open Linear-style Filters popover and verify all filter groups
+    fireEvent.click(screen.getByRole('button', { name: /Toggle filters/i }));
     expect(screen.getByText('Resolution')).toBeDefined();
     expect(screen.getByText('Format')).toBeDefined();
     expect(screen.getByText('Video Codec')).toBeDefined();
     expect(screen.getByText('Analysis')).toBeDefined();
     expect(screen.getByText('Integrity')).toBeDefined();
-    expect(screen.getByText('Sort Order')).toBeDefined();
+    expect(screen.getByText('Sort')).toBeDefined();
   });
 
   it('displays accurate technical metadata badges on media cards', async () => {
@@ -129,24 +130,15 @@ describe('P1.6 Media Library & Asset Management Frontend Acceptance', () => {
       expect(screen.getByText('4K Wildlife Documentary')).toBeDefined();
     });
 
-    // 4K and 1080p badges
+    // Calm Frame.io monospace spec line assertions
     expect(screen.getByText('4K')).toBeDefined();
     expect(screen.getByText('1080p')).toBeDefined();
-
-    // Container badges
     expect(screen.getAllByText('MP4').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('MKV').length).toBeGreaterThanOrEqual(1);
-
-    // Codec badges
     expect(screen.getByText('h264')).toBeDefined();
     expect(screen.getByText('hevc')).toBeDefined();
-
-    // Integrity badges
-    const verifiedBadges = screen.getAllByText('verified');
-    expect(verifiedBadges.length).toBeGreaterThanOrEqual(1);
-
-    // Analysis badge
-    expect(screen.getByText('completed')).toBeDefined();
+    // Completed analysis dot indicator
+    expect(screen.getByTitle('AI analysis completed')).toBeDefined();
   });
 
   it('opens stream topology and inspection modal with native player and specs', async () => {

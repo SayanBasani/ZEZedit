@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Tooltip } from '../../components/ui/Tooltip';
 import {
   confirmCharacterCandidate,
   confirmMediaCharacterCandidate,
@@ -326,14 +327,14 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold tracking-tight">Character Extraction Studio</h1>
+              <h1 className="text-lg font-bold tracking-tight text-text-primary">Character Extraction Studio</h1>
+              <Tooltip content="Human-in-the-loop face & person clustering, appearances, and persistent Character Library. Automated clusters are provisional groupings, not biometric identity." side="bottom">
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] font-normal text-text-muted cursor-help">?</span>
+              </Tooltip>
               <Badge variant="purple" className="text-xs">
                 P2.6 / Module H
               </Badge>
             </div>
-            <p className="text-xs text-text-secondary">
-              Human-in-the-loop face & person clustering, appearances, and persistent Character Library.
-            </p>
           </div>
         </div>
 
@@ -341,7 +342,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
         <div className="flex items-center gap-1 bg-surface-hover p-1 rounded-lg border border-border">
           <button
             onClick={() => setActiveTab('review')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
               activeTab === 'review'
                 ? 'bg-indigo-600 text-white shadow'
                 : 'text-text-secondary hover:text-text-primary'
@@ -351,7 +352,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
           </button>
           <button
             onClick={() => setActiveTab('library')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
               activeTab === 'library'
                 ? 'bg-indigo-600 text-white shadow'
                 : 'text-text-secondary hover:text-text-primary'
@@ -363,8 +364,8 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       </div>
 
       {/* Audit & Transparency Disclaimer Banner */}
-      <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2 flex items-center gap-2 text-xs text-amber-300">
-        <Info className="w-4 h-4 flex-shrink-0 text-amber-400" />
+      <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
+        <Info className="w-4 h-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
         <span>
           <strong>Transparency Notice:</strong> Automated clusters are provisional visual candidate
           groupings, not confirmed biometric identity recognition. Dialogue overlap indicates temporal
@@ -374,23 +375,23 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
 
       {/* Error & Success Toasts */}
       {error && (
-        <div className="mx-6 mt-3 p-3 bg-red-500/10 border border-red-500/30 text-red-200 text-xs rounded-lg flex items-center justify-between">
+        <div className="mx-6 mt-3 p-3 bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-200 text-xs rounded-lg flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-400" />
+            <AlertCircle className="w-4 h-4 text-red-500 dark:text-red-400" />
             <span>{error}</span>
           </div>
-          <button onClick={() => setError(null)} className="text-red-400 hover:text-red-200">
+          <button onClick={() => setError(null)} className="text-red-500 dark:text-red-400 hover:text-red-700 dark:hover:text-red-200">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
       {successMessage && (
-        <div className="mx-6 mt-3 p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs rounded-lg flex items-center justify-between">
+        <div className="mx-6 mt-3 p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-200 text-xs rounded-lg flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Check className="w-4 h-4 text-emerald-400" />
+            <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             <span>{successMessage}</span>
           </div>
-          <button onClick={() => setSuccessMessage(null)} className="text-emerald-400 hover:text-emerald-200">
+          <button onClick={() => setSuccessMessage(null)} className="text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-200">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -403,7 +404,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
           <div className="w-80 border-r border-border bg-surface flex flex-col">
             {/* Extraction Trigger Panel */}
             <div className="p-4 border-b border-border bg-surface">
-              <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
+              <h3 className="text-xs font-semibold text-text-secondary mb-2">
                 Extract Characters
               </h3>
               <div className="space-y-3">

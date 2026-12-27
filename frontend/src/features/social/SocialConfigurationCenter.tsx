@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { useToast } from '../../components/system/ToastNotificationCenter';
 import {
   fetchConfigurationCenterStatus,
@@ -246,13 +247,13 @@ export const SocialConfigurationCenter: React.FC<SocialConfigurationCenterProps>
                 <ArrowLeft className="w-4 h-4" /> Back to Accounts
               </Button>
             )}
-            <h1 className="text-xl font-bold text-text-primary tracking-tight">
+            <h1 className="text-xl font-bold text-text-primary tracking-tight flex items-center gap-2">
               Social Platform Configuration Center
+              <Tooltip content="Manage Google Cloud & Meta OAuth credentials for official social API integrations without editing .env." side="bottom">
+                <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] font-normal text-text-muted cursor-help">?</span>
+              </Tooltip>
             </h1>
           </div>
-          <p className="text-sm text-text-muted mt-1">
-            Manage application developer credentials (Google Cloud & Meta) for official social API integrations without editing <code className="text-xs text-text-secondary bg-surface px-1.5 py-0.5 rounded font-mono">.env</code>.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

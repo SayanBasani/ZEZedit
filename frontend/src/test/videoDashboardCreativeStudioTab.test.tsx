@@ -243,7 +243,8 @@ describe('ZE-12.3 Embedded Creative Studio Tab in VideoEditDashboard', () => {
     expect(screen.getByText('Studio Sequence')).toBeInTheDocument();
     expect(screen.getByText('Batch Short')).toBeInTheDocument();
 
-    // Filter to Studio Sequences only
+    // Open Linear-style Filters popover and filter to Studio Sequences only
+    fireEvent.click(screen.getByRole('button', { name: /Toggle filters/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Studio Sequences' }));
     expect(screen.getByText('Anime Action Cut')).toBeInTheDocument();
     expect(screen.queryByText('Viral Hook #1')).not.toBeInTheDocument();

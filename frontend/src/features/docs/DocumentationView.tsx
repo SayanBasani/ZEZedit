@@ -244,7 +244,7 @@ export const DocumentationView: React.FC = () => {
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Interactive Setup Assistant & Checklist Available</span>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
+                    <p className="text-[11px] text-text-muted mt-0.5">
                       Walk through step-by-step developer account setup with one-click copy buttons and preflight verification.
                     </p>
                   </div>
@@ -280,19 +280,19 @@ export const DocumentationView: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={() => setInteractivePlatform('youtube')}
-                          className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                          className="px-2.5 py-1 rounded-md bg-surface-hover hover:bg-surface-hover text-text-secondary text-xs font-medium"
                         >
                           YouTube
                         </button>
                         <button
                           onClick={() => setInteractivePlatform('instagram')}
-                          className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                          className="px-2.5 py-1 rounded-md bg-surface-hover hover:bg-surface-hover text-text-secondary text-xs font-medium"
                         >
                           Instagram
                         </button>
                         <button
                           onClick={() => setInteractivePlatform('facebook')}
-                          className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                          className="px-2.5 py-1 rounded-md bg-surface-hover hover:bg-surface-hover text-text-secondary text-xs font-medium"
                         >
                           Facebook
                         </button>

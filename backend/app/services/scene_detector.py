@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from app.core.config import get_settings
 from app.core.errors import ProcessingError
+from app.services.anime_action_analyzer import filter_flash_false_cuts
 
 logger = logging.getLogger("zezedit.scene_detector")
 
@@ -34,6 +35,8 @@ def detect_scenes_ffmpeg(
     min_scene_duration: float = 1.0,
     max_duration_seconds: Optional[float] = None,
     thumbnails_dir: Optional[Path] = None,
+    flash_timestamps: Optional[List[float]] = None,
+    flash_tolerance_sec: float = 0.28,
 ) -> List[DetectedScene]:
     """Detect visual scene cuts using FFmpeg's scene change detection filter.
     
@@ -87,6 +90,18 @@ def detect_scenes_ffmpeg(
                     cut_timestamps.append(ts)
                 except ValueError:
                     continue
+
+    # Ignore transient anime flash/impact frames so they stay hit-markers rather than shattering scenes
+    if flash_timestamps:
+        before_cnt = len(cut_timestamps)
+        cut_timestamps = filter_flash_false_cuts(
+            cut_timestamps,
+            flash_timestamps,
+            tolerance_sec=flash_tolerance_sec,
+        )
+        dropped = before_cnt - len(cut_timestamps)
+        if dropped > 0:
+            logger.info("Filtered %d flash false-cut(s) using anime impact markers on %s", dropped, video_path.name)
 
     # Filter out cuts too close to each other
     filtered_cuts: List[float] = []

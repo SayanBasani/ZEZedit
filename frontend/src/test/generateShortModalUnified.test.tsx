@@ -620,4 +620,233 @@ describe('ZE-12.2 Unified GenerateShortModal Mode Switcher', () => {
       'Maya — Female · Kokoro Neural',
     ]);
   });
+
+  it('ZE-24.5: previews the matched voice right inside the GenerateShortModal', async () => {
+    vi.mocked(apiClient.fetchCreativeStyles).mockResolvedValue([
+      {
+        id: 'split_commentary_presenter',
+        number: 30,
+        name: '50/50 Split B-Roll + Presenter',
+        category: 'voice_ai',
+        description: 'Presenter commentary over B-roll.',
+        can_be_primary: true,
+        can_be_modifier: false,
+        requires_music: false,
+        requires_tts: true,
+        requires_avatar: true,
+        required_capabilities: [],
+        optional_capabilities: [],
+        required_analysis: [],
+        incompatible_styles: [],
+        user_options: [],
+        compatible_modifiers: [],
+        implementation_phase: 'ZE-15.4',
+        defaults: {} as any,
+      },
+    ]);
+    vi.mocked(apiClient.fetchPresenterPresets).mockResolvedValue([
+      { presenter_id: 'alex_studio', name: 'Alex', role: 'Studio Host', gender: 'male' },
+      { presenter_id: 'maya_creator', name: 'Maya', role: 'Tech & Explainer', gender: 'female' },
+    ]);
+    vi.mocked(apiClient.fetchOfflineVoiceModelsStatus).mockResolvedValue({
+      kokoro: { ready: true, package_installed: true, weights_ready: true, voice_count: 13 } as any,
+      windows_sapi: { ready: true, voice_count: 2 } as any,
+      whisper: { ready: true } as any,
+      ollama: { reachable: true } as any,
+    });
+    vi.mocked(apiClient.previewTtsVoice).mockResolvedValue('blob:http://localhost/voice-preview.wav');
+
+    render(
+      <GenerateShortModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onGenerate={vi.fn()}
+        isGenerating={false}
+        generationStage={null}
+        projectId="proj_1"
+        assetId="med_1"
+      />
+    );
+
+    fireEvent.click(await screen.findByText('50/50 Split B-Roll + Presenter'));
+    fireEvent.change(await screen.findByTestId('modal-voice-language-select'), {
+      target: { value: 'en' },
+    });
+    fireEvent.change(await screen.findByTestId('conditional-presenter-select'), {
+      target: { value: 'maya_creator' },
+    });
+
+    const previewBtn = await screen.findByTestId('modal-preview-voice-btn');
+    fireEvent.click(previewBtn);
+
+    await waitFor(() => {
+      expect(apiClient.previewTtsVoice).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider_id: 'kokoro_onnx',
+          voice_id: 'af_heart',
+          delivery_style: 'storytelling',
+        })
+      );
+      expect(screen.getByTestId('modal-voice-preview-audio')).toBeInTheDocument();
+    });
+  });
+
+  it('Option A: exposes all 17 Hindi & English Kokoro voices in GenerateShortModal and forwards selected voice_id', async () => {
+    const onGenerate = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(apiClient.fetchCreativeStyles).mockResolvedValue([
+      {
+        id: 'split_commentary_presenter',
+        number: 30,
+        name: '50/50 Split B-Roll + Presenter',
+        category: 'voice_ai',
+        description: 'Presenter commentary over B-roll.',
+        can_be_primary: true,
+        can_be_modifier: false,
+        requires_music: false,
+        requires_tts: true,
+        requires_avatar: true,
+        required_capabilities: [],
+        optional_capabilities: [],
+        required_analysis: [],
+        incompatible_styles: [],
+        user_options: [],
+        compatible_modifiers: [],
+        implementation_phase: 'ZE-15.4',
+        defaults: {} as any,
+      },
+    ]);
+    vi.mocked(apiClient.fetchPresenterPresets).mockResolvedValue([
+      { presenter_id: 'alex_studio', name: 'Alex', role: 'Studio Host', gender: 'male' },
+    ]);
+    vi.mocked(apiClient.fetchOfflineVoiceModelsStatus).mockResolvedValue({
+      kokoro: { ready: true, package_installed: true, weights_ready: true, voice_count: 17, voices: [] } as any,
+      windows_sapi: { ready: true, voice_count: 2 } as any,
+      whisper: { ready: true } as any,
+      ollama: { reachable: true } as any,
+    });
+    vi.mocked(apiClient.previewTtsVoice).mockResolvedValue('blob:http://localhost/alpha-hi.wav');
+
+    render(
+      <GenerateShortModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onGenerate={onGenerate}
+        isGenerating={false}
+        generationStage={null}
+        projectId="proj_1"
+        assetId="med_1"
+      />
+    );
+
+    fireEvent.click(await screen.findByText('50/50 Split B-Roll + Presenter'));
+    const langSelect = await screen.findByTestId('modal-voice-language-select');
+    expect((langSelect as HTMLSelectElement).value).toBe('hi');
+
+    const voiceSelect = await screen.findByTestId('modal-voice-select');
+    // Default Hindi mode: 1 auto-match + 2 Hindi female + 2 Hindi male = 5 options
+    expect(voiceSelect.querySelectorAll('option').length).toBe(5);
+
+    // Switch to All Languages: 1 auto-match + 4 Hindi + 13 English = 18 options
+    fireEvent.change(langSelect, { target: { value: 'all' } });
+    expect(voiceSelect.querySelectorAll('option').length).toBe(18);
+
+    fireEvent.change(voiceSelect, { target: { value: 'hf_alpha' } });
+    fireEvent.click(screen.getByTestId('modal-preview-voice-btn'));
+
+    await waitFor(() => {
+      expect(apiClient.previewTtsVoice).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider_id: 'kokoro_onnx',
+          voice_id: 'hf_alpha',
+          text: expect.stringContaining('नमस्ते'),
+        })
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Styled Short' }));
+    await waitFor(() => {
+      expect(onGenerate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ttsVoiceId: 'hf_alpha',
+        })
+      );
+    });
+  });
+
+  it('Edge Neural Hindi: shows HD Hindi & Hinglish voices first when edge_tts is ready and forwards ttsProviderId', async () => {
+    const onGenerate = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(apiClient.fetchCreativeStyles).mockResolvedValue([
+      {
+        id: 'split_commentary_presenter',
+        number: 30,
+        name: '50/50 Split B-Roll + Presenter',
+        category: 'voice_ai',
+        description: 'Presenter commentary over B-roll.',
+        can_be_primary: true,
+        can_be_modifier: false,
+        requires_music: false,
+        requires_tts: true,
+        requires_avatar: true,
+        required_capabilities: [],
+        optional_capabilities: [],
+        required_analysis: [],
+        incompatible_styles: [],
+        user_options: [],
+        compatible_modifiers: [],
+        implementation_phase: 'ZE-15.4',
+        defaults: {} as any,
+      },
+    ]);
+    vi.mocked(apiClient.fetchPresenterPresets).mockResolvedValue([
+      { presenter_id: 'maya_creator', name: 'Maya', role: 'Tech & Explainer', gender: 'female' },
+    ]);
+    vi.mocked(apiClient.fetchOfflineVoiceModelsStatus).mockResolvedValue({
+      kokoro: { ready: true, package_installed: true, weights_ready: true, voice_count: 17, voices: [] } as any,
+      edge_tts: { ready: true, provider_id: 'edge_tts', display_name: 'Edge Neural', requires_network: true, voice_count: 10, voices: [] },
+      windows_sapi: { ready: true, voice_count: 2 } as any,
+      whisper: { ready: true } as any,
+      ollama: { reachable: true } as any,
+    });
+    vi.mocked(apiClient.previewTtsVoice).mockResolvedValue('blob:http://localhost/swara-hi.wav');
+
+    render(
+      <GenerateShortModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onGenerate={onGenerate}
+        isGenerating={false}
+        generationStage={null}
+        projectId="proj_1"
+        assetId="med_1"
+      />
+    );
+
+    fireEvent.click(await screen.findByText('50/50 Split B-Roll + Presenter'));
+    const voiceSelect = await screen.findByTestId('modal-voice-select');
+    // Default Hindi with Edge ready: 1 auto-match + 7 HD Hindi/Multilingual + 4 Offline Kokoro Hindi = 12 options
+    expect(voiceSelect.querySelectorAll('option').length).toBe(12);
+
+    fireEvent.change(voiceSelect, { target: { value: 'hi-IN-MadhurNeural' } });
+    fireEvent.click(screen.getByTestId('modal-preview-voice-btn'));
+
+    await waitFor(() => {
+      expect(apiClient.previewTtsVoice).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider_id: 'edge_tts',
+          voice_id: 'hi-IN-MadhurNeural',
+          text: expect.stringContaining('नमस्ते'),
+        })
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Styled Short' }));
+    await waitFor(() => {
+      expect(onGenerate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ttsProviderId: 'edge_tts',
+          ttsVoiceId: 'hi-IN-MadhurNeural',
+        })
+      );
+    });
+  });
 });

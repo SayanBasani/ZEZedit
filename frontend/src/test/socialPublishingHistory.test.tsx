@@ -243,6 +243,7 @@ describe('Publishing History & Publication Management (Stage 8 Part C Phase 2)',
       expect(apiClient.fetchPublishingHistory).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByPlaceholderText(/Search video title/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Toggle filters/i }));
     expect(screen.getByText('All Platforms')).toBeInTheDocument();
     expect(screen.getByText('All Statuses')).toBeInTheDocument();
   });
@@ -296,8 +297,8 @@ describe('Publishing History & Publication Management (Stage 8 Part C Phase 2)',
       expect(apiClient.fetchPublishingHistory).toHaveBeenCalledTimes(1);
     });
 
-    const select = screen.getByRole('combobox', { name: /Filter by Platform/i });
-    fireEvent.change(select, { target: { value: 'youtube' } });
+    fireEvent.click(screen.getByRole('button', { name: /Toggle filters/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'YouTube' }));
 
     await waitFor(() => {
       expect(apiClient.fetchPublishingHistory).toHaveBeenCalledWith(
@@ -312,7 +313,8 @@ describe('Publishing History & Publication Management (Stage 8 Part C Phase 2)',
       expect(apiClient.fetchPublishingHistory).toHaveBeenCalledTimes(1);
     });
 
-    const select = screen.getByRole('combobox', { name: /Filter by Status/i });
+    fireEvent.click(screen.getByRole('button', { name: /Toggle filters/i }));
+    const select = screen.getByRole('combobox', { name: /Status/i });
     fireEvent.change(select, { target: { value: 'published' } });
 
     await waitFor(() => {

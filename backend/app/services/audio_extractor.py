@@ -569,3 +569,222 @@ def analyze_audio_prosody(
         })
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# ZE-25.3 — High-Resolution 50ms Audio Transient & Sub-Bass Impact Detector
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class AudioImpactMarker:
+    """Sub-second acoustic hit marker (sword clash, punch, explosion, bass drop)."""
+
+    timestamp: float
+    kind: str  # "sub_bass_hit" | "clash_transient" | "combined_drop"
+    intensity: float  # normalized [0.0, 1.0]
+    onset_flux: float
+    sub_bass_db: float
+    high_band_ratio: float
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class AudioTransientTelemetry:
+    """50-100ms spectral-flux + sub-bass impact analysis for tight AMV/montage sync."""
+
+    window_ms: float
+    sample_rate: int
+    duration_seconds: float
+    impact_markers: List[AudioImpactMarker] = field(default_factory=list)
+    peak_timestamps: List[float] = field(default_factory=list)
+    energy_curve: List[Dict[str, float]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "window_ms": self.window_ms,
+            "sample_rate": self.sample_rate,
+            "duration_seconds": self.duration_seconds,
+            "impact_markers": [m.to_dict() for m in self.impact_markers],
+            "peak_timestamps": self.peak_timestamps,
+            "energy_curve": self.energy_curve,
+        }
+
+
+def analyze_audio_transients(
+    wav_path: Path,
+    *,
+    window_ms: float = 50.0,
+    min_gap_sec: float = 0.22,
+    flux_z_threshold: float = 2.2,
+    min_rms_db: float = -34.0,
+    max_curve_points: int = 2400,
+) -> AudioTransientTelemetry:
+    """Analyze a 16kHz PCM WAV in 50ms Hann-windowed frames via NumPy rfft.
+
+    Detects:
+      - sub_bass_hit: sharp 20-160 Hz energy jumps (explosions, slams, bass drops)
+      - clash_transient: sharp 2.5-7.5 kHz spectral-flux spikes (swords, punches, crackles)
+      - combined_drop: simultaneous broadband onset + sub-bass punch
+    """
+    win_ms = max(25.0, min(150.0, float(window_ms)))
+    if np is None or not wav_path.exists() or wav_path.stat().st_size <= 44:
+        return AudioTransientTelemetry(
+            window_ms=win_ms,
+            sample_rate=16000,
+            duration_seconds=0.0,
+        )
+
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            sample_rate = wf.getframerate()
+            channels = wf.getnchannels()
+            sample_width = wf.getsampwidth()
+            n_frames = wf.getnframes()
+            if sample_rate <= 0 or n_frames <= 0 or sample_width != 2:
+                return AudioTransientTelemetry(
+                    window_ms=win_ms,
+                    sample_rate=max(1, sample_rate),
+                    duration_seconds=0.0,
+                )
+            raw_bytes = wf.readframes(n_frames)
+    except Exception as exc:
+        logger.warning("Failed to read WAV for transient detection (%s): %s", wav_path.name, exc)
+        return AudioTransientTelemetry(
+            window_ms=win_ms,
+            sample_rate=16000,
+            duration_seconds=0.0,
+        )
+
+    samples = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    total_dur = len(samples) / float(sample_rate)
+    hop = max(256, int(round(sample_rate * (win_ms / 1000.0))))
+    if len(samples) < hop:
+        return AudioTransientTelemetry(
+            window_ms=win_ms,
+            sample_rate=sample_rate,
+            duration_seconds=round(total_dur, 3),
+        )
+
+    n_windows = len(samples) // hop
+    hann = np.hanning(hop).astype(np.float32)
+    freqs = np.fft.rfftfreq(hop, d=1.0 / sample_rate)
+    bass_mask = (freqs >= 20.0) & (freqs <= 160.0)
+    high_mask = (freqs >= 2500.0) & (freqs <= min(7500.0, sample_rate * 0.48))
+
+    flux_vals = np.zeros(n_windows, dtype=np.float32)
+    bass_vals = np.zeros(n_windows, dtype=np.float32)
+    high_vals = np.zeros(n_windows, dtype=np.float32)
+    rms_db_vals = np.full(n_windows, -60.0, dtype=np.float32)
+    prev_mag: Optional["np.ndarray"] = None
+
+    for idx in range(n_windows):
+        seg = samples[idx * hop : (idx + 1) * hop]
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        rms_db = max(-60.0, min(0.0, 20.0 * math.log10(max(rms, 1e-6))))
+        rms_db_vals[idx] = rms_db
+
+        spec = np.abs(np.fft.rfft(seg * hann))
+        bass_e = float(np.sqrt(np.mean(spec[bass_mask] ** 2))) if np.any(bass_mask) else 0.0
+        high_e = float(np.sqrt(np.mean(spec[high_mask] ** 2))) if np.any(high_mask) else 0.0
+        total_e = float(np.sqrt(np.mean(spec ** 2))) + 1e-6
+        bass_vals[idx] = bass_e
+        high_vals[idx] = high_e / total_e
+
+        if prev_mag is not None:
+            diff = spec - prev_mag
+            flux_vals[idx] = float(np.sum(diff[diff > 0.0]))
+        prev_mag = spec
+
+    # Adaptive baseline using median + MAD so silence returns 0 markers and loud battles keep hits sharp
+    med_flux = float(np.median(flux_vals))
+    mad_flux = float(np.median(np.abs(flux_vals - med_flux))) * 1.4826
+    flux_scale = max(mad_flux, float(np.mean(flux_vals)) * 0.25, 1e-3)
+    flux_max = max(float(np.max(flux_vals)), 1e-3)
+
+    bass_delta = np.zeros(n_windows, dtype=np.float32)
+    if n_windows > 1:
+        bass_delta[1:] = np.maximum(0.0, bass_vals[1:] - bass_vals[:-1])
+    med_bass = float(np.median(bass_delta))
+    mad_bass = float(np.median(np.abs(bass_delta - med_bass))) * 1.4826
+    bass_scale = max(mad_bass, float(np.mean(bass_delta)) * 0.35, 1e-3)
+    bass_max = max(float(np.max(bass_vals)), 1e-4)
+
+    markers: List[AudioImpactMarker] = []
+    peak_times: List[float] = []
+    last_marker_t = -999.0
+
+    for idx in range(1, n_windows):
+        if rms_db_vals[idx] < min_rms_db:
+            continue
+        ts = round((idx * hop) / float(sample_rate), 3)
+        if ts - last_marker_t < min_gap_sec:
+            continue
+
+        z_flux = (float(flux_vals[idx]) - med_flux) / flux_scale
+        z_bass = (float(bass_delta[idx]) - med_bass) / bass_scale
+        hi_ratio = float(high_vals[idx])
+
+        is_flux_hit = z_flux >= flux_z_threshold
+        is_bass_hit = z_bass >= flux_z_threshold and float(bass_vals[idx]) >= (bass_max * 0.32)
+
+        if not (is_flux_hit or is_bass_hit):
+            continue
+
+        if is_flux_hit and is_bass_hit:
+            kind = "combined_drop"
+        elif is_bass_hit:
+            kind = "sub_bass_hit"
+        else:
+            kind = "clash_transient" if hi_ratio >= 0.40 else "sub_bass_hit"
+
+        bass_db = round(max(-60.0, min(0.0, 20.0 * math.log10(max(float(bass_vals[idx]) / max(1.0, hop * 0.15), 1e-6)))), 2)
+        norm_flux = min(1.0, float(flux_vals[idx]) / flux_max)
+        norm_bass = min(1.0, float(bass_vals[idx]) / bass_max)
+        intensity = round(min(1.0, max(0.35, 0.55 * norm_flux + 0.45 * norm_bass)), 4)
+
+        markers.append(
+            AudioImpactMarker(
+                timestamp=ts,
+                kind=kind,
+                intensity=intensity,
+                onset_flux=round(norm_flux, 4),
+                sub_bass_db=bass_db,
+                high_band_ratio=round(min(1.0, hi_ratio), 4),
+            )
+        )
+        peak_times.append(ts)
+        last_marker_t = ts
+
+    # Compact energy curve (stride-capped so JSON stays tiny even on 2-hour movies)
+    stride = max(1, int(math.ceil(n_windows / max(1, max_curve_points))))
+    energy_curve: List[Dict[str, float]] = []
+    for idx in range(0, n_windows, stride):
+        energy_curve.append(
+            {
+                "t": round((idx * hop) / float(sample_rate), 3),
+                "flux": round(min(1.0, float(flux_vals[idx]) / flux_max), 4),
+                "bass": round(min(1.0, float(bass_vals[idx]) / bass_max), 4),
+                "rms_db": round(float(rms_db_vals[idx]), 2),
+            }
+        )
+
+    logger.info(
+        "Audio transient scan on %s: %.1fs (%.0fms windows), %d impact markers",
+        wav_path.name,
+        total_dur,
+        win_ms,
+        len(markers),
+    )
+    return AudioTransientTelemetry(
+        window_ms=win_ms,
+        sample_rate=sample_rate,
+        duration_seconds=round(total_dur, 3),
+        impact_markers=markers,
+        peak_timestamps=peak_times,
+        energy_curve=energy_curve,
+    )

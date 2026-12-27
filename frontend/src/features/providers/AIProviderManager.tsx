@@ -229,7 +229,7 @@ export const AIProviderManager: React.FC = () => {
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
         {/* Error Notice */}
         {errorMessage && (
-          <div className="p-3.5 bg-red-500/10 border border-red-500/30 rounded-xl text-xs text-red-300 flex items-center justify-between">
+          <div className="p-3.5 bg-red-500/10 border border-red-500/30 rounded-xl text-xs text-red-700 dark:text-red-300 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
               <span>{errorMessage}</span>
@@ -245,12 +245,12 @@ export const AIProviderManager: React.FC = () => {
 
         {/* Offline Notice Banner */}
         {isOllamaOffline && (
-          <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300 flex items-center justify-between">
+          <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
               <div>
                 <span className="font-semibold block">Ollama Daemon Unreachable</span>
-                <span className="text-[11px] text-amber-200/80">
+                <span className="text-[11px] text-amber-800/90 dark:text-amber-200/80">
                   {inventory?.details || 'Local Ollama service is stopped or offline. Studio automatically falls back to deterministic CPU heuristics.'}
                   {inventory?.is_stale && inventory?.models.length > 0 && ` (Serving ${inventory.models.length} model(s) from offline cache)`}
                 </span>
@@ -259,7 +259,7 @@ export const AIProviderManager: React.FC = () => {
             <Button
               size="sm"
               variant="outline"
-              className="border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+              className="border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/20"
               onClick={() => void handleSyncInventory()}
             >
               Retry Connection
@@ -348,12 +348,12 @@ export const AIProviderManager: React.FC = () => {
 
                   {/* Fallback Banner when active */}
                   {provider.fallback_active && (
-                    <div className="p-2 rounded-lg text-[11px] bg-amber-500/10 border border-amber-500/30 text-amber-300 space-y-1">
+                    <div className="p-2 rounded-lg text-[11px] bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 space-y-1">
                       <div className="flex items-center gap-1.5 font-semibold">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
                         <span>Heuristic Fallback Active</span>
                       </div>
-                      <p className="text-[10px] text-amber-200/80 leading-tight">
+                      <p className="text-[10px] text-amber-800/90 dark:text-amber-200/80 leading-tight">
                         {provider.fallback_reason || 'Using local CPU deterministic algorithms. No model inference performed.'}
                       </p>
                     </div>
@@ -361,7 +361,7 @@ export const AIProviderManager: React.FC = () => {
 
                   {/* Capabilities Pill List */}
                   <div className="space-y-1.5 pt-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Capabilities</span>
+                    <span className="text-[10px] font-medium text-text-muted">Capabilities</span>
                     <div className="flex flex-wrap gap-1">
                       {provider.capabilities?.map((cap) => (
                         <span
@@ -380,8 +380,8 @@ export const AIProviderManager: React.FC = () => {
                     <div
                       className={`p-2 rounded-lg text-[11px] ${
                         testResult.reachable
-                          ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
-                          : 'bg-red-500/10 border border-red-500/30 text-red-300'
+                          ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300'
                       }`}
                     >
                       {testResult.reachable ? (
@@ -560,7 +560,7 @@ export const AIProviderManager: React.FC = () => {
                         <div className="space-y-1">
                           <div className="w-full bg-border rounded-full h-1.5 overflow-hidden">
                             <div
-                              className="bg-indigo-500 h-1.5 rounded-full transition-all duration-300"
+                              className="bg-indigo-500 h-1.5 rounded-full transition-[width] duration-300"
                               style={{ width: `${p.progress_pct !== null ? p.progress_pct : 100}%` }}
                             />
                           </div>

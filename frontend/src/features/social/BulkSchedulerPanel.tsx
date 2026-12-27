@@ -298,14 +298,14 @@ export const BulkSchedulerPanel: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+      <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <h2 className="text-sm font-bold text-text-primary flex items-center gap-2">
               <CalendarClock className="w-4 h-4 text-indigo-400" />
               Bulk Publishing &amp; Local Scheduler
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-text-muted mt-0.5">
               Schedule multiple exports across YouTube, Facebook Pages, and Instagram Reels. Local scheduled jobs execute while ZEZEdit is running; overdue jobs missed during sleep/shutdown require explicit recovery.
             </p>
           </div>
@@ -335,13 +335,13 @@ export const BulkSchedulerPanel: React.FC<{
       </div>
 
       {/* Step 1: Select Completed Exports & Per-Platform Metadata */}
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+      <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary">
           1. Select Exports, Destinations &amp; Platform Metadata
         </h3>
 
         {exportsList.length === 0 ? (
-          <div className="p-4 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-400">
+          <div className="p-4 rounded-lg bg-canvas border border-border text-xs text-text-muted">
             No completed exports found. Render an export in a project first to schedule bulk publishing.
           </div>
         ) : (
@@ -353,7 +353,7 @@ export const BulkSchedulerPanel: React.FC<{
                 <div
                   key={exp.export_id}
                   className={`p-3 rounded-lg border space-y-3 ${
-                    cfg.selected ? 'bg-indigo-950/20 border-indigo-500/50' : 'bg-slate-950 border-slate-800'
+                    cfg.selected ? 'bg-indigo-950/20 border-indigo-500/50' : 'bg-canvas border-border'
                   }`}
                 >
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
@@ -367,23 +367,23 @@ export const BulkSchedulerPanel: React.FC<{
                             [exp.export_id]: { ...cfg, selected: e.target.checked },
                           }))
                         }
-                        className="rounded bg-slate-900 border-slate-700 text-indigo-500"
+                        className="rounded bg-surface border-border text-indigo-500"
                       />
-                      <span className="text-xs font-semibold text-white truncate">{exp.title}</span>
+                      <span className="text-xs font-semibold text-text-primary truncate">{exp.title}</span>
                     </div>
-                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    <span className="text-[10px] font-mono text-text-muted shrink-0">
                       {exp.project_name} • {exp.aspect_ratio}
                     </span>
                   </label>
 
                   {cfg.selected && (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-slate-800">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-border">
                       {(['youtube', 'facebook', 'instagram'] as const).map((plat) => {
                         const platAccounts = accounts.filter((a) => a.platform === plat);
                         const enabled = cfg.platforms[plat];
                         return (
-                          <div key={plat} className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 space-y-2 text-xs">
-                            <label className="flex items-center justify-between font-semibold text-slate-200 capitalize cursor-pointer">
+                          <div key={plat} className="p-2.5 rounded-lg bg-surface/90 border border-border space-y-2 text-xs">
+                            <label className="flex items-center justify-between font-semibold text-text-secondary capitalize cursor-pointer">
                               <span className="flex items-center gap-1.5">
                                 <input
                                   type="checkbox"
@@ -400,7 +400,7 @@ export const BulkSchedulerPanel: React.FC<{
                                 />
                                 {plat}
                               </span>
-                              <span className="text-[10px] text-slate-400">
+                              <span className="text-[10px] text-text-muted">
                                 {platAccounts.length} connected
                               </span>
                             </label>
@@ -419,7 +419,7 @@ export const BulkSchedulerPanel: React.FC<{
                                       },
                                     }))
                                   }
-                                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-slate-200"
+                                  className="w-full rounded bg-canvas border border-border px-2 py-1 text-[11px] text-text-secondary"
                                 >
                                   <option value="">Select {plat} account...</option>
                                   {platAccounts.map((a) => (
@@ -443,7 +443,7 @@ export const BulkSchedulerPanel: React.FC<{
                                       }))
                                     }
                                     placeholder="YouTube Title"
-                                    className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-slate-200"
+                                    className="w-full rounded bg-canvas border border-border px-2 py-1 text-[11px] text-text-secondary"
                                   />
                                 )}
 
@@ -460,7 +460,7 @@ export const BulkSchedulerPanel: React.FC<{
                                     }))
                                   }
                                   placeholder={plat === 'instagram' ? 'Instagram Caption' : 'Description'}
-                                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-slate-200"
+                                  className="w-full rounded bg-canvas border border-border px-2 py-1 text-[11px] text-text-secondary"
                                 />
 
                                 {scheduleMode === 'custom' && (
@@ -476,7 +476,7 @@ export const BulkSchedulerPanel: React.FC<{
                                         },
                                       }))
                                     }
-                                    className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-slate-200"
+                                    className="w-full rounded bg-canvas border border-border px-2 py-1 text-[11px] text-text-secondary"
                                   />
                                 )}
                               </div>
@@ -494,28 +494,28 @@ export const BulkSchedulerPanel: React.FC<{
       </div>
 
       {/* Step 2: Schedule Mode, Timezone & Confirmation */}
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+      <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary">
           2. Schedule Cadence, Timezone &amp; Review ({plannedItems.length} jobs)
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Batch Name</label>
+            <label className="block text-[11px] text-text-muted mb-1">Batch Name</label>
             <input
               type="text"
               value={batchName}
               onChange={(e) => setBatchName(e.target.value)}
-              className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-200"
+              className="w-full rounded bg-canvas border border-border px-2.5 py-1.5 text-text-secondary"
             />
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Schedule Mode</label>
+            <label className="block text-[11px] text-text-muted mb-1">Schedule Mode</label>
             <select
               aria-label="Schedule Mode"
               value={scheduleMode}
               onChange={(e) => setScheduleMode(e.target.value as BulkScheduleMode)}
-              className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-200"
+              className="w-full rounded bg-canvas border border-border px-2.5 py-1.5 text-text-secondary"
             >
               <option value="immediate">Publish Now</option>
               <option value="sequential">Sequential Intervals</option>
@@ -523,12 +523,12 @@ export const BulkSchedulerPanel: React.FC<{
             </select>
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Timezone</label>
+            <label className="block text-[11px] text-text-muted mb-1">Timezone</label>
             <select
               aria-label="Timezone"
               value={selectedTz}
               onChange={(e) => setSelectedTz(e.target.value)}
-              className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-200"
+              className="w-full rounded bg-canvas border border-border px-2.5 py-1.5 text-text-secondary"
             >
               {timezoneOptions.map((tz) => (
                 <option key={tz} value={tz}>
@@ -540,21 +540,21 @@ export const BulkSchedulerPanel: React.FC<{
           {scheduleMode === 'sequential' && (
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Start At</label>
+                <label className="block text-[11px] text-text-muted mb-1">Start At</label>
                 <input
                   type="datetime-local"
                   value={startAt}
                   onChange={(e) => setStartAt(e.target.value)}
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1.5 text-slate-200"
+                  className="w-full rounded bg-canvas border border-border px-2 py-1.5 text-text-secondary"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Interval</label>
+                <label className="block text-[11px] text-text-muted mb-1">Interval</label>
                 <select
                   aria-label="Interval"
                   value={intervalMinutes}
                   onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1.5 text-slate-200"
+                  className="w-full rounded bg-canvas border border-border px-2 py-1.5 text-text-secondary"
                 >
                   {INTERVAL_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -568,8 +568,8 @@ export const BulkSchedulerPanel: React.FC<{
         </div>
 
         {validationRes && (
-          <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 text-xs">
-            <div className="font-semibold text-slate-200">
+          <div className="p-3 rounded-lg bg-canvas border border-border space-y-1.5 text-xs">
+            <div className="font-semibold text-text-secondary">
               Preflight Eligibility: {validationRes.all_eligible ? 'All Eligible' : 'Issues Detected'}
             </div>
             {validationRes.items
@@ -585,13 +585,13 @@ export const BulkSchedulerPanel: React.FC<{
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
-          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
+          <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
             <input
               type="checkbox"
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
-              className="rounded bg-slate-950 border-slate-700 text-indigo-500"
+              className="rounded bg-canvas border-border text-indigo-500"
             />
             I confirm these {plannedItems.length} scheduled publication(s) and reviewed each platform&apos;s metadata.
           </label>
@@ -619,23 +619,23 @@ export const BulkSchedulerPanel: React.FC<{
 
       {/* Step 3: Persisted Batches & Per-Job Controls */}
       <div className="space-y-4">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary">
           3. Scheduled Batches &amp; Job Queue ({batches.length})
         </h3>
         {batches.length === 0 ? (
-          <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-400">
+          <div className="p-4 rounded-xl bg-surface border border-border text-xs text-text-muted">
             No scheduled batches yet.
           </div>
         ) : (
           batches.map((batch) => (
-            <div key={batch.id} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+            <div key={batch.id} className="p-4 rounded-xl bg-surface border border-border space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
-                  <div className="text-sm font-bold text-white flex flex-wrap items-center gap-2">
+                  <div className="text-sm font-bold text-text-primary flex flex-wrap items-center gap-2">
                     <span>{batch.name}</span>
                     <Badge variant={statusVariant(batch.status)}>{batch.status}</Badge>
                   </div>
-                  <div className="text-[11px] text-slate-400 font-mono">
+                  <div className="text-[11px] text-text-muted font-mono">
                     {batch.id} • {batch.schedule_mode} • TZ: {batch.timezone}
                   </div>
                 </div>
@@ -669,17 +669,17 @@ export const BulkSchedulerPanel: React.FC<{
                   return (
                     <div
                       key={job.id}
-                      className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                      className="p-3 rounded-lg bg-canvas border border-border flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-white capitalize">{job.platform}</span>
-                          <span className="text-slate-300 truncate">
+                          <span className="font-bold text-text-primary capitalize">{job.platform}</span>
+                          <span className="text-text-secondary truncate">
                             {job.export_title || job.export_id} → {job.account_name || job.account_id}
                           </span>
                           <Badge variant={statusVariant(job.status)}>{job.status}</Badge>
                         </div>
-                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3">
+                        <div className="text-[11px] text-text-muted flex flex-wrap items-center gap-3">
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3" />
                             {job.scheduled_at_utc} ({job.timezone})

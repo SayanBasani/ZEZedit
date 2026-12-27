@@ -160,13 +160,13 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
       data-testid="publication-detail-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs overflow-y-auto"
     >
-      <div className="w-full max-w-3xl my-8 rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden text-slate-200">
+      <div className="w-full max-w-3xl my-8 rounded-2xl border border-border bg-surface shadow-2xl flex flex-col max-h-[92vh] overflow-hidden text-text-secondary">
         {/* Header */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
+        <div className="p-4 border-b border-border flex items-center justify-between bg-canvas/80">
           <div className="flex items-center gap-3">
             {detail && renderPlatformLogo(detail.job.platform, 'w-6 h-6')}
             <div>
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <h2 className="text-sm font-bold text-text-primary flex items-center gap-2">
                 <span>Publication Lifecycle Audit</span>
                 {detail && (
                   <Badge variant={statusBadgeVariant(detail.job.status)} className="text-[10px] uppercase font-mono">
@@ -179,14 +179,14 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                   </Badge>
                 )}
               </h2>
-              <p className="text-[11px] text-slate-400 font-mono">
+              <p className="text-[11px] text-text-muted font-mono">
                 ID: {currentId}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover transition"
             aria-label="Close dialog"
           >
             <X className="w-5 h-5" />
@@ -198,7 +198,7 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
           {loading && (
             <div className="py-16 text-center space-y-3">
               <Loader2 className="w-8 h-8 animate-spin mx-auto text-indigo-400" />
-              <p className="text-slate-400">Loading publication lifecycle details...</p>
+              <p className="text-text-muted">Loading publication lifecycle details...</p>
             </div>
           )}
 
@@ -219,14 +219,14 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
           {!loading && detail && (
             <>
               {/* 4-Dimensional Status Matrix */}
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+              <div className="p-4 rounded-xl bg-canvas border border-border space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <h3 className="text-xs font-bold text-text-primary flex items-center gap-1.5">
                     <Radio className="w-3.5 h-3.5 text-indigo-400" />
                     4-Dimensional Status Model
                   </h3>
                   {detail.job.last_synced_at && (
-                    <span className="text-[10px] text-slate-400 flex items-center gap-1 font-mono">
+                    <span className="text-[10px] text-text-muted flex items-center gap-1 font-mono">
                       <Clock className="w-3 h-3" />
                       Synced: {new Date(detail.job.last_synced_at).toLocaleTimeString()}
                     </span>
@@ -234,8 +234,8 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800/80">
-                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <div className="p-2.5 rounded-lg bg-surface border border-border/80">
+                    <div className="text-[10px] text-text-muted flex items-center gap-1">
                       <Upload className="w-2.5 h-2.5" /> 1. Upload Job
                     </div>
                     <Badge variant={statusBadgeVariant(detail.job.status)} className="mt-1 text-[10px] font-mono">
@@ -243,8 +243,8 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                     </Badge>
                   </div>
 
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800/80">
-                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <div className="p-2.5 rounded-lg bg-surface border border-border/80">
+                    <div className="text-[10px] text-text-muted flex items-center gap-1">
                       <Server className="w-2.5 h-2.5" /> 2. Processing
                     </div>
                     <Badge
@@ -255,8 +255,8 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                     </Badge>
                   </div>
 
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800/80">
-                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <div className="p-2.5 rounded-lg bg-surface border border-border/80">
+                    <div className="text-[10px] text-text-muted flex items-center gap-1">
                       <Radio className="w-2.5 h-2.5" /> 3. Publication
                     </div>
                     <Badge
@@ -267,8 +267,8 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                     </Badge>
                   </div>
 
-                  <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800/80">
-                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <div className="p-2.5 rounded-lg bg-surface border border-border/80">
+                    <div className="text-[10px] text-text-muted flex items-center gap-1">
                       <Shield className="w-2.5 h-2.5" /> 4. Visibility
                     </div>
                     <Badge
@@ -282,7 +282,7 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
 
                 {/* Published URL Link */}
                 {detail.job.published_url && (
-                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between flex-wrap gap-2">
+                  <div className="pt-2 border-t border-border/80 flex items-center justify-between flex-wrap gap-2">
                     <span className="text-[11px] text-emerald-400 font-medium flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                       Live Remote Publication
@@ -291,7 +291,7 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                       href={detail.job.published_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 hover:underline px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800"
+                      className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 hover:underline px-2.5 py-1 rounded-md bg-surface border border-border"
                     >
                       <span>Open on {detail.job.platform.toUpperCase()}</span>
                       <ExternalLink className="w-3 h-3" />
@@ -306,7 +306,7 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                 className={`p-4 rounded-xl border ${
                   detail.retry_eligibility.eligible
                     ? 'bg-emerald-950/20 border-emerald-800/40'
-                    : 'bg-slate-950 border-slate-800'
+                    : 'bg-canvas border-border'
                 } space-y-2.5`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -316,7 +316,7 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                     ) : (
                       <HelpCircle className="w-4 h-4 text-amber-400" />
                     )}
-                    <h4 className="font-bold text-white">
+                    <h4 className="font-bold text-text-primary">
                       Retry Eligibility: {detail.retry_eligibility.eligible ? 'Eligible' : 'Not Eligible'}
                     </h4>
                   </div>
@@ -345,11 +345,11 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                     )}
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-300">
-                  <strong className="text-white">Reason:</strong> {detail.retry_eligibility.reason}
+                <p className="text-[11px] text-text-secondary">
+                  <strong className="text-text-primary">Reason:</strong> {detail.retry_eligibility.reason}
                 </p>
-                <p className="text-[11px] text-slate-400">
-                  <strong className="text-slate-300">Recommended Action:</strong> {detail.retry_eligibility.recommended_action}
+                <p className="text-[11px] text-text-muted">
+                  <strong className="text-text-secondary">Recommended Action:</strong> {detail.retry_eligibility.recommended_action}
                 </p>
               </div>
 
@@ -372,86 +372,86 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
               {/* Export and Account Details Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Export Card */}
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                  <h4 className="font-bold text-white flex items-center gap-1.5">
+                <div className="p-3.5 rounded-xl bg-canvas border border-border space-y-2">
+                  <h4 className="font-bold text-text-primary flex items-center gap-1.5">
                     <FileVideo className="w-3.5 h-3.5 text-indigo-400" />
                     Video Export Details
                   </h4>
-                  <div className="space-y-1 text-[11px] text-slate-300">
+                  <div className="space-y-1 text-[11px] text-text-secondary">
                     <div>
-                      <span className="text-slate-500">Title:</span> {detail.job.export_title || detail.export.title || 'Untitled'}
+                      <span className="text-text-muted">Title:</span> {detail.job.export_title || detail.export.title || 'Untitled'}
                     </div>
                     <div>
-                      <span className="text-slate-500">Filename:</span> {detail.job.export_filename || detail.export.output_filename || 'Unknown'}
+                      <span className="text-text-muted">Filename:</span> {detail.job.export_filename || detail.export.output_filename || 'Unknown'}
                     </div>
                     <div>
-                      <span className="text-slate-500">Duration:</span> {detail.job.export_duration_seconds ? `${detail.job.export_duration_seconds.toFixed(1)}s` : 'Unknown'}
+                      <span className="text-text-muted">Duration:</span> {detail.job.export_duration_seconds ? `${detail.job.export_duration_seconds.toFixed(1)}s` : 'Unknown'}
                     </div>
                     <div>
-                      <span className="text-slate-500">Size:</span> {formatFileSize(detail.job.export_file_size_bytes || detail.export.file_size_bytes)}
+                      <span className="text-text-muted">Size:</span> {formatFileSize(detail.job.export_file_size_bytes || detail.export.file_size_bytes)}
                     </div>
                     {detail.export.sha256 && (
                       <div className="truncate">
-                        <span className="text-slate-500">SHA256:</span>{' '}
-                        <span className="font-mono text-[10px] text-slate-400">{detail.export.sha256}</span>
+                        <span className="text-text-muted">SHA256:</span>{' '}
+                        <span className="font-mono text-[10px] text-text-muted">{detail.export.sha256}</span>
                       </div>
                     )}
                   </div>
                 </div>
 
                 {/* Account Card */}
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                  <h4 className="font-bold text-white flex items-center gap-1.5">
+                <div className="p-3.5 rounded-xl bg-canvas border border-border space-y-2">
+                  <h4 className="font-bold text-text-primary flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5 text-indigo-400" />
                     Destination Account
                   </h4>
-                  <div className="space-y-1 text-[11px] text-slate-300">
+                  <div className="space-y-1 text-[11px] text-text-secondary">
                     <div>
-                      <span className="text-slate-500">Platform:</span>{' '}
+                      <span className="text-text-muted">Platform:</span>{' '}
                       <span className="capitalize">{detail.job.platform}</span>
                     </div>
                     <div>
-                      <span className="text-slate-500">Account Name:</span>{' '}
+                      <span className="text-text-muted">Account Name:</span>{' '}
                       {detail.job.account_name || detail.account?.account_name || 'Direct Publication'}
                     </div>
                     {detail.job.user_label && (
                       <div>
-                        <span className="text-slate-500">Custom Label:</span> {detail.job.user_label}
+                        <span className="text-text-muted">Custom Label:</span> {detail.job.user_label}
                       </div>
                     )}
                     {detail.account?.account_id && (
                       <div>
-                        <span className="text-slate-500">Channel ID:</span>{' '}
-                        <span className="font-mono text-[10px] text-slate-400">{detail.account.account_id}</span>
+                        <span className="text-text-muted">Channel ID:</span>{' '}
+                        <span className="font-mono text-[10px] text-text-muted">{detail.account.account_id}</span>
                       </div>
                     )}
                     <div>
-                      <span className="text-slate-500">Retries:</span> {detail.job.retry_count}
+                      <span className="text-text-muted">Retries:</span> {detail.job.retry_count}
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* Audit Lifecycle Timeline */}
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                <h4 className="font-bold text-white flex items-center gap-1.5">
+              <div className="p-4 rounded-xl bg-canvas border border-border space-y-3">
+                <h4 className="font-bold text-text-primary flex items-center gap-1.5">
                   <History className="w-3.5 h-3.5 text-indigo-400" />
                   Audit Lifecycle Timeline ({detail.audit_lifecycle.length} checkpoints)
                 </h4>
 
-                <div className="space-y-2 relative border-l-2 border-slate-800 ml-2 pl-4">
+                <div className="space-y-2 relative border-l-2 border-border ml-2 pl-4">
                   {detail.audit_lifecycle.map((ev, i) => (
                     <div key={i} className="relative group">
-                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-indigo-500 border-2 border-slate-950" />
+                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-indigo-500 border-2 border-surface" />
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-white capitalize text-[11px]">
                           {ev.stage.replace(/_/g, ' ')}
                         </span>
-                        <span className="text-[10px] text-slate-500 font-mono">
+                        <span className="text-[10px] text-text-muted font-mono">
                           {ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString() : ''}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5">{ev.message}</p>
+                      <p className="text-[11px] text-text-muted mt-0.5">{ev.message}</p>
                     </div>
                   ))}
                 </div>
@@ -459,8 +459,8 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
 
               {/* Previous Attempts for this Export & Platform */}
               {detail.previous_attempts.length > 0 && (
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                  <h4 className="font-bold text-white flex items-center gap-1.5">
+                <div className="p-4 rounded-xl bg-canvas border border-border space-y-3">
+                  <h4 className="font-bold text-text-primary flex items-center gap-1.5">
                     <History className="w-3.5 h-3.5 text-indigo-400" />
                     Other Publication Attempts for this Video ({detail.previous_attempts.length})
                   </h4>
@@ -469,15 +469,15 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
                     {detail.previous_attempts.map((att) => (
                       <div
                         key={att.id}
-                        className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
+                        className="p-2.5 rounded-lg bg-surface border border-border flex items-center justify-between gap-2 text-[11px]"
                       >
                         <div className="flex items-center gap-2">
                           {renderPlatformLogo(att.platform, 'w-4 h-4')}
                           <div>
-                            <div className="font-semibold text-white">
+                            <div className="font-semibold text-text-primary">
                               {att.id} • {new Date(att.created_at).toLocaleDateString()} {new Date(att.created_at).toLocaleTimeString()}
                             </div>
-                            <div className="text-[10px] text-slate-400">
+                            <div className="text-[10px] text-text-muted">
                               Stage: {att.current_stage} {att.is_intentional_reupload && '• Re-upload'}
                             </div>
                           </div>
@@ -506,7 +506,7 @@ export const PublicationDetailModal: React.FC<PublicationDetailModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-3 border-t border-slate-800 bg-slate-950/80 flex items-center justify-end">
+        <div className="p-3 border-t border-border bg-canvas/80 flex items-center justify-end">
           <Button variant="outline" size="sm" onClick={onClose} className="text-xs">
             Close
           </Button>

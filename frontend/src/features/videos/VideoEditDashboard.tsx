@@ -41,6 +41,7 @@ import {
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import { GenerateModalMode, GenerateShortModal, GenerateShortsModalConfig } from './GenerateShortModal';
 import { CANVAS_PRESETS } from '../../constants/creativeStyles';
@@ -146,7 +147,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 }) => {
   // Navigation & Tab State
   const [activeTab, setActiveTab] = useState<VideoDashboardTab>('home');
-  const [generatedVideosSection, setGeneratedVideosSection] = useState<'all' | 'rendered' | 'candidates'>('all');
+  const [generatedVideosSection, setGeneratedVideosSection] = useState<'all' | 'rendered' | 'candidates'>('rendered');
 
   // Media Asset State
   const [asset, setAsset] = useState<MediaAssetItem | null>(null);
@@ -184,6 +185,12 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
   // Video Player Ref & State
   const videoRef = useRef<HTMLVideoElement>(null);
+  const tabContentRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (tabContentRef.current) {
+      tabContentRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -685,6 +692,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               cut_density: config.cutDensity,
               script_text: config.scriptText || undefined,
               delivery_style: config.deliveryStyle,
+              voice_provider_id: config.ttsProviderId || undefined,
+              voice_id: config.ttsVoiceId || undefined,
               avatar_enabled: config.avatarEnabled,
               presenter_id: config.presenterId,
               presenter_profile_id: config.presenterProfileId || undefined,
@@ -762,6 +771,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   cut_density: config.cutDensity,
                   script_text: config.scriptText || undefined,
                   delivery_style: config.deliveryStyle,
+                  voice_provider_id: config.ttsProviderId || undefined,
+                  voice_id: config.ttsVoiceId || undefined,
                   avatar_enabled: config.avatarEnabled,
                   presenter_id: config.presenterId,
                   presenter_profile_id: config.presenterProfileId || undefined,
@@ -1596,28 +1607,32 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       )}
 
       {/* ==================== TAB CONTENT AREA ==================== */}
-      <section className="flex-1 overflow-y-auto p-5">
-        {/* TAB 1: HOME (ONLY PLAYER + PURE TECHNICAL METADATA) */}
+      <section ref={tabContentRef} className="flex-1 overflow-y-auto p-5">
+        {/* TAB 1: HOME — MODERN STUDIO MONITOR, ACTION DOCK & INSPECTOR RAIL (ZE-24.2) */}
         {activeTab === 'home' && (
-          <div className="max-w-6xl mx-auto space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Player Container */}
-              <div className="lg:col-span-2 space-y-3">
+          <div className="max-w-7xl mx-auto space-y-5">
+            {/* Primary 12-Col Studio Split */}
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+              {/* Left 8 Cols: Cinema Monitor + Studio Action Dock */}
+              <div className="xl:col-span-8 min-w-0 space-y-3.5">
                 {asset.availability_status === 'missing' ? (
-                  <div className="relative aspect-video bg-zinc-950 rounded-2xl overflow-hidden border border-amber-500/30 p-6 flex flex-col items-center justify-center text-center space-y-3 shadow-xl">
-                    <div className="w-12 h-12 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+                  <div className="relative aspect-video bg-canvas-subtle rounded-2xl overflow-hidden border border-amber-500/40 p-6 flex flex-col items-center justify-center text-center space-y-3">
+                    <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400">
                       <AlertTriangle className="w-6 h-6" />
                     </div>
                     <div>
                       <h3 className="text-base font-semibold text-text-primary">Source Video File Missing</h3>
-                      <p className="text-xs text-text-muted mt-1 max-w-md">
+                      <p className="text-xs text-text-secondary mt-1 max-w-md">
                         The physical video file is not available at its expected storage path. Relink the source video or reconnect the external drive to restore preview playback and new video rendering.
                       </p>
                     </div>
-                    <p className="text-[11px] font-mono text-zinc-300 bg-black/60 px-3 py-1.5 rounded-lg border border-border truncate max-w-lg" title={asset.storage_path}>
+                    <p
+                      className="text-[11px] font-mono text-text-primary bg-surface px-3 py-1.5 rounded-lg border border-border truncate max-w-lg"
+                      title={asset.storage_path}
+                    >
                       Expected Path: {asset.storage_path}
                     </p>
-                    <div className="flex items-center gap-3 pt-2">
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                       <Button
                         variant="primary"
                         size="sm"
@@ -1638,7 +1653,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border border-border shadow-xl">
+                  <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border border-border group">
                     <video
                       ref={videoRef}
                       src={videoStreamSrc}
@@ -1649,32 +1664,43 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                       onPause={() => setIsPlaying(false)}
                     />
 
-                    {/* Player Overlay Controls */}
-                    <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-3 flex flex-col gap-2">
+                    {/* Subtle Floating Source Pill */}
+                    <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 border border-white/15 text-[10px] font-mono tabular-nums text-white/90 pointer-events-none">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      <span>{asset.width && asset.height ? `${asset.width}×${asset.height}` : 'Video'}</span>
+                      <span>·</span>
+                      <span>{asset.fps ? `${Math.round(asset.fps)} fps` : '25 fps'}</span>
+                      <span>·</span>
+                      <span className="uppercase">{asset.video_codec || 'h264'}</span>
+                    </div>
+
+                    {/* Refined Transport Bar */}
+                    <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-4 pt-6 pb-3 flex flex-col gap-2">
                       <input
                         type="range"
                         min={0}
                         max={duration || 100}
                         value={currentTime}
                         onChange={(e) => handleSeek(parseFloat(e.target.value))}
-                        className="w-full h-1 bg-white/30 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                        aria-label="Seek video timeline"
+                        className="w-full h-1 bg-white/25 rounded-full appearance-none cursor-pointer accent-indigo-500"
                       />
 
                       <div className="flex items-center justify-between text-xs text-white">
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2.5">
                           <button
                             onClick={togglePlay}
                             aria-label={isPlaying ? 'Pause video' : 'Play video'}
-                            className="p-1 hover:text-indigo-400"
+                            className="w-7 h-7 rounded-full bg-white/15 hover:bg-indigo-500 flex items-center justify-center transition-colors"
                           >
-                            {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+                            {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
                           </button>
-                          <span className="font-mono text-[11px]">
-                            {formatSeconds(currentTime)} / {formatSeconds(duration || asset.duration_seconds)}
+                          <span className="font-mono tabular-nums text-[11px] text-white/90">
+                            {formatSeconds(currentTime)} <span className="text-white/50">/ {formatSeconds(duration || asset.duration_seconds)}</span>
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2 font-mono text-[11px]">
+                        <div className="flex items-center gap-1.5 font-mono text-[11px]">
                           <button
                             onClick={() => {
                               const rates = [1, 1.25, 1.5, 2];
@@ -1683,7 +1709,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                               if (videoRef.current) videoRef.current.playbackRate = next;
                             }}
                             aria-label={`Playback speed ${playbackRate}x`}
-                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20"
+                            className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 border border-white/10 transition-colors"
                           >
                             {playbackRate}x
                           </button>
@@ -1695,75 +1721,222 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                               }
                             }}
                             aria-label={isMuted ? 'Unmute video' : 'Mute video'}
-                            className="p-1 hover:text-indigo-400"
+                            className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 border border-white/10 transition-colors"
                           >
-                            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                           </button>
                         </div>
                       </div>
                     </div>
                   </div>
                 )}
+
+                {/* Studio Action Dock */}
+                <div className="p-4 rounded-2xl bg-surface border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+                      <Scissors className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <span className="truncate">Studio Quick Launch</span>
+                    </h3>
+                    <p className="text-[11px] text-text-secondary mt-0.5">
+                      Create videos with 33 Creative Styles, Custom Prompts, or Discovery Batch in 9:16, 1:1, or 16:9.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        setIsGenerateMoreModal(false);
+                        setGenerateModalInitialMode('creative_style');
+                        setIsGenerateModalOpen(true);
+                      }}
+                      leftIcon={<Scissors className="w-3.5 h-3.5" />}
+                    >
+                      Generate Video / Short
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab('creative_studio')}
+                      leftIcon={<Sparkles className="w-3.5 h-3.5" />}
+                    >
+                      Open Creative Studio
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveTab('timeline')}
+                      leftIcon={<Sliders className="w-3.5 h-3.5" />}
+                    >
+                      Open Timeline
+                    </Button>
+                  </div>
+                </div>
+
+                {/* 3-Step Studio Pipeline Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('details')}
+                    className="p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus text-left transition-colors space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono text-text-muted">Step 1</span>
+                      <Badge variant={isVideoAnalyzed ? 'success' : 'warning'} className="text-[10px]">
+                        {isVideoAnalyzed ? 'Ready' : 'Pending'}
+                      </Badge>
+                    </div>
+                    <p className="text-xs font-semibold text-text-primary">Analyze &amp; Inspect</p>
+                    <p className="text-[11px] text-text-secondary">
+                      {scenes.length} scenes · {transcript?.segments?.length || 0} transcript lines
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('creative_studio')}
+                    className="p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus text-left transition-colors space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono text-text-muted">Step 2</span>
+                      <Badge variant="purple" className="text-[10px]">33 Styles</Badge>
+                    </div>
+                    <p className="text-xs font-semibold text-text-primary">Style &amp; Generate</p>
+                    <p className="text-[11px] text-text-secondary">
+                      Pick preset, music mode &amp; 2D/3D/photo host
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('rendered_videos')}
+                    className="p-3.5 rounded-xl bg-surface border border-border hover:border-border-focus text-left transition-colors space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono text-text-muted">Step 3</span>
+                      <Badge variant={renderedVideos.length > 0 ? 'success' : 'default'} className="text-[10px] font-mono">
+                        {renderedVideos.length} exports
+                      </Badge>
+                    </div>
+                    <p className="text-xs font-semibold text-text-primary">Review &amp; Swap Song</p>
+                    <p className="text-[11px] text-text-secondary">
+                      Preview rendered shorts or swap audio fast
+                    </p>
+                  </button>
+                </div>
               </div>
 
-              {/* Pure Technical Metadata ONLY */}
-              <div className="space-y-4">
-                <Card className="p-4 space-y-3">
+              {/* Right 4 Cols: Compact Studio Inspector Rail */}
+              <div className="xl:col-span-4 min-w-0 space-y-4">
+                {/* Reusable Intelligence 2x2 KPI Tile */}
+                <Card className="p-4 rounded-2xl border-border bg-surface space-y-3">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-border">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <h3 className="text-xs font-semibold text-text-primary truncate">Reusable Video Intelligence</h3>
+                    </div>
+                    <Badge variant={isVideoAnalyzed ? 'success' : 'purple'} className="text-[10px] font-mono shrink-0">
+                      {isVideoAnalyzed ? 'Ready & Saved' : 'Needs Analysis'}
+                    </Badge>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border space-y-0.5">
+                      <span className="text-[10px] text-text-muted block">Speech Transcript</span>
+                      <span className="text-sm font-semibold font-mono tabular-nums text-text-primary">
+                        {transcript?.segments?.length || 0}
+                      </span>
+                      <span className="text-[10px] text-text-muted block">segments</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border space-y-0.5">
+                      <span className="text-[10px] text-text-muted block">Detected Scenes</span>
+                      <span className="text-sm font-semibold font-mono tabular-nums text-text-primary">
+                        {scenes.length}
+                      </span>
+                      <span className="text-[10px] text-text-muted block">cut boundaries</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border space-y-0.5">
+                      <span className="text-[10px] text-text-muted block">Visual Frames</span>
+                      <span className="text-sm font-semibold font-mono tabular-nums text-text-primary">
+                        {scenes.length > 0 ? scenes.length : 0}
+                      </span>
+                      <span className="text-[10px] text-text-muted block">{scenes.length > 0 ? 'sampled' : 'none yet'}</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border space-y-0.5">
+                      <span className="text-[10px] text-text-muted block">Discovered Shorts</span>
+                      <span className="text-sm font-semibold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                        {candidates.length}
+                      </span>
+                      <span className="text-[10px] text-text-muted block">candidates</span>
+                    </div>
+                  </div>
+                </Card>
+
+                {/* Technical Video Specifications (2-Col Compact Grid) */}
+                <Card className="p-4 rounded-2xl border-border bg-surface space-y-3">
                   <div className="flex items-center gap-2 border-b border-border pb-2">
-                    <Film className="w-4 h-4 text-indigo-400" />
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-text-primary">
+                    <Film className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <h3 className="text-xs font-semibold text-text-primary">
                       Technical Video Specifications
                     </h3>
                   </div>
 
-                  <div className="divide-y divide-border text-xs">
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">Duration</span>
-                      <span className="font-mono font-medium text-text-primary">{formatSeconds(asset.duration_seconds)}</span>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">Duration</span>
+                      <span className="font-mono tabular-nums font-medium text-text-primary">{formatSeconds(asset.duration_seconds)}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">Resolution</span>
-                      <span className="font-mono font-medium text-text-primary">{asset.width} x {asset.height}</span>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">Resolution</span>
+                      <span className="font-mono tabular-nums font-medium text-text-primary">{asset.width} x {asset.height}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">Frame Rate</span>
-                      <span className="font-mono font-medium text-text-primary">{asset.fps ? `${Math.round(asset.fps)} fps` : '25 fps'}</span>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">Frame Rate</span>
+                      <span className="font-mono tabular-nums font-medium text-text-primary">{asset.fps ? `${Math.round(asset.fps)} fps` : '25 fps'}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">Video Codec</span>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">File Size</span>
+                      <span className="font-mono tabular-nums font-medium text-text-primary">{formatBytes(asset.file_size_bytes)}</span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">Video Codec</span>
                       <span className="font-mono font-medium text-text-primary">{asset.video_codec || 'h264'}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">Audio Codec</span>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">Audio Codec</span>
                       <span className="font-mono font-medium text-text-primary">{asset.audio_codec || 'aac'}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">MIME Type</span>
-                      <span className="font-mono font-medium text-text-primary">{asset.mime_type || 'video/mp4'}</span>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">MIME Type</span>
+                      <span className="font-mono font-medium text-text-primary truncate block">{asset.mime_type || 'video/mp4'}</span>
                     </div>
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">File Size</span>
-                      <span className="font-mono font-medium text-text-primary">{formatBytes(asset.file_size_bytes)}</span>
-                    </div>
-                    <div className="py-2 flex justify-between">
-                      <span className="text-text-muted">Storage Type</span>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-text-muted block">Storage Type</span>
                       <span className="font-medium text-text-primary">{asset.is_external ? 'External Reference' : 'Managed Workspace'}</span>
                     </div>
                   </div>
                 </Card>
 
-                <Card className="p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-text-muted uppercase text-[10px] block font-semibold">Storage Location</span>
+                {/* Storage Location Pill */}
+                <Card className="p-3.5 rounded-2xl border-border bg-surface space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-text-muted text-[11px] font-medium flex items-center gap-1.5">
+                      <HardDrive className="w-3.5 h-3.5" />
+                      Storage Location
+                    </span>
                     <Badge variant={asset.availability_status === 'missing' ? 'warning' : 'success'} className="text-[10px]">
                       {asset.availability_status?.toUpperCase() || 'PRESENT'}
                     </Badge>
                   </div>
-                  <p className="font-mono text-[11px] text-text-secondary break-all bg-canvas-subtle p-2 rounded-lg border border-border" title={asset.storage_path}>
+                  <p
+                    className="font-mono text-[10px] text-text-secondary break-all bg-canvas-subtle px-2.5 py-2 rounded-lg border border-border"
+                    title={asset.storage_path}
+                  >
                     {asset.storage_path}
                   </p>
                   {asset.relinked_at && (
-                    <div className="pt-1 text-[11px] font-mono text-indigo-400">
+                    <div className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
                       Relinked: {new Date(asset.relinked_at).toLocaleString()} ({asset.relink_match_status || 'verified'})
                     </div>
                   )}
@@ -1774,66 +1947,6 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   )}
                 </Card>
               </div>
-            </div>
-
-            {/* Reusable Video Intelligence Summary & Primary CTAs */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-              {/* Intelligence Summary Card */}
-              <Card className="p-5 rounded-2xl border-border bg-surface space-y-3">
-                <div className="flex items-center justify-between border-b border-border pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <Database className="w-4 h-4 text-indigo-400" />
-                    <h3 className="text-xs font-bold text-text-primary">Reusable Video Intelligence</h3>
-                  </div>
-                  <Badge variant={isVideoAnalyzed ? 'success' : 'purple'} className="text-[10px] font-mono">
-                    {isVideoAnalyzed ? 'Ready & Saved' : 'Needs Analysis'}
-                  </Badge>
-                </div>
-                <div className="space-y-2 text-xs divide-y divide-border">
-                  <div className="pt-1.5 flex justify-between">
-                    <span className="text-text-muted">Speech Transcript:</span>
-                    <span className="font-mono text-text-primary">{transcript?.segments?.length || 0} segments</span>
-                  </div>
-                  <div className="pt-1.5 flex justify-between">
-                    <span className="text-text-muted">Detected Scenes:</span>
-                    <span className="font-mono text-text-primary">{scenes.length} cut boundaries</span>
-                  </div>
-                  <div className="pt-1.5 flex justify-between">
-                    <span className="text-text-muted">Visual Frames:</span>
-                    <span className="font-mono text-text-primary">{scenes.length > 0 ? `${scenes.length} sampled` : 'None'}</span>
-                  </div>
-                  <div className="pt-1.5 flex justify-between">
-                    <span className="text-text-muted">Discovered Candidates:</span>
-                    <span className="font-mono text-indigo-400 font-semibold">{candidates.length} shorts</span>
-                  </div>
-                </div>
-              </Card>
-
-              {/* Unified CTA: Generate Video / Short */}
-              <Card className="p-5 rounded-2xl border-border bg-surface hover:border-indigo-500/40 transition flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-                    <Scissors className="w-5 h-5" />
-                  </div>
-                  <h3 className="text-sm font-bold text-text-primary">Generate Video / Short</h3>
-                  <p className="text-xs text-text-secondary leading-relaxed">
-                    Create videos with 33 Creative Styles, Discovery Batch, Custom Prompts, and Saved Presets in 9:16, 1:1, or 16:9.
-                  </p>
-                </div>
-                <Button
-                  variant="primary"
-                  size="md"
-                  className="w-full text-xs font-semibold"
-                  onClick={() => {
-                    setIsGenerateMoreModal(false);
-                    setGenerateModalInitialMode('creative_style');
-                    setIsGenerateModalOpen(true);
-                  }}
-                  leftIcon={<Scissors className="w-4 h-4" />}
-                >
-                  Generate Video / Short
-                </Button>
-              </Card>
             </div>
           </div>
         )}
@@ -1918,1063 +2031,1065 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
         {/* TAB 4: GENERATED VIDEOS LIBRARY (INLINE PLAYBACK, CONTROLS, SCALABLE SEARCH & FILTER) */}
         {activeTab === 'rendered_videos' && (
-          <div className="max-w-6xl mx-auto space-y-5">
-            {/* Sub-view Toggle: All / Rendered Videos / Discovered Candidates (ZE-14.2) */}
-            <div className="flex flex-wrap items-center gap-2 pb-1 border-b border-border">
-              <button
-                type="button"
-                onClick={() => setGeneratedVideosSection('all')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${generatedVideosSection === 'all' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-surface border-border text-text-secondary hover:text-text-primary'}`}
-              >
-                All Outputs ({renderedVideos.length + candidates.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setGeneratedVideosSection('rendered')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${generatedVideosSection === 'rendered' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-surface border-border text-text-secondary hover:text-text-primary'}`}
-              >
-                Rendered Videos ({renderedVideos.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setGeneratedVideosSection('candidates')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${generatedVideosSection === 'candidates' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-surface border-border text-text-secondary hover:text-text-primary'}`}
-              >
-                Discovered Candidates ({candidates.length})
-              </button>
+          <div className="max-w-7xl mx-auto space-y-6">
+            {/* Sub-view Segmented Control: All / Rendered Videos / Discovered Candidates (ZE-14.2) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border">
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-canvas-subtle border border-border">
+                <button
+                  type="button"
+                  onClick={() => setGeneratedVideosSection('rendered')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors tabular-nums ${
+                    generatedVideosSection === 'rendered'
+                      ? 'bg-surface border border-border text-text-primary shadow-2xs'
+                      : 'border border-transparent text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  Rendered Videos ({renderedVideos.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeneratedVideosSection('candidates')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors tabular-nums ${
+                    generatedVideosSection === 'candidates'
+                      ? 'bg-surface border border-border text-text-primary shadow-2xs'
+                      : 'border border-transparent text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  Discovered Candidates ({candidates.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeneratedVideosSection('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors tabular-nums ${
+                    generatedVideosSection === 'all'
+                      ? 'bg-surface border border-border text-text-primary shadow-2xs'
+                      : 'border border-transparent text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  All Outputs ({renderedVideos.length + candidates.length})
+                </button>
+              </div>
+              <span className="text-[11px] font-mono tabular-nums text-text-muted">
+                {renderedVideos.filter((v) => v.status === 'completed').length} ready ·{' '}
+                {candidates.length} candidates
+              </span>
             </div>
 
             {((generatedVideosSection === 'all' && candidates.length > 0) || generatedVideosSection === 'candidates') && (
               <div className="space-y-4 pb-6 border-b border-border">
-          <div className="max-w-6xl mx-auto space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-text-primary">Discovered Short Video Candidates</h2>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  Natural cut boundaries, multimodal scores, candidate clip editing, and batch rendering.
-                </p>
-              </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-text-primary">Discovered Short Video Candidates</h2>
+                    <p className="text-xs text-text-secondary mt-0.5">
+                      Natural cut boundaries, multimodal scores, candidate clip editing, and batch rendering.
+                    </p>
+                  </div>
 
-              <div className="flex items-center gap-3">
-                {/* Batch Filter Selector */}
-                {generationRuns.length > 1 && (
-                  <select
-                    value={selectedBatchFilter}
-                    onChange={(e) => setSelectedBatchFilter(e.target.value)}
-                    className="bg-surface border border-border rounded-xl px-3 py-1.5 text-xs text-text-primary font-medium outline-none focus:border-border-focus"
-                  >
-                    <option value="all">All Batches ({candidates.length} clips)</option>
-                    {generationRuns.map((run, idx) => (
-                      <option key={run.id} value={run.id}>
-                        Batch #{generationRuns.length - idx} ({run.creative_direction}, {run.candidates_selected} clips)
-                      </option>
-                    ))}
-                  </select>
-                )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Batch Filter Selector */}
+                    {generationRuns.length > 1 && (
+                      <select
+                        value={selectedBatchFilter}
+                        onChange={(e) => setSelectedBatchFilter(e.target.value)}
+                        className="h-8 bg-surface border border-border rounded-lg px-2.5 text-xs text-text-primary font-medium outline-none focus:border-border-focus"
+                      >
+                        <option value="all">All Batches ({candidates.length} clips)</option>
+                        {generationRuns.map((run, idx) => (
+                          <option key={run.id} value={run.id}>
+                            Batch #{generationRuns.length - idx} ({run.creative_direction}, {run.candidates_selected} clips)
+                          </option>
+                        ))}
+                      </select>
+                    )}
 
-                {candidatesEligibleForBatchRender.length > 0 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-xs text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-                    disabled={isBatchRenderingMissing}
-                    onClick={handleBatchRenderMissingVideos}
-                    leftIcon={isBatchRenderingMissing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
-                  >
-                    {isBatchRenderingMissing ? 'Rendering...' : `Render Missing Videos (${candidatesEligibleForBatchRender.length})`}
-                  </Button>
-                )}
+                    {candidatesEligibleForBatchRender.length > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/10"
+                        disabled={isBatchRenderingMissing}
+                        onClick={handleBatchRenderMissingVideos}
+                        leftIcon={isBatchRenderingMissing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
+                      >
+                        {isBatchRenderingMissing ? 'Rendering...' : `Render Missing Videos (${candidatesEligibleForBatchRender.length})`}
+                      </Button>
+                    )}
 
-                <Button
-                  variant="primary"
-                  size="sm"
-                  className="text-xs"
-                  isLoading={generatingShorts}
-                  onClick={() => {
-                    setIsGenerateMoreModal(true);
-                    setIsGenerateModalOpen(true);
-                  }}
-                  leftIcon={<Sparkles className="w-3.5 h-3.5" />}
-                >
-                  Generate More Shorts
-                </Button>
-              </div>
-            </div>
-
-            {/* Batch Selection Action Bar (when candidates are present) */}
-            {candidates.length > 0 && (
-              <div className="p-3 rounded-xl bg-surface border border-border flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-text-primary">
-                    {selectedCandidateIds.size} of {candidates.length} candidate(s) selected
-                  </span>
-                  <div className="flex items-center gap-1.5 ml-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        selectAllCandidates(
-                          selectedBatchFilter === 'all'
-                            ? candidates
-                            : candidates.filter((c) => c.generation_run_id === selectedBatchFilter)
-                        )
-                      }
-                      className="text-xs text-text-secondary hover:text-text-primary px-2 py-0.5 rounded hover:bg-surface-hover transition"
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="text-xs"
+                      isLoading={generatingShorts}
+                      onClick={() => {
+                        setIsGenerateMoreModal(true);
+                        setIsGenerateModalOpen(true);
+                      }}
+                      leftIcon={<Sparkles className="w-3.5 h-3.5" />}
                     >
-                      Select All
-                    </button>
-                    <span className="text-text-muted">·</span>
-                    <button
-                      type="button"
-                      onClick={clearCandidateSelection}
-                      disabled={selectedCandidateIds.size === 0}
-                      className="text-xs text-text-secondary hover:text-text-primary disabled:opacity-40 px-2 py-0.5 rounded hover:bg-surface-hover transition"
-                    >
-                      Clear Selection
-                    </button>
+                      Generate More Shorts
+                    </Button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-xs px-3 text-amber-300 border-amber-500/40 hover:bg-amber-500/10"
-                    disabled={selectedCandidateIds.size === 0 || addingToTimeline}
-                    isLoading={addingToTimeline}
-                    onClick={handleBatchAddToTimeline}
-                    leftIcon={<Sliders className="w-3.5 h-3.5" />}
-                  >
-                    Add Selected to Timeline ({selectedCandidateIds.size})
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    className="text-xs px-4"
-                    disabled={selectedCandidateIds.size === 0 || batchExporting}
-                    isLoading={batchExporting}
-                    onClick={handleBatchExport}
-                    leftIcon={<Film className="w-3.5 h-3.5" />}
-                  >
-                    Render Selected ({selectedCandidateIds.size})
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {candidates.length === 0 ? (
-              <EmptyState
-                icon={<Scissors className="w-10 h-10 text-text-muted" />}
-                title="No Short Clips Generated Yet"
-                description="Click Generate Shorts to discover interesting moments from this video using saved intelligence."
-                actionText="Open Short Generator"
-                onAction={() => setActiveTab('short_generator')}
-              />
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                {(selectedBatchFilter === 'all'
-                  ? candidates
-                  : candidates.filter((c) => c.generation_run_id === selectedBatchFilter)
-                ).map((cand) => {
-                  const scorePercent = Math.round(cand.quality_score * 100);
-                  const isExporting = exportingCandidateId === cand.id;
-                  const isSelected = selectedCandidateIds.has(cand.id);
-
-                  // Check if this candidate is currently rendering or already rendered
-                  const matchedExport = renderedVideos.find((v) => v.candidate_id === cand.id);
-                  const isRendered = matchedExport && matchedExport.status === 'completed';
-                  const isRendering = matchedExport && (matchedExport.status === 'rendering' || matchedExport.status === 'queued');
-
-                  return (
-                    <Card
-                      key={cand.id}
-                      className={`overflow-hidden rounded-2xl border transition flex flex-col justify-between ${
-                        isSelected
-                          ? 'border-indigo-500 bg-surface shadow-xs ring-1 ring-indigo-500/30'
-                          : 'border-border bg-surface hover:border-border-focus'
-                      }`}
-                    >
-                      <div>
-                        {/* Candidate Thumbnail with selection and play trigger */}
-                        <div className="relative aspect-video bg-canvas-subtle overflow-hidden">
-                          {/* Selection Checkbox */}
-                          <div className="absolute top-2 right-2 z-10">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleCandidateSelect(cand.id)}
-                              className="w-4 h-4 rounded border-border bg-black/60 text-indigo-600 focus:ring-0 cursor-pointer"
-                              title="Select for Batch Render"
-                            />
-                          </div>
-
-                          <div
-                            className="w-full h-full cursor-pointer"
-                            onClick={() => {
-                              handleSeek(cand.start_time);
-                              setActiveTab('home');
-                            }}
-                          >
-                            <img
-                              src={getGlobalThumbnailUrl(asset.id)}
-                              alt=""
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                (e.target as HTMLElement).style.display = 'none';
-                              }}
-                            />
-                          </div>
-
-                          <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/80 text-[10px] font-bold text-text-primary border border-white/10 pointer-events-none">
-                            Score {scorePercent}/100
-                          </div>
-
-                          <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 font-mono text-[10px] text-white pointer-events-none">
-                            {formatSeconds(cand.duration)}
-                          </div>
-                        </div>
-
-                        {/* Candidate Metadata */}
-                        <div className="p-4 space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-xs font-bold text-text-primary line-clamp-1">
-                              {cand.suggested_title || cand.title || 'Untitled Short'}
-                            </h3>
-                            <Badge
-                              variant={
-                                isRendered
-                                  ? 'success'
-                                  : isRendering
-                                  ? 'purple'
-                                  : isSelected
-                                  ? 'purple'
-                                  : 'default'
-                              }
-                              className="text-[10px] shrink-0 font-mono"
-                            >
-                              {isRendered
-                                ? 'Rendered MP4'
-                                : isRendering
-                                ? 'Rendering...'
-                                : isSelected
-                                ? 'Selected'
-                                : 'Discovered'}
-                            </Badge>
-                          </div>
-
-                          {cand.ai_explanation?.hook && (
-                            <p className="text-[11px] text-text-secondary italic line-clamp-2">
-                              "{cand.ai_explanation.hook}"
-                            </p>
-                          )}
-
-                          <div className="flex items-center justify-between text-[11px] text-text-muted font-mono pt-1">
-                            <span>
-                              {(cand.montage_segments?.length || cand.ai_explanation?.montage_segments?.length || 0) >= 2
-                                ? `Master Edit (${cand.montage_segments?.length || cand.ai_explanation?.montage_segments?.length} cuts · ${cand.duration.toFixed(1)}s)`
-                                : `Cut: ${formatSeconds(cand.start_time)} → ${formatSeconds(cand.end_time)}`}
-                            </span>
-                            <span className="capitalize">{cand.category || 'Highlight'}</span>
-                          </div>
-                        </div>
+                {/* Batch Selection Action Bar (when candidates are present) */}
+                {candidates.length > 0 && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-surface border border-border flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-text-primary tabular-nums">
+                        {selectedCandidateIds.size} of {candidates.length} candidate(s) selected
+                      </span>
+                      <div className="flex items-center gap-1 ml-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            selectAllCandidates(
+                              selectedBatchFilter === 'all'
+                                ? candidates
+                                : candidates.filter((c) => c.generation_run_id === selectedBatchFilter)
+                            )
+                          }
+                          className="text-xs text-text-secondary hover:text-text-primary px-2 py-0.5 rounded-md hover:bg-surface-hover transition-colors"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-text-muted">·</span>
+                        <button
+                          type="button"
+                          onClick={clearCandidateSelection}
+                          disabled={selectedCandidateIds.size === 0}
+                          className="text-xs text-text-secondary hover:text-text-primary disabled:opacity-40 px-2 py-0.5 rounded-md hover:bg-surface-hover transition-colors"
+                        >
+                          Clear Selection
+                        </button>
                       </div>
+                    </div>
 
-                      {/* Candidate Actions: Edit Clip & Export */}
-                      <div className="p-3 bg-surface-subtle border-t border-border flex items-center gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-xs px-2.5 text-amber-300 hover:bg-amber-500/10 border border-amber-500/20"
-                          title="Add to Interactive Timeline Sequence"
-                          onClick={() => handleAddToTimeline(cand)}
-                          leftIcon={<Plus className="w-3.5 h-3.5" />}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs px-3 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/10"
+                        disabled={selectedCandidateIds.size === 0 || addingToTimeline}
+                        isLoading={addingToTimeline}
+                        onClick={handleBatchAddToTimeline}
+                        leftIcon={<Sliders className="w-3.5 h-3.5" />}
+                      >
+                        Add Selected to Timeline ({selectedCandidateIds.size})
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        className="text-xs px-4"
+                        disabled={selectedCandidateIds.size === 0 || batchExporting}
+                        isLoading={batchExporting}
+                        onClick={handleBatchExport}
+                        leftIcon={<Film className="w-3.5 h-3.5" />}
+                      >
+                        Render Selected ({selectedCandidateIds.size})
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {candidates.length === 0 ? (
+                  <EmptyState
+                    icon={<Scissors className="w-10 h-10 text-text-muted" />}
+                    title="No Short Clips Generated Yet"
+                    description="Click Generate Shorts to discover interesting moments from this video using saved intelligence."
+                    actionText="Open Short Generator"
+                    onAction={() => setActiveTab('short_generator')}
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                    {(selectedBatchFilter === 'all'
+                      ? candidates
+                      : candidates.filter((c) => c.generation_run_id === selectedBatchFilter)
+                    ).map((cand) => {
+                      const scorePercent = Math.round(cand.quality_score * 100);
+                      const isExporting = exportingCandidateId === cand.id;
+                      const isSelected = selectedCandidateIds.has(cand.id);
+
+                      // Check if this candidate is currently rendering or already rendered
+                      const matchedExport = renderedVideos.find((v) => v.candidate_id === cand.id);
+                      const isRendered = matchedExport && matchedExport.status === 'completed';
+                      const isRendering = matchedExport && (matchedExport.status === 'rendering' || matchedExport.status === 'queued');
+
+                      return (
+                        <Card
+                          key={cand.id}
+                          className={`overflow-hidden rounded-2xl border transition-colors flex flex-col justify-between ${
+                            isSelected
+                              ? 'border-indigo-500/70 bg-surface ring-1 ring-indigo-500/25'
+                              : 'border-border bg-surface hover:border-border-focus'
+                          }`}
                         >
-                          + Timeline
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-xs px-2.5 text-indigo-300 hover:bg-indigo-500/10 border border-indigo-500/20"
-                          title="Multi-Target Batch Export (9:16, 16:9, 1:1, 4:5)"
-                          onClick={() => {
-                            setMultiTargetCandidate(cand);
-                            setIsMultiTargetModalOpen(true);
-                          }}
-                          leftIcon={<Sparkles className="w-3.5 h-3.5" />}
-                        >
-                          + Multi-Target
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 text-xs"
-                          onClick={() => {
-                            setEditingCandidate(cand);
-                            setEditorModalOpen(true);
-                          }}
-                          leftIcon={<Sliders className="w-3.5 h-3.5 text-text-muted" />}
-                        >
-                          Edit Clip
-                        </Button>
-                        {isRendered && matchedExport ? (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            className="flex-1 text-xs"
-                            onClick={() => {
-                              setActiveTab('rendered_videos');
-                              setInlinePlayingVideoId(matchedExport.id);
-                            }}
-                            leftIcon={<Play className="w-3.5 h-3.5 fill-current text-white" />}
-                          >
-                            Watch Video
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            className="flex-1 text-xs"
-                            isLoading={isExporting || isRendering}
-                            disabled={isRendering}
-                            onClick={() => handleExportCandidate(cand)}
-                            leftIcon={
-                              isRendering ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <div>
+                            {/* Candidate Thumbnail with selection and play trigger */}
+                            <div className="relative aspect-video bg-canvas-subtle overflow-hidden">
+                              {/* Selection Checkbox */}
+                              <div className="absolute top-2.5 right-2.5 z-10">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleCandidateSelect(cand.id)}
+                                  className="w-4 h-4 rounded border-white/30 bg-black/65 text-indigo-600 focus:ring-0 cursor-pointer"
+                                  title="Select for Batch Render"
+                                />
+                              </div>
+
+                              <div
+                                className="w-full h-full cursor-pointer"
+                                onClick={() => {
+                                  handleSeek(cand.start_time);
+                                  setActiveTab('home');
+                                }}
+                              >
+                                <img
+                                  src={getGlobalThumbnailUrl(asset.id)}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    (e.target as HTMLElement).style.display = 'none';
+                                  }}
+                                />
+                              </div>
+
+                              <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono tabular-nums font-medium text-white border border-white/10 pointer-events-none">
+                                Score {scorePercent}/100
+                              </div>
+
+                              <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 font-mono tabular-nums text-[10px] text-white border border-white/10 pointer-events-none">
+                                {formatSeconds(cand.duration)}
+                              </div>
+                            </div>
+
+                            {/* Candidate Metadata */}
+                            <div className="p-4 space-y-2">
+                              <div className="flex items-start justify-between gap-2">
+                                <h3 className="text-xs font-semibold text-text-primary line-clamp-1">
+                                  {cand.suggested_title || cand.title || 'Untitled Short'}
+                                </h3>
+                                <Badge
+                                  variant={
+                                    isRendered
+                                      ? 'success'
+                                      : isRendering
+                                      ? 'purple'
+                                      : isSelected
+                                      ? 'purple'
+                                      : 'default'
+                                  }
+                                  className="text-[10px] shrink-0 font-mono"
+                                >
+                                  {isRendered
+                                    ? 'Rendered MP4'
+                                    : isRendering
+                                    ? 'Rendering...'
+                                    : isSelected
+                                    ? 'Selected'
+                                    : 'Discovered'}
+                                </Badge>
+                              </div>
+
+                              {cand.ai_explanation?.hook && (
+                                <p className="text-[11px] text-text-secondary line-clamp-2 leading-relaxed">
+                                  "{cand.ai_explanation.hook}"
+                                </p>
+                              )}
+
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-text-muted font-mono tabular-nums pt-1 border-t border-border/60">
+                                <span className="truncate">
+                                  {(cand.montage_segments?.length || cand.ai_explanation?.montage_segments?.length || 0) >= 2
+                                    ? `Master Edit (${cand.montage_segments?.length || cand.ai_explanation?.montage_segments?.length} cuts · ${cand.duration.toFixed(1)}s)`
+                                    : `${formatSeconds(cand.start_time)} → ${formatSeconds(cand.end_time)}`}
+                                </span>
+                                <span className="capitalize shrink-0">{cand.category || 'Highlight'}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 2-Row Uncluttered Candidate Actions */}
+                          <div className="p-3 bg-canvas-subtle border-t border-border space-y-2">
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="flex-1 text-xs"
+                                onClick={() => {
+                                  setEditingCandidate(cand);
+                                  setEditorModalOpen(true);
+                                }}
+                                leftIcon={<Sliders className="w-3.5 h-3.5 text-text-muted" />}
+                              >
+                                Edit Clip
+                              </Button>
+                              {isRendered && matchedExport ? (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  className="flex-1 text-xs"
+                                  onClick={() => {
+                                    setActiveTab('rendered_videos');
+                                    setInlinePlayingVideoId(matchedExport.id);
+                                  }}
+                                  leftIcon={<Play className="w-3.5 h-3.5 fill-current text-white" />}
+                                >
+                                  Watch Video
+                                </Button>
                               ) : (
-                                <Download className="w-3.5 h-3.5" />
-                              )
-                            }
-                          >
-                            {isRendering ? 'Rendering...' : 'Render MP4'}
-                          </Button>
-                        )}
-                      </div>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  className="flex-1 text-xs"
+                                  isLoading={isExporting || isRendering}
+                                  disabled={isRendering}
+                                  onClick={() => handleExportCandidate(cand)}
+                                  leftIcon={
+                                    isRendering ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3.5 h-3.5" />
+                                    )
+                                  }
+                                >
+                                  {isRendering ? 'Rendering...' : 'Render MP4'}
+                                </Button>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="flex-1 text-[11px] h-7 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 border border-amber-500/25"
+                                title="Add to Interactive Timeline Sequence"
+                                onClick={() => handleAddToTimeline(cand)}
+                                leftIcon={<Plus className="w-3 h-3" />}
+                              >
+                                + Timeline
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="flex-1 text-[11px] h-7 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 border border-indigo-500/25"
+                                title="Multi-Target Batch Export (9:16, 16:9, 1:1, 4:5)"
+                                onClick={() => {
+                                  setMultiTargetCandidate(cand);
+                                  setIsMultiTargetModalOpen(true);
+                                }}
+                                leftIcon={<Sparkles className="w-3 h-3" />}
+                              >
+                                + Multi-Target
+                              </Button>
+                            </div>
+                          </div>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
             {(generatedVideosSection === 'all' || generatedVideosSection === 'rendered') && (
               <div className="space-y-5">
-            {/* Archive Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-text-primary">
-                  Generated Short Videos Archive ({filteredAndSortedRenderedVideos.length} of {renderedVideos.length})
-                </h2>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  Playable, verified H.264 MP4 videos rendered from this source video. Click any thumbnail to play inline.
-                </p>
-              </div>
+                {/* Archive Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-text-primary tabular-nums">
+                      Generated Short Videos Archive ({filteredAndSortedRenderedVideos.length} of {renderedVideos.length})
+                    </h2>
+                    <p className="text-xs text-text-secondary mt-0.5">
+                      Playable, verified H.264 MP4 videos rendered from this source video. Click any thumbnail to play inline.
+                    </p>
+                  </div>
 
-              <div className="flex items-center gap-2">
-                {candidatesEligibleForBatchRender.length > 0 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-xs text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
-                    disabled={isBatchRenderingMissing}
-                    onClick={handleBatchRenderMissingVideos}
-                    leftIcon={isBatchRenderingMissing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
-                  >
-                    {isBatchRenderingMissing ? 'Rendering...' : `Render Missing (${candidatesEligibleForBatchRender.length})`}
-                  </Button>
-                )}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-xs text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10"
-                  onClick={() => {
-                    setMultiTargetCandidate(null);
-                    setIsMultiTargetModalOpen(true);
-                  }}
-                  leftIcon={<Layers className="w-3.5 h-3.5" />}
-                >
-                  Multi-Target Export
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-xs"
-                  onClick={() => void loadIntelligenceData()}
-                  leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-                >
-                  Refresh
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  className="text-xs"
-                  onClick={() => {
-                    setIsGenerateMoreModal(true);
-                    setIsGenerateModalOpen(true);
-                  }}
-                  leftIcon={<Film className="w-3.5 h-3.5" />}
-                >
-                  Generate More Shorts
-                </Button>
-              </div>
-            </div>
-
-            {/* Scalability Filter Bar: Search, Aspect Ratio, Status & Sorting */}
-            <div className="p-3.5 rounded-xl border border-border bg-surface flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
-                {/* Search Input */}
-                <div className="relative flex-1 min-w-[180px] max-w-xs">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" />
-                  <input
-                    type="text"
-                    value={videoSearch}
-                    onChange={(e) => {
-                      setVideoSearch(e.target.value);
-                      setVideoPage(1);
-                    }}
-                    placeholder="Search videos by title..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-canvas border border-border text-text-primary placeholder:text-text-muted focus:outline-hidden focus:border-indigo-500"
-                  />
-                  {videoSearch && (
-                    <button
-                      onClick={() => setVideoSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Aspect Ratio Filter Pills */}
-                <div className="flex items-center gap-1 bg-surface-subtle p-1 rounded-lg border border-border text-xs">
-                  {(['all', '9:16', '1:1', '16:9'] as const).map((ratio) => (
-                    <button
-                      key={ratio}
-                      type="button"
-                      onClick={() => {
-                        setVideoAspectRatioFilter(ratio);
-                        setVideoPage(1);
-                      }}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
-                        videoAspectRatioFilter === ratio
-                          ? 'bg-surface text-text-primary shadow-2xs font-semibold'
-                          : 'text-text-muted hover:text-text-primary'
-                      }`}
-                    >
-                      {ratio === 'all' ? 'All Ratios' : ratio}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Source Origin Filter Pills */}
-                <div className="flex items-center gap-1 bg-surface-subtle p-1 rounded-lg border border-border text-xs">
-                  {([
-                    { id: 'all', label: 'All Sources' },
-                    { id: 'creative_studio', label: 'Studio Sequences' },
-                    { id: 'batch_shorts', label: 'Batch Shorts' },
-                  ] as const).map((src) => (
-                    <button
-                      key={src.id}
-                      type="button"
-                      onClick={() => {
-                        setVideoSourceFilter(src.id);
-                        setVideoPage(1);
-                      }}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
-                        videoSourceFilter === src.id
-                          ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-semibold'
-                          : 'text-text-muted hover:text-text-primary border border-transparent'
-                      }`}
-                    >
-                      {src.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Status Filter Pills */}
-                <div className="flex items-center gap-1 bg-surface-subtle p-1 rounded-lg border border-border text-xs">
-                  {(['all', 'completed', 'rendering', 'failed'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => {
-                        setVideoStatusFilter(st);
-                        setVideoPage(1);
-                      }}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize transition ${
-                        videoStatusFilter === st
-                          ? 'bg-surface text-text-primary shadow-2xs font-semibold'
-                          : 'text-text-muted hover:text-text-primary'
-                      }`}
-                    >
-                      {st === 'all' ? 'All Status' : st}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Sorting Dropdown */}
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-text-muted">Sort:</span>
-                <select
-                  value={videoSortBy}
-                  onChange={(e) => setVideoSortBy(e.target.value as any)}
-                  className="px-2.5 py-1 text-xs rounded-lg bg-canvas border border-border text-text-primary focus:outline-hidden"
-                >
-                  <option value="newest">Newest First</option>
-                  <option value="oldest">Oldest First</option>
-                  <option value="duration_desc">Duration (Longest)</option>
-                  <option value="duration_asc">Duration (Shortest)</option>
-                  <option value="title">Title (A-Z)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Bulk Selection Action Toolbar */}
-            {renderedVideos.length > 0 && (
-              <div className="p-3 rounded-xl border border-border bg-surface flex flex-wrap items-center justify-between gap-3 shadow-xs">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleSelectAllVideos}
-                    className="flex items-center gap-2 text-xs font-medium text-text-primary hover:text-white transition px-2.5 py-1 rounded bg-surface-subtle hover:bg-surface-hover border border-border"
-                  >
-                    {filteredAndSortedRenderedVideos.length > 0 &&
-                    filteredAndSortedRenderedVideos.every((v) => selectedVideoIds.has(v.id)) ? (
-                      <CheckSquare className="w-3.5 h-3.5 text-indigo-400" />
-                    ) : (
-                      <Square className="w-3.5 h-3.5 text-text-muted" />
-                    )}
-                    <span>
-                      {filteredAndSortedRenderedVideos.length > 0 &&
-                      filteredAndSortedRenderedVideos.every((v) => selectedVideoIds.has(v.id))
-                        ? 'Deselect All Filtered'
-                        : `Select All Filtered (${filteredAndSortedRenderedVideos.length})`}
-                    </span>
-                  </button>
-
-                  <span className="text-xs text-text-muted font-mono">
-                    {selectedVideoIds.size > 0 ? (
-                      <span className="text-indigo-400 font-semibold">
-                        {selectedVideoIds.size} of {renderedVideos.length} selected
-                      </span>
-                    ) : (
-                      <span>0 selected</span>
-                    )}
-                  </span>
-                </div>
-
-                {selectedVideoIds.size > 0 && (
                   <div className="flex flex-wrap items-center gap-2">
+                    {candidatesEligibleForBatchRender.length > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-xs text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/10"
+                        disabled={isBatchRenderingMissing}
+                        onClick={handleBatchRenderMissingVideos}
+                        leftIcon={isBatchRenderingMissing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
+                      >
+                        {isBatchRenderingMissing ? 'Rendering...' : `Render Missing (${candidatesEligibleForBatchRender.length})`}
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setIsBulkPublishModalOpen(true)}
-                      className="text-xs text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10"
-                      leftIcon={<Share2 className="w-3.5 h-3.5" />}
+                      className="text-xs text-indigo-700 dark:text-indigo-300 border-indigo-500/35 hover:bg-indigo-500/10"
+                      onClick={() => {
+                        setMultiTargetCandidate(null);
+                        setIsMultiTargetModalOpen(true);
+                      }}
+                      leftIcon={<Layers className="w-3.5 h-3.5" />}
                     >
-                      Share / Publish ({selectedVideoIds.size})
+                      Multi-Target Export
                     </Button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedVideoIds(new Set())}
-                      className="px-2.5 py-1 text-xs text-text-muted hover:text-text-primary rounded-lg hover:bg-surface-subtle transition"
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      onClick={() => void loadIntelligenceData()}
+                      leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
                     >
-                      Clear Selection
-                    </button>
+                      Refresh
+                    </Button>
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={isDownloadingZip}
-                      onClick={handleDownloadSelectedZip}
                       className="text-xs"
-                      leftIcon={
-                        isDownloadingZip ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5" />
-                        )
-                      }
+                      onClick={() => {
+                        setIsGenerateMoreModal(true);
+                        setIsGenerateModalOpen(true);
+                      }}
+                      leftIcon={<Film className="w-3.5 h-3.5" />}
                     >
-                      {isDownloadingZip
-                        ? 'Packaging ZIP...'
-                        : `Download Selected (ZIP ${selectedVideoIds.size})`}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={openBulkDeleteVideosModal}
-                      className="text-xs text-red-400 border-red-500/30 hover:bg-red-500/10"
-                      leftIcon={<Trash2 className="w-3.5 h-3.5" />}
-                    >
-                      Delete Selected ({selectedVideoIds.size})
+                      Generate More Shorts
                     </Button>
                   </div>
-                )}
-              </div>
-            )}
-
-            {/* Live Active Render & Batch Job Cards (shown immediately before exports finish) */}
-            {(() => {
-              const activeRenderJobs = videoJobs.filter(
-                (j) =>
-                  (j.status === 'running' || j.status === 'queued') &&
-                  (j.job_type === 'timeline_render' || j.job_type === 'style_batch_generate')
-              );
-              if (activeRenderJobs.length === 0) return null;
-              return (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 mb-5" data-testid="active-render-job-cards">
-                  {activeRenderJobs.map((job) => {
-                    const pct = Math.max(0, Math.min(100, Math.round(Number(job.progress_pct ?? 0))));
-                    const isBatch = job.job_type === 'style_batch_generate';
-                    const stageLabel = job.current_stage || (job.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
-                    return (
-                      <Card
-                        key={job.id}
-                        className="min-w-0 overflow-hidden rounded-xl border-indigo-500/40 bg-surface flex flex-col justify-between"
-                      >
-                        <div className="relative aspect-video bg-black/85 flex flex-col items-center justify-center gap-3 px-6 text-indigo-400">
-                          <Loader2 className="w-7 h-7 animate-spin" />
-                          <div className="w-full max-w-[240px] space-y-1.5">
-                            <div className="flex items-center justify-between text-xs font-mono text-white gap-2">
-                              <span className="truncate">{stageLabel}</span>
-                              <span className="font-semibold tabular-nums shrink-0">{pct}%</span>
-                            </div>
-                            <div className="w-full h-2.5 rounded-full bg-white/15 overflow-hidden">
-                              <div
-                                className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                        <div className="p-3.5 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-text-primary truncate">
-                              {isBatch ? 'Creative Style Batch' : 'Rendering Short Video'}
-                            </span>
-                            <Badge variant="info" className="font-mono text-[10px] shrink-0">
-                              {pct}%
-                            </Badge>
-                          </div>
-                          <p className="text-[11px] font-mono text-text-muted truncate">{job.id}</p>
-                        </div>
-                      </Card>
-                    );
-                  })}
                 </div>
-              );
-            })()}
 
-            {/* Video Cards Grid with Inline Playback */}
-            {filteredAndSortedRenderedVideos.length === 0 ? (
-              <EmptyState
-                icon={<Film className="w-10 h-10 text-text-muted" />}
-                title={renderedVideos.length === 0 ? 'No Rendered Short Videos Yet' : 'No Videos Match Filter'}
-                description={
-                  renderedVideos.length === 0
-                    ? "Use 'Generate Shorts' for ranked batch clips or open the 'Creative Studio' tab to compile and render a styled MP4 sequence."
-                    : 'Try resetting the search query, source, or status filters.'
-                }
-                actionText={renderedVideos.length === 0 ? 'Open Creative Studio' : 'Reset Filters'}
-                onAction={() => {
-                  if (renderedVideos.length === 0) {
-                    setActiveTab('creative_studio');
-                  } else {
+                {/* Filter Studio Bar (Linear / Frame.io single-row toolbar) */}
+                <FilterBar
+                  data-testid="rendered-videos-filter-bar"
+                  searchValue={videoSearch}
+                  onSearchChange={(val) => {
+                    setVideoSearch(val);
+                    setVideoPage(1);
+                  }}
+                  searchPlaceholder="Search videos by title"
+                  filterGroups={[
+                    {
+                      id: 'aspect',
+                      label: 'Aspect Ratio',
+                      value: videoAspectRatioFilter,
+                      onChange: (val) => {
+                        setVideoAspectRatioFilter(val as any);
+                        setVideoPage(1);
+                      },
+                      options: [
+                        { value: 'all', label: 'All Ratios' },
+                        { value: '9:16', label: '9:16' },
+                        { value: '1:1', label: '1:1' },
+                        { value: '16:9', label: '16:9' },
+                      ],
+                    },
+                    {
+                      id: 'source',
+                      label: 'Source',
+                      value: videoSourceFilter,
+                      onChange: (val) => {
+                        setVideoSourceFilter(val as any);
+                        setVideoPage(1);
+                      },
+                      options: [
+                        { value: 'all', label: 'All Sources' },
+                        { value: 'creative_studio', label: 'Studio Sequences' },
+                        { value: 'batch_shorts', label: 'Batch Shorts' },
+                      ],
+                    },
+                    {
+                      id: 'status',
+                      label: 'Status',
+                      value: videoStatusFilter,
+                      onChange: (val) => {
+                        setVideoStatusFilter(val as any);
+                        setVideoPage(1);
+                      },
+                      options: [
+                        { value: 'all', label: 'All Status' },
+                        { value: 'completed', label: 'Completed' },
+                        { value: 'rendering', label: 'Rendering' },
+                        { value: 'failed', label: 'Failed' },
+                      ],
+                    },
+                  ]}
+                  sort={{
+                    value: videoSortBy,
+                    onChange: (val) => setVideoSortBy(val as any),
+                    options: [
+                      { value: 'newest', label: 'Newest' },
+                      { value: 'oldest', label: 'Oldest' },
+                      { value: 'duration_desc', label: 'Longest' },
+                      { value: 'duration_asc', label: 'Shortest' },
+                      { value: 'title', label: 'Title A–Z' },
+                    ],
+                  }}
+                  resultCount={`${filteredAndSortedRenderedVideos.length} shown`}
+                  onResetAll={() => {
                     setVideoSearch('');
                     setVideoAspectRatioFilter('all');
-                    setVideoStatusFilter('all');
                     setVideoSourceFilter('all');
-                  }
-                }}
-              />
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                {paginatedRenderedVideos.map((video) => {
-                  const isCompleted = video.status === 'completed';
-                  const isRendering = video.status === 'rendering' || video.status === 'queued';
-                  const isFailed = video.status === 'failed';
-                  const isInlinePlaying = inlinePlayingVideoId === video.id;
+                    setVideoStatusFilter('all');
+                    setVideoPage(1);
+                  }}
+                />
 
+                {/* Bulk Selection Action Toolbar */}
+                {renderedVideos.length > 0 && (
+                  <div className="px-3.5 py-2.5 rounded-xl border border-border bg-surface flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllVideos}
+                        className="flex items-center gap-2 text-xs font-medium text-text-primary transition-colors px-2.5 py-1 rounded-lg bg-canvas-subtle hover:bg-surface-hover border border-border"
+                      >
+                        {filteredAndSortedRenderedVideos.length > 0 &&
+                        filteredAndSortedRenderedVideos.every((v) => selectedVideoIds.has(v.id)) ? (
+                          <CheckSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5 text-text-muted" />
+                        )}
+                        <span>
+                          {filteredAndSortedRenderedVideos.length > 0 &&
+                          filteredAndSortedRenderedVideos.every((v) => selectedVideoIds.has(v.id))
+                            ? 'Deselect All Filtered'
+                            : `Select All Filtered (${filteredAndSortedRenderedVideos.length})`}
+                        </span>
+                      </button>
+
+                      <span className="text-xs text-text-muted font-mono tabular-nums">
+                        {selectedVideoIds.size > 0 ? (
+                          <span className="text-indigo-700 dark:text-indigo-400 font-semibold">
+                            {selectedVideoIds.size} of {renderedVideos.length} selected
+                          </span>
+                        ) : (
+                          <span>0 selected</span>
+                        )}
+                      </span>
+                    </div>
+
+                    {selectedVideoIds.size > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setIsBulkPublishModalOpen(true)}
+                          className="text-xs text-indigo-700 dark:text-indigo-400 border-indigo-500/35 hover:bg-indigo-500/10"
+                          leftIcon={<Share2 className="w-3.5 h-3.5" />}
+                        >
+                          Share / Publish ({selectedVideoIds.size})
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVideoIds(new Set())}
+                          className="px-2.5 py-1 text-xs text-text-muted hover:text-text-primary rounded-lg hover:bg-surface-hover transition-colors"
+                        >
+                          Clear Selection
+                        </button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={isDownloadingZip}
+                          onClick={handleDownloadSelectedZip}
+                          className="text-xs"
+                          leftIcon={
+                            isDownloadingZip ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )
+                          }
+                        >
+                          {isDownloadingZip
+                            ? 'Packaging ZIP...'
+                            : `Download Selected (ZIP ${selectedVideoIds.size})`}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={openBulkDeleteVideosModal}
+                          className="text-xs text-red-700 dark:text-red-400 border-red-500/35 hover:bg-red-500/10"
+                          leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+                        >
+                          Delete Selected ({selectedVideoIds.size})
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Live Active Render & Batch Job Cards (shown immediately before exports finish) */}
+                {(() => {
+                  const activeRenderJobs = videoJobs.filter(
+                    (j) =>
+                      (j.status === 'running' || j.status === 'queued') &&
+                      (j.job_type === 'timeline_render' || j.job_type === 'style_batch_generate')
+                  );
+                  if (activeRenderJobs.length === 0) return null;
                   return (
-                    <Card
-                      key={video.id}
-                      className="min-w-0 overflow-hidden rounded-xl border-border bg-surface hover:border-border-focus transition-colors flex flex-col justify-between"
-                    >
-                      <div>
-                        {/* Video Thumbnail or Inline Player Container */}
-                        <div className="relative aspect-video bg-black overflow-hidden group">
-                          {isCompleted && isInlinePlaying ? (
-                            /* INLINE VIDEO PLAYER IN-PLACE (No scroll to top!) */
-                            <div className="relative w-full h-full">
-                              <video
-                                ref={(el) => {
-                                  inlineVideoRefs.current[video.id] = el;
-                                }}
-                                src={`${getExportVideoUrl(asset.project_id || projectId || 'default', video.id)}${exportPreviewBust[video.id] ? `?v=${exportPreviewBust[video.id]}` : ''}`}
-                                controls
-                                autoPlay
-                                playsInline
-                                preload="none"
-                                className="w-full h-full object-contain"
-                                onEnded={() => setInlinePlayingVideoId(null)}
-                              />
-                              <div className="absolute top-2 right-2 flex items-center gap-1.5 z-20">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    const el = inlineVideoRefs.current[video.id];
-                                    if (el) {
-                                      if (el.requestFullscreen) {
-                                        void el.requestFullscreen();
-                                      } else if ((el as any).webkitRequestFullscreen) {
-                                        (el as any).webkitRequestFullscreen();
-                                      }
-                                    }
-                                  }}
-                                  className="p-1.5 rounded-md bg-black/80 hover:bg-black text-white text-[10px] border border-white/20 transition"
-                                  title="Enter Fullscreen"
-                                >
-                                  <Maximize2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setInlinePlayingVideoId(null);
-                                  }}
-                                  className="p-1.5 rounded-md bg-black/80 hover:bg-black text-white text-[10px] border border-white/20 transition"
-                                  title="Close Inline Playback"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" data-testid="active-render-job-cards">
+                      {activeRenderJobs.map((job) => {
+                        const pct = Math.max(0, Math.min(100, Math.round(Number(job.progress_pct ?? 0))));
+                        const isBatch = job.job_type === 'style_batch_generate';
+                        const stageLabel = job.current_stage || (job.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
+                        return (
+                          <Card
+                            key={job.id}
+                            className="min-w-0 overflow-hidden rounded-2xl border border-indigo-500/45 bg-surface flex flex-col justify-between"
+                          >
+                            <div className="relative aspect-video bg-black/90 flex flex-col items-center justify-center gap-3 px-6 text-indigo-400">
+                              <Loader2 className="w-7 h-7 animate-spin" />
+                              <div className="w-full max-w-[240px] space-y-1.5">
+                                <div className="flex items-center justify-between text-xs font-mono text-white gap-2">
+                                  <span className="truncate">{stageLabel}</span>
+                                  <span className="font-semibold tabular-nums shrink-0">{pct}%</span>
+                                </div>
+                                <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                                  <div
+                                    className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
                               </div>
                             </div>
-                          ) : (
-                            /* THUMBNAIL WITH PLAY BUTTON OVERLAY */
-                            <div
-                              className="relative w-full h-full cursor-pointer"
-                              onClick={() => {
-                                if (isCompleted) {
-                                  setInlinePlayingVideoId(video.id);
-                                }
-                              }}
-                            >
-                              <img
-                                src={getGlobalThumbnailUrl(asset.id)}
-                                alt=""
-                                loading="lazy"
-                                className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition duration-200"
-                                onError={(e) => {
-                                  (e.target as HTMLElement).style.display = 'none';
-                                }}
-                              />
+                            <div className="p-3.5 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-text-primary truncate">
+                                  {isBatch ? 'Creative Style Batch' : 'Rendering Short Video'}
+                                </span>
+                                <Badge variant="info" className="font-mono tabular-nums text-[10px] shrink-0">
+                                  {pct}%
+                                </Badge>
+                              </div>
+                              <p className="text-[11px] font-mono text-text-muted truncate">{job.id}</p>
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
-                              {isCompleted ? (
-                                <div className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/50 transition">
-                                  <div className="w-10 h-10 rounded-full bg-white/20 backdrop-blur-xs flex items-center justify-center border border-white/30 text-white group-hover:scale-110 transition shadow-lg">
-                                    <Play className="w-5 h-5 fill-current ml-0.5" />
+                {/* Video Cards Grid with Inline Playback */}
+                {filteredAndSortedRenderedVideos.length === 0 ? (
+                  <EmptyState
+                    icon={<Film className="w-10 h-10 text-text-muted" />}
+                    title={renderedVideos.length === 0 ? 'No Rendered Short Videos Yet' : 'No Videos Match Filter'}
+                    description={
+                      renderedVideos.length === 0
+                        ? "Use 'Generate Shorts' for ranked batch clips or open the 'Creative Studio' tab to compile and render a styled MP4 sequence."
+                        : 'Try resetting the search query, source, or status filters.'
+                    }
+                    actionText={renderedVideos.length === 0 ? 'Open Creative Studio' : 'Reset Filters'}
+                    onAction={() => {
+                      if (renderedVideos.length === 0) {
+                        setActiveTab('creative_studio');
+                      } else {
+                        setVideoSearch('');
+                        setVideoAspectRatioFilter('all');
+                        setVideoStatusFilter('all');
+                        setVideoSourceFilter('all');
+                      }
+                    }}
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                    {paginatedRenderedVideos.map((video) => {
+                      const isCompleted = video.status === 'completed';
+                      const isRendering = video.status === 'rendering' || video.status === 'queued';
+                      const isFailed = video.status === 'failed';
+                      const isInlinePlaying = inlinePlayingVideoId === video.id;
+
+                      return (
+                        <Card
+                          key={video.id}
+                          className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-focus transition-colors flex flex-col justify-between"
+                        >
+                          <div>
+                            {/* Video Thumbnail or Inline Player Container */}
+                            <div className="relative aspect-video bg-black overflow-hidden group">
+                              {isCompleted && isInlinePlaying ? (
+                                /* INLINE VIDEO PLAYER IN-PLACE (No scroll to top!) */
+                                <div className="relative w-full h-full">
+                                  <video
+                                    ref={(el) => {
+                                      inlineVideoRefs.current[video.id] = el;
+                                    }}
+                                    src={`${getExportVideoUrl(asset.project_id || projectId || 'default', video.id)}${exportPreviewBust[video.id] ? `?v=${exportPreviewBust[video.id]}` : ''}`}
+                                    controls
+                                    autoPlay
+                                    playsInline
+                                    preload="none"
+                                    className="w-full h-full object-contain"
+                                    onEnded={() => setInlinePlayingVideoId(null)}
+                                  />
+                                  <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-20">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        const el = inlineVideoRefs.current[video.id];
+                                        if (el) {
+                                          if (el.requestFullscreen) {
+                                            void el.requestFullscreen();
+                                          } else if ((el as any).webkitRequestFullscreen) {
+                                            (el as any).webkitRequestFullscreen();
+                                          }
+                                        }
+                                      }}
+                                      className="p-1.5 rounded-lg bg-black/80 hover:bg-black text-white text-[10px] border border-white/20 transition-colors"
+                                      title="Enter Fullscreen"
+                                    >
+                                      <Maximize2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setInlinePlayingVideoId(null);
+                                      }}
+                                      className="p-1.5 rounded-lg bg-black/80 hover:bg-black text-white text-[10px] border border-white/20 transition-colors"
+                                      title="Close Inline Playback"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
                                   </div>
                                 </div>
-                              ) : isRendering ? (
-                                (() => {
-                                  const videoJobId = (video as unknown as { job_id?: string }).job_id;
-                                  const matchedJob = videoJobs.find(
-                                    (j) =>
-                                      (videoJobId && j.id === videoJobId) ||
-                                      ((j.result_metadata as Record<string, unknown> | undefined)?.export_id === video.id)
-                                  );
-                                  const pct = Math.max(
-                                    0,
-                                    Math.min(100, Math.round(Number(matchedJob?.progress_pct ?? (video.status === 'rendering' ? 10 : 0))))
-                                  );
-                                  const stageLabel =
-                                    matchedJob?.current_stage ||
-                                    (video.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
-                                  return (
-                                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/75 text-indigo-400 gap-2.5 px-5">
-                                      <Loader2 className="w-6 h-6 animate-spin" />
-                                      <div className="w-full max-w-[200px] space-y-1.5">
-                                        <div className="flex items-center justify-between text-[11px] font-mono text-white">
-                                          <span className="truncate">{stageLabel}</span>
-                                          <span className="font-semibold tabular-nums shrink-0 ml-2">{pct}%</span>
-                                        </div>
-                                        <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
-                                          <div
-                                            className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
-                                            style={{ width: `${pct}%` }}
-                                          />
-                                        </div>
+                              ) : (
+                                /* THUMBNAIL WITH PLAY BUTTON OVERLAY */
+                                <div
+                                  className="relative w-full h-full cursor-pointer"
+                                  onClick={() => {
+                                    if (isCompleted) {
+                                      setInlinePlayingVideoId(video.id);
+                                    }
+                                  }}
+                                >
+                                  <img
+                                    src={getGlobalThumbnailUrl(asset.id)}
+                                    alt=""
+                                    loading="lazy"
+                                    className="w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-opacity duration-200"
+                                    onError={(e) => {
+                                      (e.target as HTMLElement).style.display = 'none';
+                                    }}
+                                  />
+
+                                  {isCompleted ? (
+                                    <div className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/45 transition-colors">
+                                      <div className="w-10 h-10 rounded-full bg-black/60 group-hover:bg-indigo-600/90 flex items-center justify-center border border-white/25 text-white transition-colors">
+                                        <Play className="w-4 h-4 fill-current ml-0.5" />
                                       </div>
                                     </div>
-                                  );
-                                })()
-                              ) : (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-red-400 gap-1.5 p-3 text-center">
-                                  <AlertCircle className="w-5 h-5 text-red-400" />
-                                  <span className="text-[11px] font-semibold text-red-300">Rendering Failed</span>
-                                  <span className="text-[10px] text-text-muted line-clamp-2">
-                                    {video.error_message || 'Video export could not be finalized'}
-                                  </span>
+                                  ) : isRendering ? (
+                                    (() => {
+                                      const videoJobId = (video as unknown as { job_id?: string }).job_id;
+                                      const matchedJob = videoJobs.find(
+                                        (j) =>
+                                          (videoJobId && j.id === videoJobId) ||
+                                          ((j.result_metadata as Record<string, unknown> | undefined)?.export_id === video.id)
+                                      );
+                                      const pct = Math.max(
+                                        0,
+                                        Math.min(100, Math.round(Number(matchedJob?.progress_pct ?? (video.status === 'rendering' ? 10 : 0))))
+                                      );
+                                      const stageLabel =
+                                        matchedJob?.current_stage ||
+                                        (video.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
+                                      return (
+                                        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-indigo-400 gap-2.5 px-5">
+                                          <Loader2 className="w-6 h-6 animate-spin" />
+                                          <div className="w-full max-w-[200px] space-y-1.5">
+                                            <div className="flex items-center justify-between text-[11px] font-mono text-white">
+                                              <span className="truncate">{stageLabel}</span>
+                                              <span className="font-semibold tabular-nums shrink-0 ml-2">{pct}%</span>
+                                            </div>
+                                            <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                                              <div
+                                                className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
+                                                style={{ width: `${pct}%` }}
+                                              />
+                                            </div>
+                                          </div>
+                                        </div>
+                                      );
+                                    })()
+                                  ) : (
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/75 text-red-400 gap-1.5 p-3 text-center">
+                                      <AlertCircle className="w-5 h-5 text-red-400" />
+                                      <span className="text-[11px] font-semibold text-red-300">Rendering Failed</span>
+                                      <span className="text-[10px] text-white/75 line-clamp-2">
+                                        {video.error_message || 'Video export could not be finalized'}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {/* Selection Checkbox */}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleSelectVideo(video.id);
+                                    }}
+                                    className={`absolute top-2.5 left-2.5 z-20 p-1 rounded-md transition-colors ${
+                                      selectedVideoIds.has(video.id)
+                                        ? 'bg-indigo-600 text-white'
+                                        : 'bg-black/70 text-white/80 hover:text-white border border-white/20'
+                                    }`}
+                                    title={selectedVideoIds.has(video.id) ? 'Deselect video' : 'Select video'}
+                                  >
+                                    {selectedVideoIds.has(video.id) ? (
+                                      <CheckSquare className="w-3.5 h-3.5 text-white" />
+                                    ) : (
+                                      <Square className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+
+                                  <div className="absolute top-2.5 left-10 px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-mono tabular-nums text-white border border-white/10">
+                                    {video.target_aspect_ratio}
+                                  </div>
+
+                                  <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/80 font-mono tabular-nums text-[10px] text-white border border-white/10">
+                                    {formatSeconds(video.duration_seconds)}
+                                  </div>
                                 </div>
                               )}
-
-                              {/* Selection Checkbox */}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleSelectVideo(video.id);
-                                }}
-                                className={`absolute top-2 left-2 z-20 p-1 rounded-md transition ${
-                                  selectedVideoIds.has(video.id)
-                                    ? 'bg-indigo-600 text-white'
-                                    : 'bg-black/70 text-slate-300 hover:text-white border border-white/20'
-                                }`}
-                                title={selectedVideoIds.has(video.id) ? 'Deselect video' : 'Select video'}
-                              >
-                                {selectedVideoIds.has(video.id) ? (
-                                  <CheckSquare className="w-3.5 h-3.5 text-white" />
-                                ) : (
-                                  <Square className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-
-                              <div className="absolute top-2 left-9 px-2 py-0.5 rounded-full bg-black/80 text-[10px] font-mono text-text-primary border border-white/10">
-                                {video.target_aspect_ratio}
-                              </div>
-
-                              <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/80 font-mono text-[10px] text-white">
-                                {formatSeconds(video.duration_seconds)}
-                              </div>
                             </div>
-                          )}
-                        </div>
 
-                        {/* Video Metadata */}
-                        <div className="p-4 space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <h3 className="text-xs font-bold text-text-primary line-clamp-1" title={video.title}>
-                                {video.title || video.output_filename}
-                              </h3>
-                              <div className="flex flex-wrap items-center gap-1">
-                                <span
-                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono border ${
-                                    !video.candidate_id && video.timeline_id
-                                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
-                                      : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                                  }`}
+                            {/* Video Metadata */}
+                            <div className="p-4 space-y-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <h3 className="text-xs font-semibold text-text-primary line-clamp-1" title={video.title}>
+                                    {video.title || video.output_filename}
+                                  </h3>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono border ${
+                                        !video.candidate_id && video.timeline_id
+                                          ? 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                                          : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                      }`}
+                                    >
+                                      {!video.candidate_id && video.timeline_id ? 'Studio Sequence' : 'Batch Short'}
+                                    </span>
+                                    {video.audio_config?.music_title && (
+                                      <span
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 max-w-[160px] truncate"
+                                        title={video.audio_config.music_title}
+                                      >
+                                        <Music className="w-2.5 h-2.5 shrink-0" />
+                                        <span className="truncate">{video.audio_config.music_title}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <Badge
+                                  variant={
+                                    isCompleted
+                                      ? 'success'
+                                      : isRendering
+                                      ? 'purple'
+                                      : 'danger'
+                                  }
+                                  className="text-[10px] shrink-0 font-mono"
                                 >
-                                  {!video.candidate_id && video.timeline_id ? 'Studio Sequence' : 'Batch Short'}
-                                </span>
-                                {video.audio_config?.music_title && (
-                                  <span
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 max-w-[140px] truncate"
-                                    title={video.audio_config.music_title}
-                                  >
-                                    <Music className="w-2.5 h-2.5 shrink-0" />
-                                    <span className="truncate">{video.audio_config.music_title}</span>
+                                  {video.status}
+                                </Badge>
+                              </div>
+
+                              {/* 2x2 Hairline Technical Spec Grid */}
+                              <div className="grid grid-cols-2 gap-x-3 gap-y-2 p-2.5 rounded-xl bg-canvas-subtle border border-border text-[11px] font-mono tabular-nums">
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-sans text-text-muted block">Dimensions</span>
+                                  <span className="text-text-primary truncate block">
+                                    {video.target_width}x{video.target_height}
                                   </span>
-                                )}
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-sans text-text-muted block">Size</span>
+                                  <span className="text-text-primary truncate block">
+                                    {formatBytes(video.file_size_bytes)}
+                                  </span>
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-sans text-text-muted block">Codec</span>
+                                  <span className="text-text-secondary truncate block">
+                                    {video.video_codec} / {video.audio_codec}
+                                  </span>
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-sans text-text-muted block">Verified</span>
+                                  <span
+                                    className={
+                                      video.validation_status === 'valid'
+                                        ? 'text-emerald-700 dark:text-emerald-400 font-medium block'
+                                        : 'text-amber-700 dark:text-amber-400 font-medium block'
+                                    }
+                                  >
+                                    {video.validation_status}
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                            <Badge
-                              variant={
-                                isCompleted
-                                  ? 'success'
-                                  : isRendering
-                                  ? 'purple'
-                                  : 'danger'
-                              }
-                              className="text-[10px] shrink-0 font-mono"
-                            >
-                              {video.status}
-                            </Badge>
                           </div>
 
-                          <div className="text-[11px] text-text-muted font-mono space-y-0.5">
-                            <div className="flex justify-between">
-                              <span>Dimensions:</span>
-                              <span className="text-text-secondary">
-                                {video.target_width}x{video.target_height}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Size:</span>
-                              <span className="text-text-secondary">
-                                {formatBytes(video.file_size_bytes)}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Codec:</span>
-                              <span className="text-text-secondary">
-                                {video.video_codec} / {video.audio_codec}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span>Verified:</span>
-                              <span className={video.validation_status === 'valid' ? 'text-emerald-400' : 'text-amber-400'}>
-                                {video.validation_status}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                          {/* 2-Tier Uncluttered Video Actions */}
+                          <div className="p-3 bg-canvas-subtle border-t border-border space-y-2">
+                            <div className="flex items-center gap-2">
+                              {isCompleted && (
+                                <>
+                                  <Button
+                                    variant={isInlinePlaying ? 'secondary' : 'outline'}
+                                    size="sm"
+                                    className="flex-1 text-xs"
+                                    onClick={() => {
+                                      setInlinePlayingVideoId(isInlinePlaying ? null : video.id);
+                                    }}
+                                    leftIcon={
+                                      isInlinePlaying ? (
+                                        <Pause className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                                      ) : (
+                                        <Play className="w-3.5 h-3.5 fill-current text-indigo-600 dark:text-indigo-400" />
+                                      )
+                                    }
+                                  >
+                                    {isInlinePlaying ? 'Pause' : 'Play'}
+                                  </Button>
 
-                      {/* Video Actions: Play Inline, Expand, Download, Retry, Delete */}
-                      <div className="p-3 bg-surface-subtle border-t border-border flex items-center justify-between gap-2">
-                        {isCompleted && (
-                          <>
-                            <Button
-                              variant={isInlinePlaying ? 'secondary' : 'outline'}
-                              size="sm"
-                              className="flex-1 text-xs"
-                              onClick={() => {
-                                setInlinePlayingVideoId(isInlinePlaying ? null : video.id);
-                              }}
-                              leftIcon={
-                                isInlinePlaying ? (
-                                  <Pause className="w-3.5 h-3.5 text-indigo-400" />
-                                ) : (
-                                  <Play className="w-3.5 h-3.5 fill-current text-indigo-400" />
-                                )
-                              }
-                            >
-                              {isInlinePlaying ? 'Pause' : 'Play'}
-                            </Button>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="text-xs text-emerald-700 dark:text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/10 px-2.5 shrink-0"
+                                    onClick={() => setSwappingExport(video)}
+                                    title="Instant Swap Song (-c:v copy remux)"
+                                    aria-label="Swap Song"
+                                    leftIcon={<Music className="w-3.5 h-3.5" />}
+                                  >
+                                    Swap Song
+                                  </Button>
+                                </>
+                              )}
 
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-xs text-text-muted hover:text-text-primary px-2"
-                              onClick={() => setActivePreviewVideo(video)}
-                              title="Expand Modal Preview"
-                              aria-label="Expand Modal Preview"
-                            >
-                              <Maximize2 className="w-3.5 h-3.5" />
-                            </Button>
+                              {isFailed && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  className="flex-1 text-xs"
+                                  onClick={() => handleRetryRender(video)}
+                                  leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
+                                >
+                                  Retry Render
+                                </Button>
+                              )}
 
-                            <a
-                              href={getExportDownloadUrl(asset.project_id || projectId || 'default', video.id)}
-                              download={video.output_filename}
-                              className="inline-flex items-center justify-center p-2 rounded-lg bg-surface border border-border hover:bg-surface-hover text-text-muted hover:text-text-primary transition"
-                              title="Download MP4"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </a>
-
-                            {socialPublishingEnabled && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="text-xs text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10 px-2"
-                                onClick={() => setActivePublishVideo(video)}
-                                title="Publish to Social Platforms (YouTube, Instagram, Facebook)"
-                                leftIcon={<Share2 className="w-3.5 h-3.5" />}
-                              >
-                                Publish
-                              </Button>
-                            )}
-
-                            {video.timeline_id && (
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="text-xs text-indigo-300 hover:text-indigo-200 px-2"
-                                onClick={() => setActiveTab('timeline')}
-                                title="Edit sequence in Timeline Editor"
-                                aria-label="Edit sequence in Timeline Editor"
+                                className="text-xs text-text-muted hover:text-red-600 dark:hover:text-red-400 px-2 shrink-0"
+                                onClick={() => handleDeleteRenderedVideo(video.id)}
+                                title="Delete MP4 File (Keeps script and source video safe)"
                               >
-                                <Layers className="w-3.5 h-3.5" />
+                                Delete
                               </Button>
+                            </div>
+
+                            {isCompleted && (
+                              <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-border/60">
+                                <div className="flex items-center gap-1">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2 text-text-muted hover:text-text-primary"
+                                    onClick={() => setActivePreviewVideo(video)}
+                                    title="Expand Modal Preview"
+                                    aria-label="Expand Modal Preview"
+                                  >
+                                    <Maximize2 className="w-3.5 h-3.5" />
+                                  </Button>
+
+                                  <a
+                                    href={getExportDownloadUrl(asset.project_id || projectId || 'default', video.id)}
+                                    download={video.output_filename}
+                                    className="inline-flex items-center justify-center h-7 px-2 rounded-lg bg-surface border border-border hover:bg-surface-hover text-text-secondary hover:text-text-primary transition-colors text-[11px] gap-1"
+                                    title="Download MP4"
+                                    aria-label="Download MP4"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span className="hidden sm:inline">MP4</span>
+                                  </a>
+
+                                  {video.timeline_id && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-7 px-2 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10"
+                                      onClick={() => setActiveTab('timeline')}
+                                      title="Edit sequence in Timeline Editor"
+                                      aria-label="Edit sequence in Timeline Editor"
+                                    >
+                                      <Layers className="w-3.5 h-3.5" />
+                                    </Button>
+                                  )}
+
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2 text-text-muted hover:text-text-primary"
+                                    onClick={() => setInspectingExport(video)}
+                                    title="Inspect Stream Topology & Quality Gates"
+                                    aria-label="Inspect Stream Topology & Quality Gates"
+                                  >
+                                    <Info className="w-3.5 h-3.5" />
+                                  </Button>
+                                </div>
+
+                                {socialPublishingEnabled && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-[11px] text-indigo-700 dark:text-indigo-300 border-indigo-500/35 hover:bg-indigo-500/10 px-2.5"
+                                    onClick={() => setActivePublishVideo(video)}
+                                    title="Publish to Social Platforms (YouTube, Instagram, Facebook)"
+                                    leftIcon={<Share2 className="w-3 h-3" />}
+                                  >
+                                    Publish
+                                  </Button>
+                                )}
+                              </div>
                             )}
+                          </div>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                )}
 
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="text-xs text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/10 px-2"
-                              onClick={() => setSwappingExport(video)}
-                              title="Instant Swap Song (-c:v copy remux)"
-                              aria-label="Swap Song"
-                              leftIcon={<Music className="w-3.5 h-3.5" />}
-                            >
-                              Swap Song
-                            </Button>
-
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-xs text-text-muted hover:text-text-primary px-2"
-                              onClick={() => setInspectingExport(video)}
-                              title="Inspect Stream Topology & Quality Gates"
-                              aria-label="Inspect Stream Topology & Quality Gates"
-                            >
-                              <Info className="w-3.5 h-3.5" />
-                            </Button>
-                          </>
-                        )}
-
-                        {isFailed && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            className="flex-1 text-xs"
-                            onClick={() => handleRetryRender(video)}
-                            leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
-                          >
-                            Retry Render
-                          </Button>
-                        )}
-
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-xs text-text-muted hover:text-red-400 px-2"
-                          onClick={() => handleDeleteRenderedVideo(video.id)}
-                          title="Delete MP4 File (Keeps script and source video safe)"
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Pagination Controls for Large Libraries */}
-            {totalVideoPages > 1 && (
-              <div className="p-3 border-t border-border flex items-center justify-between text-xs text-text-muted">
-                <span>
-                  Showing page {videoPage} of {totalVideoPages} ({filteredAndSortedRenderedVideos.length} videos)
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={videoPage <= 1}
-                    onClick={() => setVideoPage((p) => Math.max(1, p - 1))}
-                    leftIcon={<ChevronLeft className="w-3.5 h-3.5" />}
-                  >
-                    Previous
-                  </Button>
-                  <span className="px-3 py-1 font-mono font-medium text-text-primary bg-surface-subtle border border-border rounded-lg">
-                    {videoPage} / {totalVideoPages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={videoPage >= totalVideoPages}
-                    onClick={() => setVideoPage((p) => Math.min(totalVideoPages, p + 1))}
-                    rightIcon={<ChevronRight className="w-3.5 h-3.5" />}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </div>
-            )}
+                {/* Pagination Controls for Large Libraries */}
+                {totalVideoPages > 1 && (
+                  <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3 text-xs text-text-muted">
+                    <span className="tabular-nums">
+                      Showing page {videoPage} of {totalVideoPages} ({filteredAndSortedRenderedVideos.length} videos)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={videoPage <= 1}
+                        onClick={() => setVideoPage((p) => Math.max(1, p - 1))}
+                        leftIcon={<ChevronLeft className="w-3.5 h-3.5" />}
+                      >
+                        Previous
+                      </Button>
+                      <span className="px-3 py-1 font-mono tabular-nums font-medium text-text-primary bg-canvas-subtle border border-border rounded-lg">
+                        {videoPage} / {totalVideoPages}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={videoPage >= totalVideoPages}
+                        onClick={() => setVideoPage((p) => Math.min(totalVideoPages, p + 1))}
+                        rightIcon={<ChevronRight className="w-3.5 h-3.5" />}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3997,60 +4112,60 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       {/* Bulk Delete Videos Modal */}
       {isBulkDeleteVideoModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl border border-red-800/50 bg-slate-900 p-6 space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg rounded-2xl border border-red-500/40 bg-surface p-6 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-full bg-red-950 text-red-400 border border-red-800/40 shrink-0">
+              <div className="p-2.5 rounded-full bg-red-500/15 text-red-500 dark:text-red-400 border border-red-500/30 shrink-0">
                 <AlertTriangle className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">
+                <h3 className="text-base font-bold text-text-primary">
                   Delete {selectedVideoIds.size} Rendered Video{selectedVideoIds.size > 1 ? 's' : ''}?
                 </h3>
-                <p className="text-xs text-slate-400 mt-1">
+                <p className="text-xs text-text-muted mt-1">
                   This permanently removes the generated MP4 video files from disk.
                 </p>
               </div>
             </div>
 
             {isPreviewingExports ? (
-              <div className="p-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+              <div className="p-6 text-center text-xs text-text-muted flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-500 dark:text-indigo-400" />
                 <span>Auditing active rendering, publishing, and disk dependencies...</span>
               </div>
             ) : exportDeletionPreview ? (
               <div className="space-y-3">
                 {/* Metrics */}
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Eligible to Delete</span>
-                    <span className="text-base font-bold text-red-400">
+                  <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border">
+                    <span className="text-[10px] text-text-muted block">Eligible to Delete</span>
+                    <span className="text-base font-bold text-red-500 dark:text-red-400">
                       {exportDeletionPreview.eligible_count}
                     </span>
-                    <span className="text-[10px] text-slate-500 block">Video files</span>
+                    <span className="text-[10px] text-text-muted block">Video files</span>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Active / Skipped</span>
-                    <span className="text-base font-bold text-amber-400">
+                  <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border">
+                    <span className="text-[10px] text-text-muted block">Active / Skipped</span>
+                    <span className="text-base font-bold text-amber-600 dark:text-amber-400">
                       {exportDeletionPreview.active_skipped.length}
                     </span>
-                    <span className="text-[10px] text-slate-500 block">Rendering/publishing</span>
+                    <span className="text-[10px] text-text-muted block">Rendering/publishing</span>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Storage Reclaimed</span>
-                    <span className="text-base font-bold text-emerald-400">
+                  <div className="p-2.5 rounded-xl bg-canvas-subtle border border-border">
+                    <span className="text-[10px] text-text-muted block">Storage Reclaimed</span>
+                    <span className="text-base font-bold text-emerald-600 dark:text-emerald-400">
                       {(exportDeletionPreview.total_bytes_to_reclaim / (1024 * 1024)).toFixed(1)} MB
                     </span>
-                    <span className="text-[10px] text-emerald-500 block">Disk space</span>
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-500 block">Disk space</span>
                   </div>
                 </div>
 
                 {/* Skipped Notice */}
                 {exportDeletionPreview.active_skipped.length > 0 && (
-                  <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-800/40 text-xs text-amber-200 space-y-1">
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 space-y-1">
                     <span className="font-semibold text-[11px] block">
                       Protected Active Operations:
                     </span>
-                    <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-300/90">
+                    <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300/90">
                       {exportDeletionPreview.active_skipped.map((s) => (
                         <li key={s.id}>
                           <strong>{s.title}</strong>: {s.reason}
@@ -4062,34 +4177,34 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
                 {/* Remote Publishing Preservation Guarantee */}
                 {exportDeletionPreview.published_count > 0 && (
-                  <div className="p-3 rounded-xl bg-indigo-950/30 border border-indigo-800/40 text-xs text-indigo-200 space-y-1">
-                    <div className="flex items-center gap-1.5 font-semibold text-indigo-300 text-[11px]">
-                      <ShieldCheck className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-xs text-indigo-800 dark:text-indigo-200 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300 text-[11px]">
+                      <ShieldCheck className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" />
                       <span>Remote Social Publications Unaffected ({exportDeletionPreview.published_count})</span>
                     </div>
-                    <p className="text-[11px] text-indigo-300/90">
+                    <p className="text-[11px] text-indigo-700 dark:text-indigo-300/90">
                       Deleting local output video files will <strong>NOT</strong> delete or alter any published videos on YouTube, Instagram, or Facebook. Local publication records and audit history are safely preserved.
                     </p>
                   </div>
                 )}
 
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1 text-xs text-slate-300">
-                  <div className="flex items-center gap-1.5 text-emerald-400 text-[11px] font-semibold">
+                <div className="p-3 rounded-xl bg-canvas-subtle border border-border space-y-1 text-xs text-text-secondary">
+                  <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold">
                     <ShieldCheck className="w-4 h-4 shrink-0" />
                     <span>Safe Deletion Guarantee</span>
                   </div>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-text-muted">
                     Original source videos, scripts, timeline edits, and project configuration remain 100% intact.
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5 text-xs text-slate-300">
-                <div className="flex items-center gap-2 text-emerald-400 text-[11px] font-semibold">
+              <div className="p-3.5 rounded-xl bg-canvas-subtle border border-border space-y-1.5 text-xs text-text-secondary">
+                <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold">
                   <ShieldCheck className="w-4 h-4 shrink-0" />
                   <span>Safe Deletion Guarantee</span>
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-text-muted">
                   Your original source video, highlight candidate scripts, timeline edits, and project configuration will remain 100% safe and intact.
                 </p>
               </div>
@@ -4103,7 +4218,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   setExportDeletionPreview(null);
                 }}
                 disabled={isBulkDeletingVideos}
-                className="px-4 py-2 text-xs rounded-lg border border-border bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+                className="px-4 py-2 text-xs rounded-lg border border-border bg-surface hover:bg-surface-hover text-text-primary transition"
               >
                 Cancel
               </button>

@@ -12,13 +12,10 @@ import {
   HardDrive,
   Info,
   Layers,
-  LayoutGrid,
-  List,
   Loader2,
   Music,
   Play,
   RefreshCw,
-  Search,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -34,6 +31,8 @@ import {
   formatCompactDuration,
 } from '../../utils/formatters';
 import { Card } from '../../components/ui/Card';
+import { FilterBar } from '../../components/ui/FilterBar';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { EmptyState, Skeleton } from '../../components/ui/States';
 import {
   deleteMediaAssetGlobal,
@@ -679,61 +678,70 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
       <div className="rounded-2xl bg-surface border border-border p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-surface-hover border border-border text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-canvas-subtle border border-border text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4" />
             </div>
             <h1 className="text-xl font-semibold text-text-primary tracking-tight">
               Short Video Generator
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-              33 Styles &amp; Batch AI Ready
-            </span>
+            <Tooltip content="33 Creative Styles & batch AI rendering ready" side="bottom">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 cursor-default">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                33 Styles
+              </span>
+            </Tooltip>
           </div>
-          <p className="text-xs text-text-secondary max-w-2xl">
-            Central video library. Discover, inspect, organize, and manage source videos with verified technical metadata and playback seeking.
-          </p>
+          <p className="text-xs text-text-muted">Central video library</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-canvas-subtle border border-border text-xs">
-            <div className="flex items-center gap-1.5">
-              <Film className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="font-mono tabular-nums font-semibold text-text-primary">{totalCount}</span>
-              <span className="text-text-muted">clips</span>
-            </div>
+            <Tooltip content="Total source videos in library" side="bottom">
+              <div className="flex items-center gap-1.5 cursor-default">
+                <Film className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span className="font-mono tabular-nums font-semibold text-text-primary">{totalCount}</span>
+              </div>
+            </Tooltip>
             <span className="w-px h-3.5 bg-border" />
-            <div className="flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.analyzedCount}</span>
-              <span className="text-text-muted">analyzed</span>
-            </div>
+            <Tooltip content="Videos fully analyzed with Whisper & scene cuts" side="bottom">
+              <div className="flex items-center gap-1.5 cursor-default">
+                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.analyzedCount}</span>
+              </div>
+            </Tooltip>
             <span className="w-px h-3.5 bg-border" />
-            <div className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-              <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.totalDurLabel}</span>
-            </div>
+            <Tooltip content="Total footage duration" side="bottom">
+              <div className="flex items-center gap-1.5 cursor-default">
+                <Clock className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                <span className="font-mono tabular-nums font-semibold text-text-primary">{libraryMetrics.totalDurLabel}</span>
+              </div>
+            </Tooltip>
           </div>
 
           {onOpenMultiVideoStudio && selectedAssetIds.length > 0 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => onOpenMultiVideoStudio(selectedAssetIds)}
-              leftIcon={<Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
-            >
-              Combine Selected ({selectedAssetIds.length})
-            </Button>
+            <Tooltip content="Open selected videos together in Multi-Video Studio" side="bottom">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onOpenMultiVideoStudio(selectedAssetIds)}
+                leftIcon={<Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
+              >
+                Combine ({selectedAssetIds.length})
+              </Button>
+            </Tooltip>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadVideos}
-            isLoading={loading}
-            leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-          >
-            Refresh
-          </Button>
+          <Tooltip content="Refresh video library" side="bottom">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={loadVideos}
+              isLoading={loading}
+              aria-label="Refresh"
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+            >
+              Refresh
+            </Button>
+          </Tooltip>
           <Button
             variant="primary"
             size="sm"
@@ -741,7 +749,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             onClick={() => fileInputRef.current?.click()}
             leftIcon={<Upload className="w-3.5 h-3.5" />}
           >
-            {uploading ? 'Uploading...' : 'Upload New Video'}
+            {uploading ? 'Uploading...' : 'Upload Video'}
           </Button>
           <input
             ref={fileInputRef}
@@ -816,37 +824,45 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             </div>
           </div>
         ) : (
-          <div className="py-2 sm:py-3 flex flex-col items-center justify-center space-y-3">
-            <div className="w-11 h-11 rounded-xl bg-surface-hover border border-border flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-              <Upload className="w-5 h-5" />
+          <div className="py-1 sm:py-2 flex flex-col sm:flex-row items-center justify-between gap-4 px-2">
+            <div className="flex items-center gap-3.5 text-left">
+              <div className="w-11 h-11 rounded-xl bg-canvas-subtle border border-border text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <Upload className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-text-primary">
+                  Drop video here or{' '}
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:opacity-80 font-medium"
+                  >
+                    browse
+                  </button>
+                </p>
+                <p className="text-[11px] text-text-muted font-mono">
+                  MP4 · MOV · MKV · WebM
+                </p>
+              </div>
             </div>
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-text-primary">
-                Drag and drop your video file here, or{' '}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:opacity-80 font-medium"
-                >
-                  browse files
-                </button>
-              </p>
-              <p className="text-xs text-text-secondary">
-                Instant ingest into your Short Video Studio — supports multi-GB MP4, MOV, MKV, and WebM files.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px] font-mono text-text-secondary">
-              <span className="px-2.5 py-0.5 rounded-full bg-canvas-subtle border border-border flex items-center gap-1">
-                <AudioLines className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                Whisper + Scene AI
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-canvas-subtle border border-border flex items-center gap-1">
-                <Wand2 className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-                33 Creative Styles
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-canvas-subtle border border-border">
-                9:16 · 1:1 · 16:9
-              </span>
+            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-mono text-text-secondary">
+              <Tooltip content="Automatic Whisper transcription & scene cut detection" side="top">
+                <span className="px-2.5 py-1 rounded-lg bg-canvas-subtle border border-border flex items-center gap-1.5 cursor-default">
+                  <AudioLines className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  AI Ready
+                </span>
+              </Tooltip>
+              <Tooltip content="33 Creative Styles & batch short generation" side="top">
+                <span className="px-2.5 py-1 rounded-lg bg-canvas-subtle border border-border flex items-center gap-1.5 cursor-default">
+                  <Wand2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  33 Styles
+                </span>
+              </Tooltip>
+              <Tooltip content="Supports vertical 9:16, square 1:1, and landscape 16:9 exports" side="top">
+                <span className="px-2.5 py-1 rounded-lg bg-canvas-subtle border border-border cursor-default">
+                  9:16 · 1:1 · 16:9
+                </span>
+              </Tooltip>
             </div>
           </div>
         )}
@@ -859,208 +875,139 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
         )}
       </div>
 
-      {/* Video Search & Filtering Bar */}
-      <div className="space-y-3 p-4 bg-surface border border-border rounded-xl shadow-xs">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-          {/* Search Box */}
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-text-muted" />
-            <input
-              type="text"
-              placeholder="Search by title, filename, or ID..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-8 py-1.5 bg-surface border border-border rounded-lg text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-focus"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-2.5 text-text-muted hover:text-text-primary"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Quick Stats & View Mode Toggle */}
-          <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleCheckReconnectedDrives}
-              isLoading={isReconcilingDrives}
-              leftIcon={<HardDrive className="w-3.5 h-3.5 text-indigo-400" />}
-              title="Scan drives to automatically reconnect missing media files"
-            >
-              Check Drives
-            </Button>
-            <span className="text-xs text-text-muted">
-              {loading ? 'Loading...' : `Showing ${videos.length} of ${totalCount} videos`}
-            </span>
-            <div className="flex items-center gap-1 bg-surface border border-border rounded-lg p-0.5">
-              <button
-                onClick={() => setViewMode('grid')}
-                className={`p-1.5 rounded transition ${
-                  viewMode === 'grid'
-                    ? 'bg-surface-active text-text-primary shadow-sm'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
-                title="Grid View"
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setViewMode('list')}
-                className={`p-1.5 rounded transition ${
-                  viewMode === 'list'
-                    ? 'bg-surface-active text-text-primary shadow-sm'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
-                title="List View"
-              >
-                <List className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Filter Controls Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
-          {/* Resolution Filter */}
-          <div>
-            <label className="block text-[10px] text-text-muted font-medium mb-1">Resolution</label>
-            <select
-              value={resolutionFilter}
-              onChange={(e) => {
-                setResolutionFilter(e.target.value);
-                setPage(1);
-              }}
-              className="w-full bg-surface border border-border text-text-primary rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-border-focus"
-            >
-              <option value="all">All Resolutions</option>
-              <option value="4k">4K (2160p)</option>
-              <option value="1440p">1440p</option>
-              <option value="1080p">1080p (Full HD)</option>
-              <option value="720p">720p (HD)</option>
-              <option value="480p">480p (SD)</option>
-              <option value="360p">360p</option>
-            </select>
-          </div>
-
-          {/* Container Format Filter */}
-          <div>
-            <label className="block text-[10px] text-text-muted font-medium mb-1">Format</label>
-            <select
-              value={formatFilter}
-              onChange={(e) => {
-                setFormatFilter(e.target.value);
-                setPage(1);
-              }}
-              className="w-full bg-surface border border-border text-text-primary rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-border-focus"
-            >
-              <option value="all">All Formats</option>
-              <option value="mp4">MP4</option>
-              <option value="mkv">MKV</option>
-              <option value="mov">MOV</option>
-              <option value="webm">WebM</option>
-            </select>
-          </div>
-
-          {/* Codec Filter */}
-          <div>
-            <label className="block text-[10px] text-text-muted font-medium mb-1">Video Codec</label>
-            <select
-              value={codecFilter}
-              onChange={(e) => {
-                setCodecFilter(e.target.value);
-                setPage(1);
-              }}
-              className="w-full bg-surface border border-border text-text-primary rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-border-focus"
-            >
-              <option value="all">All Codecs</option>
-              <option value="h264">H.264 / AVC</option>
-              <option value="hevc">HEVC / H.265</option>
-              <option value="vp9">VP9</option>
-              <option value="av1">AV1</option>
-            </select>
-          </div>
-
-          {/* Analysis Status */}
-          <div>
-            <label className="block text-[10px] text-text-muted font-medium mb-1">Analysis</label>
-            <select
-              value={analysisFilter}
-              onChange={(e) => {
-                setAnalysisFilter(e.target.value);
-                setPage(1);
-              }}
-              className="w-full bg-surface border border-border text-text-primary rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-border-focus"
-            >
-              <option value="all">All Analysis</option>
-              <option value="completed">Completed</option>
-              <option value="processing">Processing</option>
-              <option value="none">Not Started</option>
-              <option value="failed">Failed</option>
-            </select>
-          </div>
-
-          {/* Integrity Status */}
-          <div>
-            <label className="block text-[10px] text-text-muted font-medium mb-1">Integrity</label>
-            <select
-              value={integrityFilter}
-              onChange={(e) => {
-                setIntegrityFilter(e.target.value);
-                setPage(1);
-              }}
-              className="w-full bg-surface border border-border text-text-primary rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-border-focus"
-            >
-              <option value="all">All Integrity</option>
-              <option value="verified">Verified</option>
-              <option value="online">Online</option>
-              <option value="missing">Missing</option>
-              <option value="corrupted">Corrupted</option>
-            </select>
-          </div>
-
-          {/* Sort By */}
-          <div>
-            <label className="block text-[10px] text-text-muted font-medium mb-1">Sort Order</label>
-            <select
-              value={`${sortBy}:${sortOrder}`}
-              onChange={(e) => {
-                const [sb, so] = e.target.value.split(':');
-                setSortBy(sb);
-                setSortOrder(so as any);
-                setPage(1);
-              }}
-              className="w-full bg-surface border border-border text-text-primary rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-border-focus"
-            >
-              <option value="created_at:desc">Newest First</option>
-              <option value="created_at:asc">Oldest First</option>
-              <option value="original_filename:asc">Filename (A-Z)</option>
-              <option value="original_filename:desc">Filename (Z-A)</option>
-              <option value="file_size_bytes:desc">Size (Largest)</option>
-              <option value="file_size_bytes:asc">Size (Smallest)</option>
-              <option value="duration_seconds:desc">Duration (Longest)</option>
-              <option value="duration_seconds:asc">Duration (Shortest)</option>
-              <option value="resolution:desc">Highest Resolution</option>
-            </select>
-          </div>
-        </div>
-
-        {hasActiveFilters && (
-          <div className="flex items-center justify-between pt-1 text-[11px]">
-            <span className="text-text-muted">Filters active</span>
-            <button
-              onClick={handleResetFilters}
-              className="text-text-secondary hover:text-text-primary underline underline-offset-2"
-            >
-              Reset All Filters
-            </button>
-          </div>
-        )}
-      </div>
+      {/* Video Search & Filtering Bar (Linear / Frame.io single-row toolbar) */}
+      <FilterBar
+        data-testid="library-filter-bar"
+        searchValue={searchQuery}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          setPage(1);
+        }}
+        searchPlaceholder="Search by title, filename, or ID"
+        filterGroups={[
+          {
+            id: 'resolution',
+            label: 'Resolution',
+            value: resolutionFilter,
+            onChange: (v) => {
+              setResolutionFilter(v);
+              setPage(1);
+            },
+            options: [
+              { value: 'all', label: 'All Resolutions' },
+              { value: '4k', label: '4K (2160p)' },
+              { value: '1440p', label: '1440p' },
+              { value: '1080p', label: '1080p (Full HD)' },
+              { value: '720p', label: '720p (HD)' },
+              { value: '480p', label: '480p (SD)' },
+              { value: '360p', label: '360p' },
+            ],
+          },
+          {
+            id: 'format',
+            label: 'Format',
+            value: formatFilter,
+            onChange: (v) => {
+              setFormatFilter(v);
+              setPage(1);
+            },
+            options: [
+              { value: 'all', label: 'All Formats' },
+              { value: 'mp4', label: 'MP4' },
+              { value: 'mkv', label: 'MKV' },
+              { value: 'mov', label: 'MOV' },
+              { value: 'webm', label: 'WebM' },
+            ],
+          },
+          {
+            id: 'codec',
+            label: 'Video Codec',
+            value: codecFilter,
+            onChange: (v) => {
+              setCodecFilter(v);
+              setPage(1);
+            },
+            options: [
+              { value: 'all', label: 'All Codecs' },
+              { value: 'h264', label: 'H.264 / AVC' },
+              { value: 'hevc', label: 'HEVC / H.265' },
+              { value: 'vp9', label: 'VP9' },
+              { value: 'av1', label: 'AV1' },
+            ],
+          },
+          {
+            id: 'analysis',
+            label: 'Analysis',
+            value: analysisFilter,
+            onChange: (v) => {
+              setAnalysisFilter(v);
+              setPage(1);
+            },
+            options: [
+              { value: 'all', label: 'All' },
+              { value: 'completed', label: 'Completed' },
+              { value: 'processing', label: 'Processing' },
+              { value: 'none', label: 'Not Started' },
+              { value: 'failed', label: 'Failed' },
+            ],
+          },
+          {
+            id: 'integrity',
+            label: 'Integrity',
+            value: integrityFilter,
+            onChange: (v) => {
+              setIntegrityFilter(v);
+              setPage(1);
+            },
+            options: [
+              { value: 'all', label: 'All' },
+              { value: 'verified', label: 'Verified' },
+              { value: 'online', label: 'Online' },
+              { value: 'missing', label: 'Missing' },
+              { value: 'corrupted', label: 'Corrupted' },
+            ],
+          },
+        ]}
+        sort={{
+          value: `${sortBy}:${sortOrder}`,
+          onChange: (val) => {
+            const [sb, so] = val.split(':');
+            setSortBy(sb);
+            setSortOrder(so as any);
+            setPage(1);
+          },
+          options: [
+            { value: 'created_at:desc', label: 'Newest' },
+            { value: 'created_at:asc', label: 'Oldest' },
+            { value: 'original_filename:asc', label: 'Name A–Z' },
+            { value: 'original_filename:desc', label: 'Name Z–A' },
+            { value: 'file_size_bytes:desc', label: 'Largest' },
+            { value: 'file_size_bytes:asc', label: 'Smallest' },
+            { value: 'duration_seconds:desc', label: 'Longest' },
+            { value: 'duration_seconds:asc', label: 'Shortest' },
+            { value: 'resolution:desc', label: 'Highest Res' },
+          ],
+        }}
+        viewMode={{
+          value: viewMode,
+          onChange: setViewMode,
+        }}
+        resultCount={loading ? 'Loading…' : `${videos.length} / ${totalCount}`}
+        onResetAll={handleResetFilters}
+        rightSlot={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCheckReconnectedDrives}
+            isLoading={isReconcilingDrives}
+            leftIcon={<HardDrive className="w-3.5 h-3.5 text-text-muted" />}
+            title="Scan drives to automatically reconnect missing media files"
+            className="h-9"
+          >
+            Check Drives
+          </Button>
+        }
+      />
 
       {/* Reconnect Drives Feedback Toast */}
       {reconcileToast && (
@@ -1164,112 +1111,90 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                         <span className="text-xs font-bold text-amber-300 font-mono tracking-wider">
                           FILE MISSING
                         </span>
-                        <span className="text-[10px] text-zinc-300">Click to inspect or relink</span>
+                        <span className="text-[10px] text-white/75">Click to inspect or relink</span>
                       </div>
                     )}
 
-                    {/* Hover Play / Inspect overlay */}
-                    <div className="absolute inset-0 z-10 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3 pointer-events-none">
-                      <div className="w-11 h-11 rounded-full bg-indigo-600/90 border border-indigo-400/50 text-white flex items-center justify-center shadow-lg">
-                        <Play className="w-5 h-5 ml-0.5 fill-current" />
+                    {/* Hover Play / Inspect overlay (Frame.io calm scrim) */}
+                    <div className="absolute inset-0 z-10 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                      <div className="w-10 h-10 rounded-full bg-white/90 text-black flex items-center justify-center shadow-md">
+                        <Play className="w-4 h-4 ml-0.5 fill-current" />
                       </div>
                     </div>
 
-                    {/* Duration badge */}
-                    <div className="absolute bottom-2 right-2 z-20 px-2 py-0.5 rounded bg-black/85 border border-white/10 font-mono tabular-nums text-[11px] text-white">
+                    {/* Quiet duration stamp */}
+                    <div className="absolute bottom-2 right-2 z-20 px-1.5 py-0.5 rounded bg-black/75 font-mono tabular-nums text-[10px] text-white">
                       {formatDuration(video.duration_seconds)}
                     </div>
 
-                    {/* Resolution badge */}
-                    {resLabel && (
-                      <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono tabular-nums text-slate-100 font-medium">
-                        {resLabel}
+                    {/* Subtle top-left status dot (only when noteworthy) */}
+                    {video.analysis_status === 'processing' && (
+                      <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-black/75 text-[10px] font-medium text-white inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
+                        Analyzing
                       </div>
                     )}
-
-                    {/* Container badge */}
-                    {containerFmt && (
-                      <div className="absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded bg-black/80 border border-white/10 text-[10px] font-mono text-slate-200">
-                        {containerFmt}
+                    {video.integrity_status === 'corrupted' && (
+                      <div className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded bg-red-600/90 text-[10px] font-medium text-white">
+                        Corrupted
                       </div>
                     )}
                   </div>
 
-                  {/* Metadata Content */}
-                  <div className="p-4 space-y-2">
-                    <h3
-                      className="text-sm font-semibold text-text-primary line-clamp-1 hover:text-text-primary cursor-pointer"
-                      onClick={() => setSelectedAssetForDetail(video)}
-                      title={title}
-                    >
-                      {title}
-                    </h3>
-                    <p className="text-[11px] text-text-muted font-mono truncate">
-                      {video.original_filename}
-                    </p>
-
-                    {/* Technical Badges Row */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px]">
-                      <span className="px-2 py-0.5 rounded bg-surface border border-border font-mono text-text-secondary">
-                        {formatBytes(video.file_size_bytes)}
-                      </span>
-                      {video.video_codec && (
-                        <span className="px-2 py-0.5 rounded bg-surface border border-border font-mono text-text-secondary">
-                          {video.video_codec}
-                        </span>
-                      )}
-                      {video.fps && (
-                        <span className="px-2 py-0.5 rounded bg-surface border border-border font-mono text-text-secondary">
-                          {Math.round(video.fps)} fps
-                        </span>
-                      )}
-                      {video.integrity_status && (
-                        <span
-                          className={`px-2 py-0.5 rounded font-mono capitalize ${
-                            video.integrity_status === 'verified'
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                              : video.integrity_status === 'missing'
-                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                              : video.integrity_status === 'corrupted'
-                              ? 'bg-red-500/10 text-red-400 border border-red-500/30'
-                              : 'bg-surface border border-border text-text-muted'
-                          }`}
+                  {/* Calm 2-line Frame.io metadata block */}
+                  <div className="px-3.5 py-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <Tooltip content={video.original_filename} side="top" className="min-w-0 flex-1">
+                        <h3
+                          className="text-[13px] font-medium text-text-primary truncate cursor-pointer"
+                          onClick={() => setSelectedAssetForDetail(video)}
                         >
-                          {video.integrity_status}
-                        </span>
-                      )}
+                          {title}
+                        </h3>
+                      </Tooltip>
                       {video.reference_count && video.reference_count > 1 && (
-                        <span
-                          className="px-2 py-0.5 rounded font-mono bg-blue-500/10 text-blue-400 border border-blue-500/30"
-                          title={`Shared across ${video.reference_count} references`}
-                        >
+                        <span className="text-[10px] font-mono text-text-muted shrink-0">
                           Shared ({video.reference_count})
                         </span>
                       )}
-                      {video.analysis_status && video.analysis_status !== 'none' && (
-                        <span
-                          className={`px-2 py-0.5 rounded font-mono capitalize ${
-                            video.analysis_status === 'completed'
-                              ? 'bg-sky-500/10 text-sky-400 border border-sky-500/30'
-                              : video.analysis_status === 'processing'
-                              ? 'bg-indigo-500/10 text-indigo-300 border border-indigo-500/30'
-                              : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
-                          }`}
-                        >
-                          {video.analysis_status}
-                        </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-text-muted truncate">
+                      {resLabel && <span>{resLabel}</span>}
+                      {resLabel && <span>·</span>}
+                      <span>{formatBytes(video.file_size_bytes)}</span>
+                      {video.video_codec && (
+                        <>
+                          <span>·</span>
+                          <span>{video.video_codec}</span>
+                        </>
+                      )}
+                      {containerFmt && (
+                        <>
+                          <span>·</span>
+                          <span>{containerFmt}</span>
+                        </>
+                      )}
+                      {video.fps && (
+                        <>
+                          <span>·</span>
+                          <span>{Math.round(video.fps)}fps</span>
+                        </>
+                      )}
+                      {video.analysis_status === 'completed' && (
+                        <span className="ml-auto w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="AI analysis completed" />
                       )}
                     </div>
                   </div>
                 </div>
 
-                {/* Card Actions */}
-                <div className="px-4 pb-4 pt-2 border-t border-border/60 flex items-center justify-between gap-2">
+                {/* Card Actions (Icon + Hover Tooltip) */}
+                <div className="px-3.5 py-2.5 bg-canvas-subtle/60 border-t border-border/60 flex items-center justify-between gap-2">
                   {video.availability_status === 'missing' ? (
                     <Button
                       variant="outline"
                       size="sm"
-                      className="flex-1 text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
+                      className="flex-1 text-amber-700 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/10"
                       onClick={() => setRelinkTargetAsset(video)}
                       leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
                     >
@@ -1280,41 +1205,50 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                       variant="primary"
                       size="sm"
                       className="flex-1"
+                      aria-label="Open Video Dashboard"
                       onClick={() => onOpenDashboard(video)}
-                      leftIcon={<Film className="w-3.5 h-3.5" />}
+                      leftIcon={<Play className="w-3.5 h-3.5 fill-current" />}
                     >
-                      Open Video Dashboard
+                      Open Studio
                     </Button>
                   )}
                   {video.availability_status === 'missing' && (
+                    <Tooltip content="Open Video Dashboard (Metadata & Scripts)" side="top">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-text-muted hover:text-text-primary p-2"
+                        aria-label="Open Video Dashboard (Metadata & Scripts)"
+                        onClick={() => onOpenDashboard(video)}
+                      >
+                        <Film className="w-4 h-4" />
+                      </Button>
+                    </Tooltip>
+                  )}
+                  <Tooltip content="Inspect Technical Specs" side="top">
                     <Button
                       variant="ghost"
                       size="sm"
                       className="text-text-muted hover:text-text-primary p-2"
-                      title="Open Video Dashboard (Metadata & Scripts)"
-                      onClick={() => onOpenDashboard(video)}
+                      title="Inspect Technical Specs"
+                      aria-label="Inspect Technical Specs"
+                      onClick={() => setSelectedAssetForDetail(video)}
                     >
-                      <Film className="w-4 h-4" />
+                      <Info className="w-4 h-4" />
                     </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-text-muted hover:text-text-primary p-2"
-                    title="Inspect Technical Specs"
-                    onClick={() => setSelectedAssetForDetail(video)}
-                  >
-                    <Info className="w-4 h-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-text-muted hover:text-red-400 hover:bg-red-500/10 p-2"
-                    title="Delete Video"
-                    onClick={() => handleInitiateDelete(video)}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </Button>
+                  </Tooltip>
+                  <Tooltip content="Delete Video" side="top">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-text-muted hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 p-2"
+                      title="Delete Video"
+                      aria-label="Delete Video"
+                      onClick={() => handleInitiateDelete(video)}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </Button>
+                  </Tooltip>
                 </div>
               </Card>
             );
@@ -1359,12 +1293,12 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                         {title}
                       </p>
                       {video.availability_status === 'missing' && (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-mono text-amber-300 font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-mono text-amber-700 dark:text-amber-300 font-bold">
                           MISSING FILE
                         </span>
                       )}
                       {resLabel && (
-                        <span className="px-1.5 py-0.2 rounded bg-black/60 text-[9px] font-mono text-zinc-300">
+                        <span className="px-1.5 py-0.5 rounded bg-black/70 text-[9px] font-mono text-white/90">
                           {resLabel}
                         </span>
                       )}
@@ -1512,7 +1446,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
             <div className="p-6 space-y-6 flex-1">
               {/* HTML5 Native Video Player with HTTP 206 Byte-Range Seeking */}
               {selectedAssetForDetail.availability_status === 'missing' ? (
-                <div className="relative aspect-video rounded-xl overflow-hidden bg-zinc-950 border border-amber-500/30 flex flex-col items-center justify-center p-6 text-center space-y-3 shadow-inner">
+                <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-amber-500/30 flex flex-col items-center justify-center p-6 text-center space-y-3 shadow-inner">
                   <div className="w-12 h-12 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
                     <AlertTriangle className="w-6 h-6" />
                   </div>
@@ -1522,7 +1456,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                       The physical file could not be found. Project metadata, candidate clips, and scripts are preserved.
                     </p>
                   </div>
-                  <p className="text-[11px] font-mono text-zinc-300 bg-black/60 px-3 py-1.5 rounded-lg border border-border truncate max-w-lg" title={selectedAssetForDetail.storage_path}>
+                  <p className="text-[11px] font-mono text-white/80 bg-black/60 px-3 py-1.5 rounded-lg border border-white/15 truncate max-w-lg" title={selectedAssetForDetail.storage_path}>
                     Location: {selectedAssetForDetail.storage_path}
                   </p>
                   <div className="flex items-center gap-2 pt-1">
@@ -1720,7 +1654,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
                   {selectedAssetForDetail.previous_storage_path && (
                     <div className="flex items-center justify-between py-1">
                       <span className="text-text-muted">Previous Path:</span>
-                      <span className="text-zinc-400 truncate max-w-sm" title={selectedAssetForDetail.previous_storage_path}>
+                      <span className="text-text-muted truncate max-w-sm" title={selectedAssetForDetail.previous_storage_path}>
                         {selectedAssetForDetail.previous_storage_path}
                       </span>
                     </div>

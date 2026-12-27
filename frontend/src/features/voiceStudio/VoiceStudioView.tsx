@@ -214,13 +214,13 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+      <div className="p-4 rounded-xl bg-surface border border-border flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
+          <h2 className="text-base font-bold text-text-primary flex items-center gap-2">
             <Mic className="w-4 h-4 text-indigo-400" />
             ZEZ Voice Studio (Audio Processing &amp; Authorized Voice Conversion)
           </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-text-muted mt-0.5">
             Extract, inspect, separate, and transform authorized speaker audio with EBU R128 loudness normalization, source preservation, and ZEZ Publish asset registration.
           </p>
         </div>
@@ -244,13 +244,13 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* 1. Input & Audio Inspection */}
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+        <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary flex items-center gap-2">
             <AudioLines className="w-4 h-4 text-indigo-400" />
             1. Source Asset &amp; Audio Inspection
           </h3>
           {assets.length === 0 ? (
-            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-400">
+            <div className="p-3 rounded-lg bg-canvas border border-border text-xs text-text-muted">
               No video or audio assets found. Import a media asset in Projects first.
             </div>
           ) : (
@@ -263,7 +263,7 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
                   setInspection(null);
                   setPreflight(null);
                 }}
-                className="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-200"
+                className="flex-1 rounded-lg bg-canvas border border-border px-3 py-2 text-xs text-text-secondary"
               >
                 {assets.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -278,11 +278,11 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
           )}
 
           {inspection && (
-            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 space-y-1">
-              <div className="font-semibold text-white">
+            <div className="p-3 rounded-lg bg-canvas border border-border text-[11px] text-text-secondary space-y-1">
+              <div className="font-semibold text-text-primary">
                 Original Source Audio: {inspection.has_audio ? `${inspection.codec || 'audio'} • ${inspection.sample_rate || '?'} Hz • ${inspection.channels || '?'} ch` : 'No Audio Stream'}
               </div>
-              <div className="font-mono text-slate-400">
+              <div className="font-mono text-text-muted">
                 Duration: {inspection.duration_seconds}s • Silences: {inspection.silence_segments_count} • Peak: {inspection.max_volume_db ?? '?'} dB • Mean: {inspection.mean_volume_db ?? '?'} dB
               </div>
               {inspection.warnings.map((w, idx) => (
@@ -293,8 +293,8 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
         </div>
 
         {/* 2. Audio & Voice Providers */}
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+        <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary">
             2. Voice &amp; Separation Providers
           </h3>
           <div className="space-y-2">
@@ -309,11 +309,11 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
                 className={`w-full text-left p-3 rounded-lg border transition space-y-1 text-xs ${
                   prov.provider_id === selectedProviderId
                     ? 'border-indigo-500 bg-indigo-950/25'
-                    : 'border-slate-800 bg-slate-950'
+                    : 'border-border bg-canvas'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-white">{prov.display_name}</span>
+                  <span className="font-bold text-text-primary">{prov.display_name}</span>
                   <div className="flex items-center gap-1.5">
                     <Badge variant="default">{prov.capability}</Badge>
                     <Badge variant={providerBadgeVariant(prov.availability_status)}>
@@ -321,8 +321,8 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
                     </Badge>
                   </div>
                 </div>
-                <div className="text-[11px] text-slate-400">{prov.availability_reason}</div>
-                <div className="text-[10px] font-mono text-slate-500">
+                <div className="text-[11px] text-text-muted">{prov.availability_reason}</div>
+                <div className="text-[10px] font-mono text-text-muted">
                   License: {prov.license_name} • Env: {prov.required_env} (Python {prov.required_python})
                 </div>
               </button>
@@ -332,15 +332,15 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
       </div>
 
       {/* 3. Authorization, Mixing & Execution */}
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+      <div className="p-4 rounded-xl bg-surface border border-border space-y-4">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary flex items-center gap-2">
           <Sliders className="w-4 h-4 text-indigo-400" />
           3. Speaker Selection, Authorization &amp; Mixing Controls
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Processing Mode</label>
+            <label className="block text-[11px] text-text-muted mb-1">Processing Mode</label>
             <select
               aria-label="Voice Processing Mode"
               value={mode}
@@ -348,7 +348,7 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
                 setMode(e.target.value as 'preview' | 'full' | 'extract_only');
                 setPreflight(null);
               }}
-              className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-200"
+              className="w-full rounded bg-canvas border border-border px-2.5 py-1.5 text-text-secondary"
             >
               <option value="extract_only">Extract &amp; Normalize Audio Only (CPU)</option>
               <option value="preview">Voice Conversion Preview (5s)</option>
@@ -356,21 +356,21 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Target Speaker</label>
+            <label className="block text-[11px] text-text-muted mb-1">Target Speaker</label>
             <input
               type="text"
               value={speakerLabel}
               onChange={(e) => setSpeakerLabel(e.target.value)}
-              className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-200"
+              className="w-full rounded bg-canvas border border-border px-2.5 py-1.5 text-text-secondary"
             />
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Authorized Voice Profile</label>
+            <label className="block text-[11px] text-text-muted mb-1">Authorized Voice Profile</label>
             <select
               aria-label="Authorized Voice Profile"
               value={selectedProfileId}
               onChange={(e) => setSelectedProfileId(e.target.value)}
-              className="w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-200"
+              className="w-full rounded bg-canvas border border-border px-2.5 py-1.5 text-text-secondary"
             >
               <option value="">None (Speaker Track Only)</option>
               {profiles.map((vp) => (
@@ -381,7 +381,7 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
             </select>
           </div>
           <div className="space-y-1">
-            <label className="block text-[11px] text-slate-400">
+            <label className="block text-[11px] text-text-muted">
               Voice Gain: {voiceGain.toFixed(2)} • BG: {bgGain.toFixed(2)} • {targetLufs} LUFS
             </label>
             <div className="flex gap-2">
@@ -407,12 +407,12 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
           </div>
         </div>
 
-        <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
-          <div className="font-semibold text-white flex items-center gap-1.5">
+        <div className="p-3 rounded-lg bg-canvas border border-border space-y-2 text-xs">
+          <div className="font-semibold text-text-primary flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             Voice Transformation Authorization Safeguard
           </div>
-          <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-2 text-text-secondary cursor-pointer">
             <input
               type="checkbox"
               checked={authConfirmed}
@@ -420,7 +420,7 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
             />
             I confirm I own or have explicit authorization from the speaker/voice owner to transform this audio, and will not impersonate another person.
           </label>
-          <div className="flex flex-wrap gap-4 text-[11px] text-slate-300">
+          <div className="flex flex-wrap gap-4 text-[11px] text-text-secondary">
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -462,7 +462,7 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
           <Button
             variant="outline"
             size="sm"
@@ -484,12 +484,12 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
       </div>
 
       {/* 4. Jobs & Exported Outputs */}
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+      <div className="p-4 rounded-xl bg-surface border border-border space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-text-secondary">
           4. Voice Studio Jobs &amp; Registered Outputs ({jobs.length})
         </h3>
         {jobs.length === 0 ? (
-          <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-400">
+          <div className="p-3 rounded-lg bg-canvas border border-border text-xs text-text-muted">
             No Voice Studio jobs yet.
           </div>
         ) : (
@@ -499,13 +499,13 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
               return (
                 <div
                   key={job.id}
-                  className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                  className="p-3 rounded-lg bg-canvas border border-border flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-white">{job.model_id}</span>
+                      <span className="font-bold text-text-primary">{job.model_id}</span>
                       <Badge variant={jobBadgeVariant(job.status)}>{job.status}</Badge>
-                      <span className="text-slate-400 font-mono">
+                      <span className="text-text-muted font-mono">
                         {job.mode} • {job.progress_pct.toFixed(0)}% ({job.current_stage})
                       </span>
                     </div>

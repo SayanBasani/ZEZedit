@@ -607,6 +607,15 @@ export interface OfflineVoiceModelsStatus {
     voice_count: number;
     voices: TtsVoiceCatalogItem[];
   };
+  edge_tts?: {
+    provider_id: string;
+    display_name: string;
+    license?: string;
+    requires_network: boolean;
+    ready: boolean;
+    voice_count: number;
+    voices: TtsVoiceCatalogItem[];
+  };
   windows_sapi: {
     provider_id: string;
     display_name: string;

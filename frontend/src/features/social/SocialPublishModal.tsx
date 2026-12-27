@@ -611,7 +611,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
       case 'facebook':
         return <Facebook className="w-4 h-4 text-blue-400" />;
       default:
-        return <Globe className="w-4 h-4 text-slate-400" />;
+        return <Globe className="w-4 h-4 text-text-muted" />;
     }
   };
 
@@ -623,11 +623,11 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs overflow-y-auto">
-      <div className="w-full max-w-4xl my-8 rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
+      <div className="w-full max-w-4xl my-8 rounded-2xl border border-border bg-canvas shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
         {/* Modal Header */}
-        <div className="p-4 border-b border-zinc-800 flex items-center justify-between bg-zinc-900/80">
+        <div className="p-4 border-b border-border flex items-center justify-between bg-surface/80">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-zinc-800 text-zinc-200 border border-zinc-700/80">
+            <div className="p-2 rounded-lg bg-surface-hover text-text-secondary border border-border/80">
               <Share2 className="w-4 h-4 stroke-[1.5]" />
             </div>
             <div>
@@ -640,7 +640,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   {video.duration_seconds.toFixed(1)}s • {(video.file_size_bytes / (1024 * 1024)).toFixed(1)} MB
                 </Badge>
               </h2>
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-text-muted">
                 Review metadata, confirm privacy, and publish exports to connected accounts
               </p>
             </div>
@@ -649,7 +649,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
             type="button"
             aria-label="Close publishing studio"
             onClick={onClose}
-            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
+            className="p-2 rounded-lg text-text-muted hover:text-zinc-100 hover:bg-surface-hover transition-colors"
           >
             <X className="w-4 h-4 stroke-[1.5]" />
           </button>
@@ -658,10 +658,10 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
         {/* Modal Body: 4 Sequential Sections */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {/* SECTION 1: Select Publishing Destinations */}
-          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+          <div className="p-4 rounded-xl bg-surface/60 border border-border space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div className="flex items-center gap-2">
-                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-200 text-[11px] font-semibold tabular-nums">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-surface-hover border border-border text-text-secondary text-[11px] font-semibold tabular-nums">
                   1
                 </span>
                 <h3 className="text-xs font-semibold text-zinc-100">Select Publishing Destinations</h3>
@@ -679,18 +679,18 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
           </div>
 
           {/* SECTION 2: AI Content Assistant */}
-          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+          <div className="p-4 rounded-xl bg-surface/60 border border-border space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div className="flex items-center gap-2">
-                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-200 text-[11px] font-semibold tabular-nums">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-surface-hover border border-border text-text-secondary text-[11px] font-semibold tabular-nums">
                   2
                 </span>
                 <div>
                   <h3 className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 stroke-[1.5] text-zinc-400" />
+                    <Sparkles className="w-4 h-4 stroke-[1.5] text-text-muted" />
                     AI Content Assistant — Generate your publishing details
                   </h3>
-                  <p className="text-[11px] text-zinc-400">
+                  <p className="text-[11px] text-text-muted">
                     Analyze video evidence and generate title hooks, descriptions, tags, and pinned comments
                   </p>
                 </div>
@@ -699,7 +699,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowMetadataAssistant((v) => !v)}
-                  className="text-xs text-zinc-300 hover:text-zinc-100 hover:underline px-2 py-1 rounded-lg hover:bg-zinc-800 transition-colors"
+                  className="text-xs text-text-secondary hover:text-zinc-100 hover:underline px-2 py-1 rounded-lg hover:bg-surface-hover transition-colors"
                 >
                   {showMetadataAssistant ? 'Hide Assistant' : 'Open Metadata Assistant'}
                 </button>
@@ -721,19 +721,19 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
 
           {/* SECTION 3: Actual Publishing Metadata (Authoritative Form) */}
           <div className="p-4 rounded-xl bg-surface border border-border space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold">
                   3
                 </span>
                 <div>
-                  <h3 className="text-xs font-bold text-white flex items-center gap-2">
+                  <h3 className="text-xs font-bold text-text-primary flex items-center gap-2">
                     Actual Publishing Metadata
-                    <span className="text-[10px] text-slate-400 font-normal">
+                    <span className="text-[10px] text-text-muted font-normal">
                       (Authoritative Payload)
                     </span>
                   </h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-text-muted">
                     This form holds the final metadata that will actually be published to the selected social platforms.
                   </p>
                 </div>
@@ -787,20 +787,20 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
                       isSelected
                         ? 'border-indigo-500 bg-indigo-950/40 shadow-xs'
-                        : 'border-border bg-slate-950/60 hover:border-slate-700'
+                        : 'border-border bg-canvas/60 hover:border-border'
                     }`}
                   >
                     <div className="flex items-center gap-2">
                       {renderPlatformIcon(plat)}
                       <div>
-                        <div className="text-xs font-bold text-white">
+                        <div className="text-xs font-bold text-text-primary">
                           {plat === 'youtube'
                             ? 'YouTube Shorts'
                             : plat === 'instagram'
                             ? 'Instagram Reels'
                             : 'Facebook Reels'}
                         </div>
-                        <div className="text-[10px] text-slate-400">
+                        <div className="text-[10px] text-text-muted">
                           {platInfo?.is_connected ? (
                             <span className="text-emerald-400 font-medium">Connected</span>
                           ) : (
@@ -821,7 +821,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 {/* YouTube Title */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-200">
+                    <label className="text-xs font-semibold text-text-secondary">
                       YouTube Shorts Title
                     </label>
                     <span
@@ -830,7 +830,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                           ? 'text-red-400 font-bold'
                           : currentPlatformForm.title.length > 70
                           ? 'text-amber-400'
-                          : 'text-slate-400'
+                          : 'text-text-muted'
                       }`}
                     >
                       {currentPlatformForm.title.length} / 100 chars
@@ -841,11 +841,11 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     value={currentPlatformForm.title}
                     onChange={(e) => updatePlatformFormField('title', e.target.value)}
                     placeholder="Enter punchy Shorts title..."
-                    className={`w-full px-3 py-2 text-xs rounded-lg bg-slate-950 border ${
+                    className={`w-full px-3 py-2 text-xs rounded-lg bg-canvas border ${
                       hasInvalidYoutubeTitleChars || currentPlatformForm.title.length > 100
                         ? 'border-red-500 focus:border-red-500'
                         : 'border-border focus:border-indigo-500'
-                    } text-white placeholder-slate-500 focus:outline-none`}
+                    } text-white placeholder-text-muted focus:outline-none`}
                   />
                   {hasInvalidYoutubeTitleChars && (
                     <p className="mt-1 text-[11px] text-red-400 flex items-center gap-1">
@@ -863,12 +863,12 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 {/* YouTube Description */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-200">
+                    <label className="text-xs font-semibold text-text-secondary">
                       Description
                     </label>
                     <span
                       className={`text-[11px] font-mono ${
-                        descriptionUtf8Bytes > 5000 ? 'text-red-400 font-bold' : 'text-slate-400'
+                        descriptionUtf8Bytes > 5000 ? 'text-red-400 font-bold' : 'text-text-muted'
                       }`}
                     >
                       {descriptionUtf8Bytes} / 5,000 UTF-8 bytes ({currentPlatformForm.description.length} chars)
@@ -879,17 +879,17 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     value={currentPlatformForm.description}
                     onChange={(e) => updatePlatformFormField('description', e.target.value)}
                     placeholder="Write detailed description with context..."
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-950 border border-border text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-canvas border border-border text-text-primary placeholder-text-muted focus:outline-none focus:border-indigo-500"
                   />
                 </div>
 
                 {/* YouTube Tags (Chips UI with 500-char budget) */}
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                <div className="p-3.5 rounded-xl bg-canvas border border-border space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <Tag className="w-3.5 h-3.5 text-indigo-400" />
-                      <span className="text-xs font-bold text-white">YouTube Video Tags</span>
-                      <span className="text-[10px] text-slate-400">(Distinct from Hashtags)</span>
+                      <span className="text-xs font-bold text-text-primary">YouTube Video Tags</span>
+                      <span className="text-[10px] text-text-muted">(Distinct from Hashtags)</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span
@@ -898,7 +898,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                             ? 'text-red-400 font-bold'
                             : tagsBudgetUsed > 450
                             ? 'text-amber-400'
-                            : 'text-slate-400'
+                            : 'text-text-muted'
                         }`}
                       >
                         {(currentPlatformForm.tags || []).length} tags · {tagsBudgetUsed} / 500 chars ({Math.max(0, 500 - tagsBudgetUsed)} remaining)
@@ -906,19 +906,19 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCopy((currentPlatformForm.tags || []).join(', '), 'sec3_yt_tags')}
-                        className="px-2 py-0.5 text-[10px] rounded bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition"
+                        className="px-2 py-0.5 text-[10px] rounded bg-surface-hover text-text-secondary hover:text-text-primary border border-border transition"
                       >
                         {copiedKey === 'sec3_yt_tags' ? 'Copied Tags!' : 'Copy Tags'}
                       </button>
                     </div>
                   </div>
-                  <p className="text-[10px] text-slate-400 italic">
+                  <p className="text-[10px] text-text-muted italic">
                     &quot;Tags can be useful if the content of your video is commonly misspelled. Otherwise, tags play a minimal role in your video&apos;s discovery.&quot; — YouTube Help
                   </p>
                   {/* Chips Container */}
-                  <div className="flex flex-wrap gap-1.5 min-h-[32px] p-2 rounded-lg bg-slate-900 border border-slate-800">
+                  <div className="flex flex-wrap gap-1.5 min-h-[32px] p-2 rounded-lg bg-surface border border-border">
                     {(currentPlatformForm.tags || []).length === 0 ? (
-                      <span className="text-[11px] text-slate-500">No tags added. Enter keywords below.</span>
+                      <span className="text-[11px] text-text-muted">No tags added. Enter keywords below.</span>
                     ) : (
                       (currentPlatformForm.tags || []).map((t, idx) => (
                         <span
@@ -950,7 +950,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                         }
                       }}
                       placeholder="Add YouTube tag keyword and press Enter..."
-                      className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                      className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary placeholder-text-muted focus:outline-none focus:border-indigo-500"
                     />
                     <Button
                       variant="outline"
@@ -965,16 +965,16 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 </div>
 
                 {/* Pinned Comment Suggestion */}
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                <div className="p-3.5 rounded-xl bg-canvas border border-border space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <label className="text-xs font-semibold text-text-secondary flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                       Pinned Comment Suggestion
                     </label>
                     <button
                       type="button"
                       onClick={() => handleCopy(currentPlatformForm.pinnedComment, 'pinned_comment')}
-                      className="px-2 py-0.5 text-[10px] rounded bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition"
+                      className="px-2 py-0.5 text-[10px] rounded bg-surface-hover text-text-secondary hover:text-text-primary border border-border transition"
                     >
                       {copiedKey === 'pinned_comment' ? 'Copied Comment!' : 'Copy Comment'}
                     </button>
@@ -984,9 +984,9 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     value={currentPlatformForm.pinnedComment}
                     onChange={(e) => updatePlatformFormField('pinnedComment', e.target.value)}
                     placeholder="Suggest a conversation-starter comment to pin..."
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-surface border border-border text-text-primary placeholder-text-muted focus:outline-none focus:border-indigo-500"
                   />
-                  <p className="text-[10px] text-slate-400 italic">
+                  <p className="text-[10px] text-text-muted italic">
                     Note: YouTube&apos;s official video upload API does not automatically pin comments. You can copy this comment and pin it via YouTube Studio after publishing.
                   </p>
                 </div>
@@ -994,14 +994,14 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 {/* Category, Language & Synthetic Content Declarations */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label htmlFor="ytCategorySelect" className="text-xs font-semibold text-slate-300 block mb-1">
+                    <label htmlFor="ytCategorySelect" className="text-xs font-semibold text-text-secondary block mb-1">
                       YouTube Category
                     </label>
                     <select
                       id="ytCategorySelect"
                       value={currentPlatformForm.categoryId || '22'}
                       onChange={(e) => updatePlatformFormField('categoryId', e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-border text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-canvas border border-border text-text-primary focus:outline-none focus:border-indigo-500"
                     >
                       {YOUTUBE_CATEGORIES.map((cat) => (
                         <option key={cat.id} value={cat.id}>
@@ -1011,14 +1011,14 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="ytLanguageSelect" className="text-xs font-semibold text-slate-300 block mb-1">
+                    <label htmlFor="ytLanguageSelect" className="text-xs font-semibold text-text-secondary block mb-1">
                       Video Language
                     </label>
                     <select
                       id="ytLanguageSelect"
                       value={currentPlatformForm.defaultLanguage || 'en'}
                       onChange={(e) => updatePlatformFormField('defaultLanguage', e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-border text-white focus:outline-none focus:border-indigo-500"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-canvas border border-border text-text-primary focus:outline-none focus:border-indigo-500"
                     >
                       {YOUTUBE_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
@@ -1029,12 +1029,12 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
+                <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer pt-1">
                   <input
                     type="checkbox"
                     checked={Boolean(currentPlatformForm.containsSyntheticMedia)}
                     onChange={(e) => updatePlatformFormField('containsSyntheticMedia', e.target.checked)}
-                    className="rounded text-indigo-600 bg-slate-950 border-border"
+                    className="rounded text-indigo-600 bg-canvas border-border"
                   />
                   <span>Contains altered or synthetic content (YouTube disclosure)</span>
                 </label>
@@ -1042,19 +1042,19 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                 {/* Privacy & Audience Options */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="text-xs font-semibold text-slate-300 block mb-1">
+                    <label className="text-xs font-semibold text-text-secondary block mb-1">
                       Privacy Status
                     </label>
                     <div className="flex items-center gap-3 text-xs">
                       {(['public', 'unlisted', 'private'] as const).map((st) => (
-                        <label key={st} className="flex items-center gap-1.5 cursor-pointer text-slate-300 capitalize">
+                        <label key={st} className="flex items-center gap-1.5 cursor-pointer text-text-secondary capitalize">
                           <input
                             type="radio"
                             name="ytPrivacyStatus"
                             value={st}
                             checked={currentPlatformForm.privacyStatus === st}
                             onChange={(e) => updatePlatformFormField('privacyStatus', e.target.value)}
-                            className="text-indigo-600 bg-slate-950 border-border"
+                            className="text-indigo-600 bg-canvas border-border"
                           />
                           {st}
                         </label>
@@ -1063,29 +1063,29 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-slate-300 block mb-1">
+                    <label className="text-xs font-semibold text-text-secondary block mb-1">
                       Audience
                     </label>
                     <div className="flex items-center gap-3 text-xs">
-                      <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+                      <label className="flex items-center gap-1.5 cursor-pointer text-text-secondary">
                         <input
                           type="radio"
                           name="ytAudience"
                           value="not_for_kids"
                           checked={currentPlatformForm.audience === 'not_for_kids'}
                           onChange={(e) => updatePlatformFormField('audience', e.target.value)}
-                          className="text-indigo-600 bg-slate-950 border-border"
+                          className="text-indigo-600 bg-canvas border-border"
                         />
                         Not made for kids
                       </label>
-                      <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+                      <label className="flex items-center gap-1.5 cursor-pointer text-text-secondary">
                         <input
                           type="radio"
                           name="ytAudience"
                           value="made_for_kids"
                           checked={currentPlatformForm.audience === 'made_for_kids'}
                           onChange={(e) => updatePlatformFormField('audience', e.target.value)}
-                          className="text-indigo-600 bg-slate-950 border-border"
+                          className="text-indigo-600 bg-canvas border-border"
                         />
                         Made for kids
                       </label>
@@ -1093,24 +1093,24 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   </div>
                 </div>
                 {/* Native YouTube Schedule (Phase 2) */}
-                <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-2">
+                <div className="p-3 rounded-lg bg-canvas/80 border border-border space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-200">
+                    <span className="text-xs font-semibold text-text-secondary">
                       Publication Timing (Timezone: {localTimeZone})
                     </span>
                     <div className="flex items-center gap-3 text-xs">
-                      <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+                      <label className="flex items-center gap-1.5 cursor-pointer text-text-secondary">
                         <input
                           type="radio"
                           name="ytPublishMode"
                           value="now"
                           checked={publishMode === 'now'}
                           onChange={() => setPublishMode('now')}
-                          className="text-indigo-600 bg-slate-950 border-border"
+                          className="text-indigo-600 bg-canvas border-border"
                         />
                         Publish now
                       </label>
-                      <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+                      <label className="flex items-center gap-1.5 cursor-pointer text-text-secondary">
                         <input
                           type="radio"
                           name="ytPublishMode"
@@ -1120,7 +1120,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                             setPublishMode('schedule');
                             updatePlatformFormField('privacyStatus', 'private');
                           }}
-                          className="text-indigo-600 bg-slate-950 border-border"
+                          className="text-indigo-600 bg-canvas border-border"
                         />
                         Schedule for later
                       </label>
@@ -1133,9 +1133,9 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                         aria-label="Scheduled YouTube publish date and time"
                         value={scheduleLocalDateTime}
                         onChange={(e) => setScheduleLocalDateTime(e.target.value)}
-                        className="w-full sm:w-auto px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white focus:outline-none focus:border-indigo-500"
+                        className="w-full sm:w-auto px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary focus:outline-none focus:border-indigo-500"
                       />
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-text-muted">
                         YouTube native scheduling (`status.publishAt`) uploads the video as <strong>private</strong> and publishes it at the selected UTC time
                         {scheduleIsoUtc ? ` (${scheduleIsoUtc})` : ''}.
                       </p>
@@ -1152,12 +1152,12 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               <div className="space-y-3.5">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-200">
+                    <label className="text-xs font-semibold text-text-secondary">
                       Instagram Reels Caption
                     </label>
                     <span
                       className={`text-[11px] font-mono ${
-                        currentPlatformForm.caption.length > 2200 ? 'text-red-400 font-bold' : 'text-slate-400'
+                        currentPlatformForm.caption.length > 2200 ? 'text-red-400 font-bold' : 'text-text-muted'
                       }`}
                     >
                       {currentPlatformForm.caption.length} / 2,200 chars
@@ -1168,12 +1168,12 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     value={currentPlatformForm.caption}
                     onChange={(e) => updatePlatformFormField('caption', e.target.value)}
                     placeholder="Write engaging caption for Reels..."
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-950 border border-border text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-canvas border border-border text-text-primary placeholder-text-muted focus:outline-none focus:border-indigo-500"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-200 block mb-1">
+                  <label className="text-xs font-semibold text-text-secondary block mb-1">
                     Accessibility Alt Description (optional)
                   </label>
                   <textarea
@@ -1181,11 +1181,11 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     value={currentPlatformForm.accessibilityDescription}
                     onChange={(e) => updatePlatformFormField('accessibilityDescription', e.target.value)}
                     placeholder="Visual description for screen readers..."
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-950 border border-border text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-canvas border border-border text-text-primary placeholder-text-muted focus:outline-none focus:border-indigo-500"
                   />
                 </div>
 
-                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-400 flex items-center gap-1.5">
+                <div className="p-2.5 rounded-lg bg-canvas border border-border text-[11px] text-text-muted flex items-center gap-1.5">
                   <Info className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                   <span>Note: YouTube tags are not sent to Instagram. Instagram relies on caption keywords and hashtags.</span>
                 </div>
@@ -1196,12 +1196,12 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               <div className="space-y-3.5">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-200">
+                    <label className="text-xs font-semibold text-text-secondary">
                       Facebook Reels Description
                     </label>
                     <span
                       className={`text-[11px] font-mono ${
-                        currentPlatformForm.description.length > 63206 ? 'text-red-400 font-bold' : 'text-slate-400'
+                        currentPlatformForm.description.length > 63206 ? 'text-red-400 font-bold' : 'text-text-muted'
                       }`}
                     >
                       {currentPlatformForm.description.length} / 63,206 chars
@@ -1212,11 +1212,11 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     value={currentPlatformForm.description}
                     onChange={(e) => updatePlatformFormField('description', e.target.value)}
                     placeholder="Write detailed post description for Facebook..."
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-950 border border-border text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-canvas border border-border text-text-primary placeholder-text-muted focus:outline-none focus:border-indigo-500"
                   />
                 </div>
 
-                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-400 flex items-center gap-1.5">
+                <div className="p-2.5 rounded-lg bg-canvas border border-border text-[11px] text-text-muted flex items-center gap-1.5">
                   <Info className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                   <span>Note: YouTube tags are not sent to Facebook. Direct chunked streaming to rupload.facebook.com is used.</span>
                 </div>
@@ -1236,7 +1236,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     <AlertTriangle className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-text-primary flex items-center gap-1.5">
                       {duplicateCheck.exact_matches.length > 0
                         ? 'Previous Upload Found'
                         : 'Possible Previous Upload Found'}
@@ -1261,19 +1261,19 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   <div
                     key={`${match.publication_id || idx}-${match.platform}`}
                     data-testid="duplicate-match-item"
-                    className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    className="p-3 rounded-lg bg-canvas/80 border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                   >
                     <div className="flex items-start sm:items-center gap-2.5">
                       {renderPlatformIcon(match.platform)}
                       <div>
-                        <div className="font-semibold text-white flex items-center gap-1.5 flex-wrap">
+                        <div className="font-semibold text-text-primary flex items-center gap-1.5 flex-wrap">
                           <span>{match.title || video?.title || 'Untitled Short'}</span>
-                          <span className="text-[10px] text-slate-400 font-normal">
+                          <span className="text-[10px] text-text-muted font-normal">
                             ({match.match_reason})
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-                          <span className="capitalize text-slate-300 font-medium">
+                        <div className="text-[11px] text-text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                          <span className="capitalize text-text-secondary font-medium">
                             {match.platform}
                           </span>
                           {match.account_name && (
@@ -1322,7 +1322,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setInspectingMatchId(match.publication_id)}
-                          className="inline-flex items-center gap-1 text-xs text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 transition-colors"
+                          className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-zinc-100 hover:bg-surface-hover px-2.5 py-1 rounded-lg bg-surface border border-border transition-colors"
                         >
                           Inspect Lifecycle
                         </button>
@@ -1333,7 +1333,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                           href={match.post_url || `https://youtube.com/shorts/${match.remote_id}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-zinc-200 hover:text-white hover:bg-zinc-800 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 transition-colors"
+                          className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-text-primary hover:bg-surface-hover px-2.5 py-1 rounded-lg bg-surface border border-border transition-colors"
                         >
                           <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
                           <span>View Previous Upload</span>
@@ -1373,7 +1373,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                         onClick={() => {
                           setAllowReupload(false);
                         }}
-                        className="text-xs text-zinc-400 hover:text-zinc-100"
+                        className="text-xs text-text-muted hover:text-zinc-100"
                       >
                         Reset Choice
                       </Button>
@@ -1391,7 +1391,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   </Button>
                 </div>
 
-                <div className="text-[11px] text-zinc-400">
+                <div className="text-[11px] text-text-muted">
                   {allowReupload
                     ? 'A fresh upload job will be created upon confirmation'
                     : 'Re-uploading requires your explicit approval above'}
@@ -1402,17 +1402,17 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
 
           {/* SECTION 4: Review and Confirmation */}
           <div className="p-4 rounded-xl bg-surface border border-indigo-500/30 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold">
                   4
                 </span>
                 <div>
-                  <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <h3 className="text-xs font-bold text-text-primary flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" />
                     Final Publishing Confirmation ({selectedAccounts.length} destination{selectedAccounts.length === 1 ? '' : 's'})
                   </h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-text-muted">
                     Verify destination accounts, metadata summary, and safety reviews before publishing.
                   </p>
                 </div>
@@ -1438,22 +1438,22 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
             {/* Selected Accounts Summary */}
             {selectedAccounts.length > 0 ? (
               <div className="space-y-2">
-                <div className="text-[11px] font-semibold text-slate-300">
+                <div className="text-[11px] font-semibold text-text-secondary">
                   Target Destination Accounts:
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {selectedAccounts.map((acc) => (
                     <div
                       key={acc.id}
-                      className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between text-xs"
+                      className="p-2.5 rounded-lg bg-canvas border border-border flex items-center justify-between text-xs"
                     >
                       <div className="flex items-center gap-2">
                         {renderPlatformIcon(acc.platform)}
                         <div>
-                          <div className="font-semibold text-white">
+                          <div className="font-semibold text-text-primary">
                             {acc.user_label || acc.account_name}
                           </div>
-                          <div className="text-[10px] text-slate-400 capitalize">
+                          <div className="text-[10px] text-text-muted capitalize">
                             {acc.platform} • Privacy: {formData[acc.platform]?.privacyStatus || (acc.platform === 'youtube' ? 'private' : 'public')}
                           </div>
                         </div>
@@ -1473,22 +1473,22 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
             )}
 
             {/* Metadata Summary Card */}
-            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 text-xs">
-              <div className="font-semibold text-slate-200">
+            <div className="p-3 rounded-lg bg-canvas border border-border space-y-1.5 text-xs">
+              <div className="font-semibold text-text-secondary">
                 Authoritative Metadata Summary ({selectedPlatform}):
               </div>
-              <div className="text-[11px] text-slate-300">
-                <strong className="text-slate-400">Post Title/Hook:</strong>{' '}
+              <div className="text-[11px] text-text-secondary">
+                <strong className="text-text-muted">Post Title/Hook:</strong>{' '}
                 {currentPlatformForm.title || currentPlatformForm.caption || '(No title)'}
               </div>
               {selectedPlatform === 'youtube' && (
-                <div className="text-[11px] text-slate-300">
-                  <strong className="text-slate-400">YouTube Tags:</strong>{' '}
+                <div className="text-[11px] text-text-secondary">
+                  <strong className="text-text-muted">YouTube Tags:</strong>{' '}
                   {(currentPlatformForm.tags || []).length} keywords ({tagsBudgetUsed}/500 chars budget)
                 </div>
               )}
-              <div className="text-[11px] text-slate-300">
-                <strong className="text-slate-400">Description Length:</strong>{' '}
+              <div className="text-[11px] text-text-secondary">
+                <strong className="text-text-muted">Description Length:</strong>{' '}
                 {(selectedPlatform === 'instagram' ? currentPlatformForm.caption : currentPlatformForm.description).length} characters
               </div>
             </div>
@@ -1512,7 +1512,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                   type="checkbox"
                   checked={acknowledgedNeedsReview}
                   onChange={(e) => setAcknowledgedNeedsReview(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-700 bg-slate-900"
+                  className="mt-0.5 rounded border-border bg-surface"
                 />
                 <span>
                   I have reviewed the flagged human-review items (acknowledgement does not guarantee platform approval or copyright clearance).
@@ -1521,12 +1521,12 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
             )}
 
             {/* Mandatory User Confirmation Checkbox */}
-            <label className="flex items-start gap-2 text-[11px] text-slate-200 cursor-pointer">
+            <label className="flex items-start gap-2 text-[11px] text-text-secondary cursor-pointer">
               <input
                 type="checkbox"
                 checked={confirmedExternalSend}
                 onChange={(e) => setConfirmedExternalSend(e.target.checked)}
-                className="mt-0.5 rounded border-slate-700 bg-slate-900"
+                className="mt-0.5 rounded border-border bg-surface"
               />
               <span>
                 I confirm sending this video and platform metadata to the selected external social platforms.
@@ -1597,12 +1597,12 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               </div>
               {publishResult.post_url && (
                 <div className="flex items-center gap-2">
-                  <span className="text-zinc-400">Post URL:</span>
+                  <span className="text-text-muted">Post URL:</span>
                   <a
                     href={publishResult.post_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-zinc-200 hover:underline flex items-center gap-1"
+                    className="text-text-secondary hover:underline flex items-center gap-1"
                   >
                     {publishResult.post_url}
                     <ExternalLink className="w-3.5 h-3.5 stroke-[1.5]" />
@@ -1622,25 +1622,25 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
           )}
 
           {/* Alternative: Direct Single-Platform Publish & Test Simulation */}
-          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+          <div className="p-4 rounded-xl bg-surface/60 border border-border space-y-3">
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h4 className="text-xs font-semibold text-zinc-100">
                   Alternative: Direct Single-Platform Publish &amp; Test Simulation
                 </h4>
-                <p className="text-[11px] text-zinc-400">
+                <p className="text-[11px] text-text-muted">
                   {activePlatform?.is_connected
                     ? `Publish directly to ${activePlatform.name} (${activePlatform.connected_account_name || 'Connected'}) without batch queues`
                     : 'Account not connected. Enable Test/Simulation Mode to verify publishing flow'}
                 </p>
               </div>
 
-              <label className="text-xs text-zinc-300 flex items-center gap-2 cursor-pointer">
+              <label className="text-xs text-text-secondary flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={isTestMode}
                   onChange={(e) => setIsTestMode(e.target.checked)}
-                  className="rounded bg-zinc-950 border-zinc-700 text-indigo-500"
+                  className="rounded bg-canvas border-border text-indigo-500"
                 />
                 <span>Test Mode (Simulated)</span>
               </label>
@@ -1669,10 +1669,10 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
           </div>
 
           {/* Prominent Manual Fallback Workflow */}
-          <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+          <div className="p-4 rounded-xl bg-surface/60 border border-border space-y-3">
+            <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
-                <Globe className="w-4 h-4 stroke-[1.5] text-zinc-400" />
+                <Globe className="w-4 h-4 stroke-[1.5] text-text-muted" />
                 <span className="text-xs font-semibold text-zinc-100">
                   Manual Upload / Share Fallback (Universal)
                 </span>
@@ -1682,7 +1682,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               </Badge>
             </div>
 
-            <p className="text-[11px] text-zinc-400">
+            <p className="text-[11px] text-text-muted">
               When direct API keys are unavailable or if you prefer to use platform-native audio and interactive stickers:
             </p>
 
@@ -1702,7 +1702,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopy(manualData?.title || currentPlatformForm.title, 'title')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-surface-hover hover:bg-surface-hover text-text-secondary border border-border transition-colors"
               >
                 {copiedKey === 'title' ? <Check className="w-4 h-4 stroke-[1.5] text-emerald-400" /> : <Copy className="w-4 h-4 stroke-[1.5]" />}
                 <span>{copiedKey === 'title' ? 'Title copied' : 'Copy Title'}</span>
@@ -1712,7 +1712,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopy(manualData?.caption || currentPlatformForm.description || currentPlatformForm.caption, 'caption')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-surface-hover hover:bg-surface-hover text-text-secondary border border-border transition-colors"
               >
                 {copiedKey === 'caption' ? <Check className="w-4 h-4 stroke-[1.5] text-emerald-400" /> : <Copy className="w-4 h-4 stroke-[1.5]" />}
                 <span>{copiedKey === 'caption' ? 'Caption copied' : 'Copy Caption'}</span>
@@ -1722,7 +1722,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopy(manualData?.hashtags_text || (currentPlatformForm.hashtags || []).join(' ') || '#Shorts #viral', 'tags')}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs rounded-lg bg-surface-hover hover:bg-surface-hover text-text-secondary border border-border transition-colors"
               >
                 {copiedKey === 'tags' ? <Check className="w-4 h-4 stroke-[1.5] text-emerald-400" /> : <Copy className="w-4 h-4 stroke-[1.5]" />}
                 <span>{copiedKey === 'tags' ? 'Tags copied' : 'Copy Hashtags'}</span>
@@ -1731,8 +1731,8 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
 
             {/* Launch Official Upload Portal + Explicit Manual Confirmation */}
             {activePlatform && (
-              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-slate-800">
-                <span className="text-[11px] text-slate-400">
+              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-border">
+                <span className="text-[11px] text-text-muted">
                   Ready to post? Launch the official studio in your browser:
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1740,7 +1740,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
                     href={activePlatform.manual_upload_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-400 hover:text-indigo-300 border border-border transition flex items-center gap-1.5"
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-surface-hover hover:bg-surface-hover text-indigo-400 hover:text-indigo-300 border border-border transition flex items-center gap-1.5"
                   >
                     <span>Open {activePlatform.name} Studio</span>
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -1764,8 +1764,8 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
 
             {/* Step-by-Step Instructions */}
             {manualData?.upload_guidance && (
-              <div className="pt-2 text-[11px] text-slate-400 space-y-1">
-                <div className="font-semibold text-slate-300">Quick Upload Checklist:</div>
+              <div className="pt-2 text-[11px] text-text-muted space-y-1">
+                <div className="font-semibold text-text-secondary">Quick Upload Checklist:</div>
                 {manualData.upload_guidance.map((step, idx) => (
                   <div key={idx} className="flex items-start gap-1.5">
                     <span className="text-indigo-400">•</span>
@@ -1778,7 +1778,7 @@ export const SocialPublishModal: React.FC<SocialPublishModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-border bg-slate-950/60 flex items-center justify-end">
+        <div className="p-4 border-t border-border bg-canvas/60 flex items-center justify-end">
           <Button variant="secondary" size="sm" onClick={onClose} className="text-xs">
             Close
           </Button>

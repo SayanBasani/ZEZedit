@@ -168,9 +168,9 @@ describe('Feature View: DashboardView', () => {
       />
     );
 
-    expect(screen.getByText(/Video intelligence and short generation studio/i)).toBeInTheDocument();
-    expect(screen.getByText(/Open Short Video Generator/i)).toBeInTheDocument();
-    expect(screen.getByText(/Processing telemetry & pipeline stage performance/i)).toBeInTheDocument();
+    expect(screen.getByText(/ZEZEdit Studio/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Import & Generate/i })).toBeInTheDocument();
+    expect(screen.getByText(/Your Videos/i)).toBeInTheDocument();
   });
 
   it('triggers navigation when clicking project card or action button', () => {
@@ -189,7 +189,7 @@ describe('Feature View: DashboardView', () => {
       />
     );
 
-    const openGenBtn = screen.getByRole('button', { name: /Open Short Video Generator/i });
+    const openGenBtn = screen.getByRole('button', { name: /Import & Generate/i });
     fireEvent.click(openGenBtn);
     expect(handleNavigate).toHaveBeenCalledWith('videos');
 

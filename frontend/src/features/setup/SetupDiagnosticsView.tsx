@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { formatBytesDetailed as formatBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -137,10 +138,10 @@ export const SetupDiagnosticsView: React.FC = () => {
           <h1 className="text-lg font-semibold text-text-primary flex items-center gap-2">
             <Wrench className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
             ZEZ Setup &amp; Runtime Diagnostics
+            <Tooltip content="At-a-glance health dashboard. Expand Technical Details below for packages, isolated environments, and setup logs." side="bottom">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] text-text-muted cursor-help">?</span>
+            </Tooltip>
           </h1>
-          <p className="text-xs text-text-muted mt-0.5">
-            Plain-English system health overview. Expand technical details below for full package and environment diagnostics.
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -179,7 +180,7 @@ export const SetupDiagnosticsView: React.FC = () => {
       {error && (
         <div
           role="alert"
-          className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2"
+          className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300 flex items-center gap-2"
         >
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
@@ -269,6 +270,36 @@ export const SetupDiagnosticsView: React.FC = () => {
                 ? `${unifiedDiag.job_queue.active_jobs} active / ${unifiedDiag.job_queue.queued_jobs} queued jobs`
                 : 'Checking storage...'}
             </p>
+            {diagnostics && diagnostics.disk_total_bytes > 0 && diagnostics.ram_total_bytes > 0 && (
+              <div className="space-y-1.5 pt-1">
+                {(() => {
+                  const diskUsedPct = Math.min(100, Math.max(0, Math.round(((diagnostics.disk_total_bytes - diagnostics.disk_free_bytes) / diagnostics.disk_total_bytes) * 100)));
+                  const ramUsedPct = Math.min(100, Math.max(0, Math.round(((diagnostics.ram_total_bytes - diagnostics.ram_available_bytes) / diagnostics.ram_total_bytes) * 100)));
+                  return (
+                    <>
+                      <Tooltip content={`Disk used: ${diskUsedPct}% (${formatBytes(diagnostics.disk_total_bytes - diagnostics.disk_free_bytes)} / ${formatBytes(diagnostics.disk_total_bytes)})`} side="top" className="w-full">
+                        <div className="w-full flex items-center gap-2 text-[10px] font-mono text-text-muted">
+                          <span className="w-8">Disk</span>
+                          <div className="flex-1 h-1.5 rounded-full bg-surface-hover overflow-hidden">
+                            <div className={`h-full rounded-full ${diskUsedPct > 85 ? 'bg-red-500' : diskUsedPct > 70 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${diskUsedPct}%` }} />
+                          </div>
+                          <span className="w-8 text-right tabular-nums">{diskUsedPct}%</span>
+                        </div>
+                      </Tooltip>
+                      <Tooltip content={`RAM used: ${ramUsedPct}% (${formatBytes(diagnostics.ram_total_bytes - diagnostics.ram_available_bytes)} / ${formatBytes(diagnostics.ram_total_bytes)})`} side="top" className="w-full">
+                        <div className="w-full flex items-center gap-2 text-[10px] font-mono text-text-muted">
+                          <span className="w-8">RAM</span>
+                          <div className="flex-1 h-1.5 rounded-full bg-surface-hover overflow-hidden">
+                            <div className={`h-full rounded-full ${ramUsedPct > 85 ? 'bg-red-500' : ramUsedPct > 70 ? 'bg-amber-500' : 'bg-indigo-500'}`} style={{ width: `${ramUsedPct}%` }} />
+                          </div>
+                          <span className="w-8 text-right tabular-nums">{ramUsedPct}%</span>
+                        </div>
+                      </Tooltip>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
           </Card>
         </div>
       )}

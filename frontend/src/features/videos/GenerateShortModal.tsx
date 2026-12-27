@@ -26,11 +26,17 @@ import {
   Square,
   Star,
   User,
+  Volume2,
   Wand2,
   X,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Tooltip } from '../../components/ui/Tooltip';
+import {
+  LayoutMiniDiagram,
+  StylePreviewThumb,
+} from '../../components/creative/StylePreviewThumb';
 import {
   CATEGORY_DOT_COLORS,
   CATEGORY_TABS,
@@ -62,6 +68,7 @@ import {
   getPresenterReferenceImageUrl,
   matchMusicForStyle,
   previewCustomPrompt,
+  previewTtsVoice,
   uploadPresenterReferenceImage,
   uploadStyleSticker,
 } from '../../services/apiClient';
@@ -117,6 +124,8 @@ export interface GenerateShortsModalConfig {
   stickerPosition?: string;
   scriptText?: string;
   deliveryStyle?: string;
+  ttsProviderId?: string;
+  ttsVoiceId?: string;
   avatarEnabled?: boolean;
   presenterId?: string;
   presenterProfileId?: string;
@@ -277,6 +286,15 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [musicTracks, setMusicTracks] = useState<MusicTrackRecord[]>([]);
   const [presenterPresets, setPresenterPresets] = useState<PresenterPreset[]>([]);
   const [kokoroReady, setKokoroReady] = useState<boolean | null>(null);
+  const [kokoroVoices, setKokoroVoices] = useState<
+    Array<{ voice_id: string; display_name: string; language: string; gender: string; provider_id?: string }>
+  >([]);
+  const [edgeReady, setEdgeReady] = useState<boolean>(false);
+  const [edgeVoices, setEdgeVoices] = useState<
+    Array<{ voice_id: string; display_name: string; language: string; gender: string; provider_id?: string }>
+  >([]);
+  const [selectedTtsVoiceId, setSelectedTtsVoiceId] = useState<string>('');
+  const [voiceLanguage, setVoiceLanguage] = useState<'hi' | 'en' | 'all'>('hi');
   const [presenterProfiles, setPresenterProfiles] = useState<PresenterProfileRecord[]>([]);
   const [selectedPresenterProfileId, setSelectedPresenterProfileId] = useState<string>('');
   const [selectedVoiceProfileId, setSelectedVoiceProfileId] = useState<string>('');
@@ -324,6 +342,10 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [avatar3dPresetId, setAvatar3dPresetId] = useState<string>('neo_3d');
   const [avatar3dMood, setAvatar3dMood] = useState<Avatar3DMood>('neutral');
   const [avatar3dSilent, setAvatar3dSilent] = useState<boolean>(false);
+  const [voicePreviewBusy, setVoicePreviewBusy] = useState<boolean>(false);
+  const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
+  const [voicePreviewError, setVoicePreviewError] = useState<string | null>(null);
+  const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [showStudioExtras, setShowStudioExtras] = useState<boolean>(false);
   const [autoRender, setAutoRender] = useState<boolean>(true);
   const [styleOutputCount, setStyleOutputCount] = useState<number>(1);
@@ -343,6 +365,139 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [cloneBusy, setCloneBusy] = useState<boolean>(false);
   const [cloneResult, setCloneResult] = useState<ReferenceStyleCloneResult | null>(null);
   const [cloneName, setCloneName] = useState<string>('');
+
+  useEffect(() => {
+    return () => {
+      if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
+    };
+  }, [voicePreviewUrl]);
+
+  const availableKokoroVoices = useMemo(() => {
+    if (kokoroVoices.length > 0) return kokoroVoices;
+    return [
+      { voice_id: 'hf_alpha', display_name: 'Alpha (Hindi Female Host)', language: 'hi-IN', gender: 'female' },
+      { voice_id: 'hf_beta', display_name: 'Beta (Hindi Female Narrator)', language: 'hi-IN', gender: 'female' },
+      { voice_id: 'hm_omega', display_name: 'Omega (Hindi Male Host)', language: 'hi-IN', gender: 'male' },
+      { voice_id: 'hm_psi', display_name: 'Psi (Hindi Male Narrator)', language: 'hi-IN', gender: 'male' },
+      { voice_id: 'af_heart', display_name: 'Heart (Expressive Female Host)', language: 'en-US', gender: 'female' },
+      { voice_id: 'af_nova', display_name: 'Nova (Modern Female Host)', language: 'en-US', gender: 'female' },
+      { voice_id: 'af_bella', display_name: 'Bella (Warm Female Storyteller)', language: 'en-US', gender: 'female' },
+      { voice_id: 'af_nicole', display_name: 'Nicole (Calm Female Narrator)', language: 'en-US', gender: 'female' },
+      { voice_id: 'af_sky', display_name: 'Sky (Bright Female Creator)', language: 'en-US', gender: 'female' },
+      { voice_id: 'bf_emma', display_name: 'Emma (British Female Host)', language: 'en-GB', gender: 'female' },
+      { voice_id: 'bf_isabella', display_name: 'Isabella (British Female Narrator)', language: 'en-GB', gender: 'female' },
+      { voice_id: 'am_michael', display_name: 'Michael (Warm Male Narrator)', language: 'en-US', gender: 'male' },
+      { voice_id: 'am_adam', display_name: 'Adam (Deep Male Host)', language: 'en-US', gender: 'male' },
+      { voice_id: 'am_eric', display_name: 'Eric (Crisp Male Commentator)', language: 'en-US', gender: 'male' },
+      { voice_id: 'am_fenrir', display_name: 'Fenrir (Bold Dramatic Male)', language: 'en-US', gender: 'male' },
+      { voice_id: 'bm_george', display_name: 'George (British Male Storyteller)', language: 'en-GB', gender: 'male' },
+      { voice_id: 'bm_lewis', display_name: 'Lewis (British Male Explainer)', language: 'en-GB', gender: 'male' },
+    ];
+  }, [kokoroVoices]);
+  const hindiFemaleKokoroVoices = useMemo(
+    () => availableKokoroVoices.filter((v) => v.language.toLowerCase().startsWith('hi') && v.gender === 'female'),
+    [availableKokoroVoices]
+  );
+  const hindiMaleKokoroVoices = useMemo(
+    () => availableKokoroVoices.filter((v) => v.language.toLowerCase().startsWith('hi') && v.gender === 'male'),
+    [availableKokoroVoices]
+  );
+  const femaleKokoroVoices = useMemo(
+    () => availableKokoroVoices.filter((v) => !v.language.toLowerCase().startsWith('hi') && v.gender === 'female'),
+    [availableKokoroVoices]
+  );
+  const maleKokoroVoices = useMemo(
+    () => availableKokoroVoices.filter((v) => !v.language.toLowerCase().startsWith('hi') && v.gender === 'male'),
+    [availableKokoroVoices]
+  );
+
+  const availableEdgeVoices = useMemo(() => {
+    if (edgeVoices.length > 0) return edgeVoices;
+    return [
+      { voice_id: 'hi-IN-SwaraNeural', display_name: 'Swara (Hindi Female · Warm & Clear)', language: 'hi-IN', gender: 'female', provider_id: 'edge_tts' },
+      { voice_id: 'hi-IN-MadhurNeural', display_name: 'Madhur (Hindi Male · Confident & Natural)', language: 'hi-IN', gender: 'male', provider_id: 'edge_tts' },
+      { voice_id: 'en-US-AvaMultilingualNeural', display_name: 'Ava Multilingual (Female · Expressive Hindi/EN)', language: 'hi-IN', gender: 'female', provider_id: 'edge_tts' },
+      { voice_id: 'en-US-EmmaMultilingualNeural', display_name: 'Emma Multilingual (Female · Bright Hindi/EN)', language: 'hi-IN', gender: 'female', provider_id: 'edge_tts' },
+      { voice_id: 'en-US-AndrewMultilingualNeural', display_name: 'Andrew Multilingual (Male · Natural Hindi/EN)', language: 'hi-IN', gender: 'male', provider_id: 'edge_tts' },
+      { voice_id: 'en-US-BrianMultilingualNeural', display_name: 'Brian Multilingual (Male · Smooth Hindi/EN)', language: 'hi-IN', gender: 'male', provider_id: 'edge_tts' },
+      { voice_id: 'en-AU-WilliamMultilingualNeural', display_name: 'William Multilingual (Male · Crisp Hindi/EN)', language: 'hi-IN', gender: 'male', provider_id: 'edge_tts' },
+      { voice_id: 'en-IN-NeerjaExpressiveNeural', display_name: 'Neerja Expressive (Female · Indian EN)', language: 'en-IN', gender: 'female', provider_id: 'edge_tts' },
+      { voice_id: 'en-IN-NeerjaNeural', display_name: 'Neerja (Female · Indian EN)', language: 'en-IN', gender: 'female', provider_id: 'edge_tts' },
+      { voice_id: 'en-IN-PrabhatNeural', display_name: 'Prabhat (Male · Indian EN)', language: 'en-IN', gender: 'male', provider_id: 'edge_tts' },
+    ];
+  }, [edgeVoices]);
+  const edgeHindiFemale = useMemo(
+    () => availableEdgeVoices.filter((v) => v.language === 'hi-IN' && v.gender === 'female'),
+    [availableEdgeVoices]
+  );
+  const edgeHindiMale = useMemo(
+    () => availableEdgeVoices.filter((v) => v.language === 'hi-IN' && v.gender === 'male'),
+    [availableEdgeVoices]
+  );
+  const edgeIndianEnglish = useMemo(
+    () => availableEdgeVoices.filter((v) => v.language === 'en-IN'),
+    [availableEdgeVoices]
+  );
+  const edgeMultilingual = useMemo(
+    () => availableEdgeVoices.filter((v) => v.voice_id.includes('MultilingualNeural')),
+    [availableEdgeVoices]
+  );
+  const isEdgeVoiceId = (vid: string) => availableEdgeVoices.some((v) => v.voice_id === vid);
+
+  const handlePreviewVoice = async () => {
+    const selectedPreset = presenterPresets.find((ap) => ap.presenter_id === presenterId);
+    const presenterGender =
+      selectedPreset?.gender || (presenterId === 'alex_studio' ? 'male' : 'female');
+    const defaultEnVoiceMap: Record<string, string> = {
+      alex_studio: 'am_michael',
+      maya_creator: 'af_heart',
+      nova_cyber: 'af_nova',
+    };
+    const defaultVoiceId =
+      voiceLanguage === 'hi'
+        ? edgeReady
+          ? presenterGender === 'male'
+            ? 'hi-IN-MadhurNeural'
+            : 'hi-IN-SwaraNeural'
+          : presenterGender === 'male'
+          ? 'hm_omega'
+          : 'hf_alpha'
+        : (selectedPreset as { default_kokoro_voice?: string } | undefined)?.default_kokoro_voice ||
+          defaultEnVoiceMap[presenterId] ||
+          'am_michael';
+    const voiceId = selectedTtsVoiceId || defaultVoiceId;
+    const useEdge = edgeReady && isEdgeVoiceId(voiceId);
+    const isHindiVoice =
+      voiceId.startsWith('hi-IN-') ||
+      voiceId.startsWith('hf_') ||
+      voiceId.startsWith('hm_') ||
+      voiceLanguage === 'hi';
+    const sampleText =
+      scriptText.trim().slice(0, 160) ||
+      (isHindiVoice
+        ? 'नमस्ते दोस्तों! आज हम इस वीडियो के सबसे बेहतरीन पल देखने वाले हैं।'
+        : 'Watch closely. This voice adjusts pacing and energy naturally for your short video.');
+
+    setVoicePreviewBusy(true);
+    setVoicePreviewError(null);
+    try {
+      const url = await previewTtsVoice({
+        text: sampleText,
+        provider_id: useEdge ? 'edge_tts' : kokoroReady ? 'kokoro_onnx' : undefined,
+        voice_id: voiceId,
+        delivery_style: deliveryStyle,
+      });
+      if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
+      setVoicePreviewUrl(url);
+      window.setTimeout(() => {
+        voicePreviewAudioRef.current?.play()?.catch(() => {});
+      }, 60);
+    } catch (err: any) {
+      setVoicePreviewError(err?.message || 'Voice preview failed.');
+    } finally {
+      setVoicePreviewBusy(false);
+    }
+  };
   const [cloneFile, setCloneFile] = useState<File | null>(null);
   const cloneInputRef = useRef<HTMLInputElement | null>(null);
   const presetInputRef = useRef<HTMLInputElement | null>(null);
@@ -384,6 +539,17 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
         setMusicTracks(Array.isArray(tracks) ? tracks : []);
         setPresenterPresets(Array.isArray(presenters) ? presenters : []);
         setKokoroReady(ttsModels && ttsModels.kokoro ? Boolean(ttsModels.kokoro.ready) : null);
+        setKokoroVoices(
+          ttsModels && ttsModels.kokoro && Array.isArray(ttsModels.kokoro.voices)
+            ? ttsModels.kokoro.voices
+            : []
+        );
+        setEdgeReady(Boolean(ttsModels && ttsModels.edge_tts && ttsModels.edge_tts.ready));
+        setEdgeVoices(
+          ttsModels && ttsModels.edge_tts && Array.isArray(ttsModels.edge_tts.voices)
+            ? ttsModels.edge_tts.voices
+            : []
+        );
         setPresenterProfiles(Array.isArray(savedProfiles) ? savedProfiles : []);
         setStickers(Array.isArray(stickerList) ? stickerList : []);
         const rawItems = Array.isArray((mediaRes as any)?.items)
@@ -605,6 +771,32 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       stickerPosition: selectedStickerId ? stickerPosition : undefined,
       scriptText: scriptText.trim() || undefined,
       deliveryStyle,
+      ...(() => {
+        const needsVoice = Boolean(currentStyleSpec?.requires_tts || currentStyleSpec?.requires_avatar);
+        const presenterGender =
+          presenterPresets.find((ap) => ap.presenter_id === presenterId)?.gender ||
+          (presenterId === 'alex_studio' ? 'male' : 'female');
+        const resolvedVoice =
+          selectedTtsVoiceId ||
+          (needsVoice && voiceLanguage === 'hi'
+            ? edgeReady
+              ? presenterGender === 'male'
+                ? 'hi-IN-MadhurNeural'
+                : 'hi-IN-SwaraNeural'
+              : presenterGender === 'male'
+              ? 'hm_omega'
+              : 'hf_alpha'
+            : undefined);
+        const resolvedProvider = resolvedVoice
+          ? isEdgeVoiceId(resolvedVoice)
+            ? 'edge_tts'
+            : 'kokoro_onnx'
+          : undefined;
+        return {
+          ttsProviderId: resolvedProvider,
+          ttsVoiceId: resolvedVoice,
+        };
+      })(),
       avatarEnabled: currentStyleSpec?.requires_avatar ? avatarEnabled : undefined,
       presenterId,
       presenterProfileId: selectedPresenterProfileId || undefined,
@@ -1187,57 +1379,59 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                       </Button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                      {filteredStyles.map((spec) => {
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto pr-1 pt-1">
+                      {filteredStyles.map((spec, idx) => {
                         const active = spec.id === selectedStyleId;
                         const info = STYLE_CREATOR_GUIDE[spec.id];
                         return (
                           <div
                             key={spec.id}
-                            className={`relative p-3 rounded-xl border text-left transition-colors space-y-1.5 ${
+                            className={`relative p-2 rounded-xl border text-left transition-colors ${
                               active
-                                ? 'bg-indigo-500/15 border-indigo-500/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                                ? 'bg-indigo-500/15 border-indigo-500/70 ring-1 ring-indigo-500/25'
                                 : 'bg-canvas border-border hover:bg-surface-hover hover:border-border-focus/60'
                             }`}
                           >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedStyleId(spec.id);
-                                setSelectedModifiers([]);
-                              }}
-                              className="w-full text-left space-y-1.5 pr-6"
+                            <Tooltip
+                              content={info?.shortTag ? `${info.shortTag} — ${spec.description}` : spec.description}
+                              side={idx < 3 ? 'bottom' : 'top'}
+                              className="w-full"
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="flex items-center gap-1.5 text-xs font-semibold text-text-primary truncate">
-                                  <span className={`w-2 h-2 rounded-full shrink-0 ${CATEGORY_DOT_COLORS[spec.category] || 'bg-indigo-400'}`} />
-                                  <span className="truncate">{spec.name}</span>
-                                </span>
-                              </div>
-                              {info?.shortTag && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-hover border border-border text-[10px] font-mono text-indigo-300">
-                                  {info.shortTag}
-                                </span>
-                              )}
-                              <p className="text-[11px] text-text-secondary line-clamp-2">{spec.description}</p>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setInfoStyleId((prev) => (prev === spec.id ? null : spec.id));
-                              }}
-                              aria-label={`Details for ${spec.name}`}
-                              title={`View details, keywords & prompt for ${spec.name}`}
-                              data-testid={`style-info-btn-${spec.id}`}
-                              className={`absolute top-2.5 right-2.5 p-1 rounded-md border transition-colors ${
-                                infoStyleId === spec.id
-                                  ? 'bg-indigo-500/25 border-indigo-400/60 text-indigo-200'
-                                  : 'bg-surface border-border text-text-muted hover:text-text-primary hover:border-indigo-500/50'
-                              }`}
-                            >
-                              <Info className="w-3.5 h-3.5" />
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedStyleId(spec.id);
+                                  setSelectedModifiers([]);
+                                }}
+                                className="w-full text-left space-y-1.5"
+                              >
+                                <StylePreviewThumb style={spec} active={active} />
+                                <div className="flex items-center justify-between gap-2 px-0.5 pr-6">
+                                  <span className="flex items-center gap-1.5 text-xs font-semibold text-text-primary truncate">
+                                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${CATEGORY_DOT_COLORS[spec.category] || 'bg-indigo-400'}`} />
+                                    <span className="truncate">{spec.name}</span>
+                                  </span>
+                                </div>
+                              </button>
+                            </Tooltip>
+                            <Tooltip content={`Details & prompt guide for ${spec.name}`} side="left">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setInfoStyleId((prev) => (prev === spec.id ? null : spec.id));
+                                }}
+                                aria-label={`Details for ${spec.name}`}
+                                data-testid={`style-info-btn-${spec.id}`}
+                                className={`absolute bottom-2 right-2 p-1 rounded-md border transition-colors ${
+                                  infoStyleId === spec.id
+                                    ? 'bg-indigo-500/25 border-indigo-400/60 text-indigo-700 dark:text-indigo-200'
+                                    : 'bg-surface border-border text-text-muted hover:text-text-primary hover:border-indigo-500/50'
+                                }`}
+                              >
+                                <Info className="w-3 h-3" />
+                              </button>
+                            </Tooltip>
                           </div>
                         );
                       })}
@@ -1693,8 +1887,34 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                             )}
                           </select>
                         </label>
-                        <label className="space-y-1">
+                        <div className="space-y-1">
                           <span className="text-text-secondary block">Corner / frame layout</span>
+                          <div className="flex flex-wrap items-center gap-1 mb-1">
+                            {[
+                              { id: 'pip_br', label: 'Bottom-right corner PiP' },
+                              { id: 'pip_bl', label: 'Bottom-left corner PiP' },
+                              { id: 'pip_tr', label: 'Top-right corner PiP' },
+                              { id: 'pip_tl', label: 'Top-left corner PiP' },
+                              { id: 'split_50_50', label: '50/50 vertical split' },
+                              { id: 'side_by_side', label: 'Side by side' },
+                              { id: 'fullscreen', label: 'Fullscreen presenter' },
+                            ].map((opt) => (
+                              <Tooltip key={opt.id} content={opt.label} side="top">
+                                <button
+                                  type="button"
+                                  onClick={() => setPresenterLayout(opt.id)}
+                                  aria-label={opt.label}
+                                  className={`p-1 rounded-md border transition-colors ${
+                                    presenterLayout === opt.id
+                                      ? 'bg-indigo-500/15 border-indigo-500/60 text-indigo-700 dark:text-indigo-300'
+                                      : 'bg-surface border-border text-text-muted hover:text-text-primary'
+                                  }`}
+                                >
+                                  <LayoutMiniDiagram layout={opt.id} />
+                                </button>
+                              </Tooltip>
+                            ))}
+                          </div>
                           <select
                             value={presenterLayout}
                             onChange={(e) => setPresenterLayout(e.target.value)}
@@ -1710,7 +1930,7 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                             <option value="fullscreen_intro">Fullscreen intro</option>
                             <option value="fullscreen">Fullscreen presenter</option>
                           </select>
-                        </label>
+                        </div>
                         <label className="space-y-1">
                           <span className="text-text-secondary block">Voice delivery</span>
                           <select
@@ -1746,6 +1966,123 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                         </label>
                       )}
 
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Language</span>
+                          <select
+                            value={voiceLanguage}
+                            onChange={(e) => {
+                              const nextLang = e.target.value as 'hi' | 'en' | 'all';
+                              setVoiceLanguage(nextLang);
+                              setSelectedTtsVoiceId('');
+                            }}
+                            data-testid="modal-voice-language-select"
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="hi">Hindi (Default · {edgeReady ? '7 HD + 4 Offline' : '4 Offline'})</option>
+                            <option value="en">English ({edgeReady ? '8 HD + 13 Offline' : '13 Offline'})</option>
+                            <option value="all">All Languages ({edgeReady ? '10 HD + 17 Offline' : '17 Offline'})</option>
+                          </select>
+                        </label>
+
+                        <label className="space-y-1 sm:col-span-2">
+                          <span className="text-text-secondary flex items-center justify-between gap-2">
+                            <span>Neural voice</span>
+                            <span className="text-[10px] font-mono text-text-muted">
+                              {edgeReady ? 'Edge HD + Kokoro Fallback' : 'Kokoro Offline'}
+                            </span>
+                          </span>
+                          <select
+                            value={selectedTtsVoiceId}
+                            onChange={(e) => setSelectedTtsVoiceId(e.target.value)}
+                            data-testid="modal-voice-select"
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="">
+                              {voiceLanguage === 'hi'
+                                ? edgeReady
+                                  ? 'Auto-match HD Hindi voice (Swara / Madhur)'
+                                  : 'Auto-match Hindi voice (default)'
+                                : 'Auto-match presenter host'}
+                            </option>
+                            {edgeReady && (voiceLanguage === 'hi' || voiceLanguage === 'all') && (
+                              <>
+                                <optgroup label={`Hindi & Hinglish HD — Female (${edgeHindiFemale.length})`}>
+                                  {edgeHindiFemale.map((v) => (
+                                    <option key={v.voice_id} value={v.voice_id}>
+                                      {v.display_name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label={`Hindi & Hinglish HD — Male (${edgeHindiMale.length})`}>
+                                  {edgeHindiMale.map((v) => (
+                                    <option key={v.voice_id} value={v.voice_id}>
+                                      {v.display_name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </>
+                            )}
+                            {edgeReady && (voiceLanguage === 'en' || voiceLanguage === 'all') && (
+                              <>
+                                <optgroup label={`Indian English HD (${edgeIndianEnglish.length})`}>
+                                  {edgeIndianEnglish.map((v) => (
+                                    <option key={v.voice_id} value={v.voice_id}>
+                                      {v.display_name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                {voiceLanguage === 'en' && (
+                                  <optgroup label={`Multilingual HD — Hindi & EN (${edgeMultilingual.length})`}>
+                                    {edgeMultilingual.map((v) => (
+                                      <option key={v.voice_id} value={v.voice_id}>
+                                        {v.display_name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                              </>
+                            )}
+                            {(voiceLanguage === 'hi' || voiceLanguage === 'all') && hindiFemaleKokoroVoices.length > 0 && (
+                              <optgroup label={`Hindi Offline Fallback — Female (${hindiFemaleKokoroVoices.length})`}>
+                                {hindiFemaleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — Offline
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {(voiceLanguage === 'hi' || voiceLanguage === 'all') && hindiMaleKokoroVoices.length > 0 && (
+                              <optgroup label={`Hindi Offline Fallback — Male (${hindiMaleKokoroVoices.length})`}>
+                                {hindiMaleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — Offline
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {(voiceLanguage === 'en' || voiceLanguage === 'all') && (
+                              <optgroup label={`English Offline — Female (${femaleKokoroVoices.length})`}>
+                                {femaleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — {v.language}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {(voiceLanguage === 'en' || voiceLanguage === 'all') && (
+                              <optgroup label={`English Offline — Male (${maleKokoroVoices.length})`}>
+                                {maleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — {v.language}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        </label>
+                      </div>
+
                       <label className="space-y-1 block">
                         <span className="text-text-secondary block">Commentary script</span>
                         <textarea
@@ -1756,6 +2093,33 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                           className="w-full rounded-lg bg-surface border border-border p-2 text-xs text-text-primary resize-none"
                         />
                       </label>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={voicePreviewBusy}
+                          isLoading={voicePreviewBusy}
+                          onClick={() => void handlePreviewVoice()}
+                          data-testid="modal-preview-voice-btn"
+                          leftIcon={<Volume2 className="w-3.5 h-3.5" />}
+                        >
+                          {voicePreviewBusy ? 'Generating preview...' : 'Preview Voice'}
+                        </Button>
+                        {voicePreviewUrl && (
+                          <audio
+                            ref={voicePreviewAudioRef}
+                            src={voicePreviewUrl}
+                            controls
+                            className="h-8 flex-1 min-w-[200px]"
+                            data-testid="modal-voice-preview-audio"
+                          />
+                        )}
+                      </div>
+                      {voicePreviewError && (
+                        <p className="text-[11px] text-red-700 dark:text-red-300">{voicePreviewError}</p>
+                      )}
                     </div>
                   )}
 
@@ -1870,20 +2234,161 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                         />
                       </label>
 
-                      <label className="space-y-1 block">
-                        <span className="text-text-secondary block">Voice delivery</span>
-                        <select
-                          value={deliveryStyle}
-                          onChange={(e) => setDeliveryStyle(e.target.value)}
-                          className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary max-w-xs"
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Language</span>
+                          <select
+                            value={voiceLanguage}
+                            onChange={(e) => {
+                              const nextLang = e.target.value as 'hi' | 'en' | 'all';
+                              setVoiceLanguage(nextLang);
+                              setSelectedTtsVoiceId('');
+                            }}
+                            data-testid="modal-voice-language-select"
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="hi">Hindi (Default · {edgeReady ? '7 HD + 4 Offline' : '4 Offline'})</option>
+                            <option value="en">English ({edgeReady ? '8 HD + 13 Offline' : '13 Offline'})</option>
+                            <option value="all">All Languages ({edgeReady ? '10 HD + 17 Offline' : '17 Offline'})</option>
+                          </select>
+                        </label>
+
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">
+                            Neural voice
+                          </span>
+                          <select
+                            value={selectedTtsVoiceId}
+                            onChange={(e) => setSelectedTtsVoiceId(e.target.value)}
+                            data-testid="modal-voice-select"
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="">
+                              {voiceLanguage === 'hi'
+                                ? edgeReady
+                                  ? 'Auto-match HD Hindi'
+                                  : 'Auto-match Hindi (default)'
+                                : 'Auto-match default'}
+                            </option>
+                            {edgeReady && (voiceLanguage === 'hi' || voiceLanguage === 'all') && (
+                              <>
+                                <optgroup label={`Hindi & Hinglish HD — Female (${edgeHindiFemale.length})`}>
+                                  {edgeHindiFemale.map((v) => (
+                                    <option key={v.voice_id} value={v.voice_id}>
+                                      {v.display_name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label={`Hindi & Hinglish HD — Male (${edgeHindiMale.length})`}>
+                                  {edgeHindiMale.map((v) => (
+                                    <option key={v.voice_id} value={v.voice_id}>
+                                      {v.display_name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </>
+                            )}
+                            {edgeReady && (voiceLanguage === 'en' || voiceLanguage === 'all') && (
+                              <>
+                                <optgroup label={`Indian English HD (${edgeIndianEnglish.length})`}>
+                                  {edgeIndianEnglish.map((v) => (
+                                    <option key={v.voice_id} value={v.voice_id}>
+                                      {v.display_name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                {voiceLanguage === 'en' && (
+                                  <optgroup label={`Multilingual HD — Hindi & EN (${edgeMultilingual.length})`}>
+                                    {edgeMultilingual.map((v) => (
+                                      <option key={v.voice_id} value={v.voice_id}>
+                                        {v.display_name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                              </>
+                            )}
+                            {(voiceLanguage === 'hi' || voiceLanguage === 'all') && hindiFemaleKokoroVoices.length > 0 && (
+                              <optgroup label={`Hindi Offline Fallback — Female (${hindiFemaleKokoroVoices.length})`}>
+                                {hindiFemaleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — Offline
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {(voiceLanguage === 'hi' || voiceLanguage === 'all') && hindiMaleKokoroVoices.length > 0 && (
+                              <optgroup label={`Hindi Offline Fallback — Male (${hindiMaleKokoroVoices.length})`}>
+                                {hindiMaleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — Offline
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {(voiceLanguage === 'en' || voiceLanguage === 'all') && (
+                              <optgroup label={`English Offline — Female (${femaleKokoroVoices.length})`}>
+                                {femaleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — {v.language}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {(voiceLanguage === 'en' || voiceLanguage === 'all') && (
+                              <optgroup label={`English Offline — Male (${maleKokoroVoices.length})`}>
+                                {maleKokoroVoices.map((v) => (
+                                  <option key={v.voice_id} value={v.voice_id}>
+                                    {v.display_name} — {v.language}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        </label>
+
+                        <label className="space-y-1">
+                          <span className="text-text-secondary block">Voice delivery</span>
+                          <select
+                            value={deliveryStyle}
+                            onChange={(e) => setDeliveryStyle(e.target.value)}
+                            className="w-full h-8 rounded-lg bg-surface border border-border px-2.5 text-xs text-text-primary"
+                          >
+                            <option value="storytelling">Storytelling</option>
+                            <option value="dramatic">Dramatic</option>
+                            <option value="conversational">Conversational</option>
+                            <option value="explanatory">Explanatory</option>
+                            <option value="hype">Energetic</option>
+                          </select>
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-8"
+                          disabled={voicePreviewBusy}
+                          isLoading={voicePreviewBusy}
+                          onClick={() => void handlePreviewVoice()}
+                          data-testid="modal-preview-voice-btn"
+                          leftIcon={<Volume2 className="w-3.5 h-3.5" />}
                         >
-                          <option value="storytelling">Storytelling</option>
-                          <option value="dramatic">Dramatic</option>
-                          <option value="conversational">Conversational</option>
-                          <option value="explanatory">Explanatory</option>
-                          <option value="hype">Energetic</option>
-                        </select>
-                      </label>
+                          {voicePreviewBusy ? 'Generating...' : 'Preview Voice'}
+                        </Button>
+                      </div>
+                      {voicePreviewUrl && (
+                        <audio
+                          ref={voicePreviewAudioRef}
+                          src={voicePreviewUrl}
+                          controls
+                          className="w-full h-8"
+                          data-testid="modal-voice-preview-audio"
+                        />
+                      )}
+                      {voicePreviewError && (
+                        <p className="text-[11px] text-red-700 dark:text-red-300">{voicePreviewError}</p>
+                      )}
                     </div>
                   )}
 

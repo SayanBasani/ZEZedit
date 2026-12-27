@@ -35,3 +35,15 @@
 
 9. **Always Maintain Raw Prompts**
    - *"Save my actual raw prompt requirements alongside the roadmap — even when I don't remind you — and re-verify against them before claiming everything is complete."*
+
+10. **Visual-First UI (Replace Text-Heavy Screens)**
+    - *"In our project UI, multiple things are messy or not attractive because everything is text."*
+    - *"When replacing text with visual elements or icons, show the actual text cleanly in a small hover tooltip so users don't have to read everything one by one — interactive and visual instead of walls of text."*
+    - *"Wanted natural Hindi narration with multiple Male/Female voices and tones"* → Installed `edge-tts` (`10` HD Hindi/Hinglish/Indian-EN voices + `4` offline Kokoro Hindi fallbacks), fixed `lang="hi"`, defaulted modal **Language** to Hindi.
+    - *"Generated Videos tab should show only rendered MP4s by default (not stack Discovered Candidates above them)."* → Fixed in `VideoEditDashboard.tsx`.
+
+11. **Stop "AI Slop" Visuals — Benchmark Real Video Studio UIs First (2026-12-27)**
+    - *"Previously, what things you are already created, they are not properly I like. Multiple things are bad or worse than the previous. Check other websites or present things who already solved those problems and take inspiration from them. Diagnose and prepare a better thing — what you are creating is looking like too much AI slop. Replacing text with visuals is okay compared to before, but not good enough for our needs; we need a better visual."*
+
+12. **High-Precision Anime Action, Lighting & Sakuga Analysis (2026-12-27)**
+    - *"Mainly I upload anime — fighting scenes, action scenes with lighting, flashes, visuals, and complex fast animation. I want to analyze those scenes much more precisely so montages and generated shorts come out significantly better."*

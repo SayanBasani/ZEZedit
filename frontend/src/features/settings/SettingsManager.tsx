@@ -31,6 +31,7 @@ import { formatBytesDetailed as formatBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Dialog } from '../../components/ui/Dialog';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { THEME_OPTIONS, useTheme } from '../../context/ThemeContext';
 import { AIProviderManager } from '../providers/AIProviderManager';
 import { OfflineVoiceModelsCard } from './OfflineVoiceModelsCard';
@@ -480,9 +481,9 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Studio Settings &amp; Operations</h1>
-          <p className="text-xs text-text-secondary mt-0.5">
-            Configure local hardware limits, theme, offline voice models, storage backups, and recovery operations.
+          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Studio Settings</h1>
+          <p className="text-xs text-text-muted mt-0.5">
+            Themes · AI · Hardware · Storage · Backups
           </p>
         </div>
         <Button
@@ -551,37 +552,49 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {THEME_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTheme(opt.id)}
-                  className={`p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 ${
-                    theme === opt.id
-                      ? 'border-brand bg-brand-subtle text-text-primary ring-1 ring-brand/40'
-                      : 'border-border bg-canvas-subtle hover:border-border-focus text-text-secondary'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <span className="text-xs font-semibold block truncate text-text-primary">
-                      {opt.label}
-                    </span>
-                    <span className="text-[10px] text-text-muted block mt-0.5">
-                      {opt.description}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className="w-6 h-6 rounded-lg border shadow-xs shrink-0"
+                <Tooltip key={opt.id} content={opt.description} side="top" className="w-full">
+                  <button
+                    type="button"
+                    onClick={() => setTheme(opt.id)}
+                    className={`w-full p-2.5 rounded-xl border text-left transition-colors space-y-2 ${
+                      theme === opt.id
+                        ? 'border-brand bg-brand-subtle text-text-primary ring-1 ring-brand/40'
+                        : 'border-border bg-canvas-subtle hover:border-border-focus text-text-secondary'
+                    }`}
+                  >
+                    {/* Mini App Window Theme Preview */}
+                    <div
+                      className="w-full h-12 rounded-lg border overflow-hidden flex flex-col"
                       style={{
                         background: opt.swatchBg,
                         borderColor: opt.swatchBorder,
                       }}
                       aria-hidden="true"
-                    />
-                  </div>
-                </button>
+                    >
+                      <div className="h-2.5 w-full border-b flex items-center gap-1 px-1.5" style={{ borderColor: opt.swatchBorder }}>
+                        <span className="w-1 h-1 rounded-full bg-indigo-400" />
+                        <span className="w-1 h-1 rounded-full opacity-40 bg-current" />
+                      </div>
+                      <div className="flex-1 flex">
+                        <div className="w-4 border-r opacity-50" style={{ borderColor: opt.swatchBorder }} />
+                        <div className="flex-1 p-1.5 flex items-center gap-1">
+                          <span className="h-3 flex-1 rounded-sm border opacity-70" style={{ borderColor: opt.swatchBorder }} />
+                          <span className="h-3 w-3 rounded-sm bg-indigo-500/80 shrink-0" />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 px-0.5">
+                      <span className="text-xs font-semibold block truncate text-text-primary">
+                        {opt.label}
+                      </span>
+                      {theme === opt.id && (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-brand shrink-0" />
+                      )}
+                    </div>
+                  </button>
+                </Tooltip>
               ))}
             </div>
           </Card>
@@ -988,26 +1001,70 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
-                <span className="text-[10px] text-text-muted block">Total Disk Capacity</span>
-                <span className="text-sm font-semibold font-mono text-text-primary">
-                  {formatBytes(storageData?.total_disk_space_bytes || 0)}
-                </span>
-              </div>
-              <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
-                <span className="text-[10px] text-text-muted block">Free Disk Space</span>
-                <span className="text-sm font-semibold font-mono text-emerald-700 dark:text-emerald-400">
-                  {formatBytes(storageData?.free_disk_space_bytes || 0)}
-                </span>
-              </div>
-              <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
-                <span className="text-[10px] text-text-muted block">Used Disk Space</span>
-                <span className="text-sm font-semibold font-mono text-text-secondary">
-                  {formatBytes(storageData?.used_disk_space_bytes || 0)}
-                </span>
-              </div>
-            </div>
+            {(() => {
+              const totalDisk = storageData?.total_disk_space_bytes || 0;
+              const usedDisk = storageData?.used_disk_space_bytes || 0;
+              const freeDisk = storageData?.free_disk_space_bytes || 0;
+              const usedPct = totalDisk > 0 ? Math.min(100, Math.round((usedDisk / totalDisk) * 100)) : 0;
+              const radius = 36;
+              const circ = 2 * Math.PI * radius;
+              const dashOffset = circ - (usedPct / 100) * circ;
+              const ringColor = usedPct >= 90 ? '#ef4444' : usedPct >= 75 ? '#f59e0b' : '#6366f1';
+
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                  {/* Visual SVG Donut Gauge */}
+                  <div className="sm:col-span-3 flex items-center justify-center">
+                    <Tooltip content={`${usedPct}% of disk capacity in use`} side="right">
+                      <div className="relative w-24 h-24 flex items-center justify-center">
+                        <svg className="w-24 h-24 -rotate-90" viewBox="0 0 88 88" aria-hidden="true">
+                          <circle cx="44" cy="44" r={radius} fill="none" stroke="var(--color-border)" strokeWidth="8" />
+                          <circle
+                            cx="44"
+                            cy="44"
+                            r={radius}
+                            fill="none"
+                            stroke={ringColor}
+                            strokeWidth="8"
+                            strokeLinecap="round"
+                            strokeDasharray={circ}
+                            strokeDashoffset={dashOffset}
+                          />
+                        </svg>
+                        <div className="absolute inset-0 flex flex-col items-center justify-center">
+                          <span className="text-sm font-semibold font-mono tabular-nums text-text-primary">
+                            {usedPct}%
+                          </span>
+                          <span className="text-[9px] text-text-muted">used</span>
+                        </div>
+                      </div>
+                    </Tooltip>
+                  </div>
+
+                  {/* 3 Metric Cards */}
+                  <div className="sm:col-span-9 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
+                      <span className="text-[10px] text-text-muted block">Total Disk Capacity</span>
+                      <span className="text-sm font-semibold font-mono tabular-nums text-text-primary">
+                        {formatBytes(totalDisk)}
+                      </span>
+                    </div>
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
+                      <span className="text-[10px] text-text-muted block">Free Disk Space</span>
+                      <span className="text-sm font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatBytes(freeDisk)}
+                      </span>
+                    </div>
+                    <div className="p-3 bg-canvas-subtle rounded-xl border border-border">
+                      <span className="text-[10px] text-text-muted block">Used Disk Space</span>
+                      <span className="text-sm font-semibold font-mono tabular-nums text-text-secondary">
+                        {formatBytes(usedDisk)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Quota Progress Bars */}
             {quotaStatus && quotaStatus.quota_settings && (
@@ -1025,7 +1082,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                   <div className="space-y-1">
                     <div className="w-full bg-border/40 rounded-full h-2 overflow-hidden">
                       <div
-                        className={`h-full transition-all duration-300 ${
+                        className={`h-full transition-[width] duration-300 ${
                           (quotaStatus.total_utilization_pct || 0) >= 100
                             ? 'bg-red-500'
                             : (quotaStatus.total_utilization_pct || 0) >= quotaStatus.quota_settings.warning_threshold_percent
@@ -1673,87 +1730,100 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
 
       {/* TAB CONTENT 4: BACKUPS & RECOVERY */}
       {activeTab === 'backups' && (
-        <div className="space-y-6">
-          {/* Create Backup */}
-          <Card className="space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-2.5">
-              <div className="flex items-center gap-2">
-                <Archive className="w-4 h-4 text-brand" />
-                <h2 className="text-xs font-semibold text-text-primary">
-                  Create Database Backup Snapshot
-                </h2>
-              </div>
-            </div>
+        <div className="space-y-5">
+          {/* Top Studio Grid: Create Snapshot + Recovery Readiness */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Create Backup */}
+            <Card className="lg:col-span-5 p-4 rounded-2xl border border-border bg-surface flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-border pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Archive className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <h2 className="text-xs font-semibold text-text-primary">
+                      Create Database Backup Snapshot
+                    </h2>
+                  </div>
+                </div>
 
-            <div className="flex items-center gap-3">
-              <input
-                type="text"
-                placeholder="Backup label (e.g. milestone_edit, pre_render)"
-                value={backupLabel}
-                onChange={(e) => setBackupLabel(e.target.value)}
-                className="bg-canvas-subtle border border-border rounded-lg text-xs text-text-primary px-3 py-2 flex-1"
-              />
-              <Button
-                variant="primary"
-                size="sm"
-                isLoading={creatingBackup}
-                onClick={handleCreateBackup}
-                leftIcon={<Download className="w-3.5 h-3.5" />}
-              >
-                Create Backup
-              </Button>
-            </div>
-            <p className="text-[11px] text-text-muted">
-              Creates a consistent, hot SQLite WAL backup verified with <span className="font-mono">PRAGMA integrity_check</span>.
-            </p>
-          </Card>
-
-          {/* Recovery Overview */}
-          <Card className="space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-2.5">
-              <div className="flex items-center gap-2">
-                <RotateCcw className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                <h2 className="text-xs font-semibold text-text-primary">
-                  Crash Recovery &amp; Project Health
-                </h2>
-              </div>
-              <Badge variant={recoveryStatus?.recovery_ready ? 'success' : 'default'}>
-                {recoveryStatus?.recovery_ready ? 'Recovery Ready' : 'Inspecting'}
-              </Badge>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
-                <span className="text-[10px] text-text-muted uppercase block">Last Verified Backup</span>
-                <span className="font-medium text-text-primary block truncate">
-                  {recoveryStatus?.last_backup?.backup_filename || 'No backups yet'}
-                </span>
-                <span className="text-[10px] text-text-muted">
-                  {recoveryStatus?.last_backup ? formatBytes(recoveryStatus.last_backup.file_size_bytes) : ''}
-                </span>
+                <div className="space-y-2.5">
+                  <label className="block text-[11px] text-text-secondary">
+                    Snapshot label
+                  </label>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="e.g. milestone_edit, pre_render"
+                      value={backupLabel}
+                      onChange={(e) => setBackupLabel(e.target.value)}
+                      className="h-9 bg-canvas border border-border rounded-lg text-xs text-text-primary placeholder:text-text-muted px-3 flex-1 focus:outline-none focus:border-border-focus"
+                    />
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="h-9 shrink-0"
+                      isLoading={creatingBackup}
+                      onClick={handleCreateBackup}
+                      leftIcon={<Download className="w-3.5 h-3.5" />}
+                    >
+                      Create Backup
+                    </Button>
+                  </div>
+                </div>
               </div>
 
-              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
-                <span className="text-[10px] text-text-muted uppercase block">Interrupted In-Flight Jobs</span>
-                <span className="font-medium font-mono text-text-primary block">
-                  {recoveryStatus?.interrupted_jobs_count || 0}
-                </span>
-                <span className="text-[10px] text-text-muted">
-                  Checkpoints preserved for resume.
-                </span>
+              <p className="text-[11px] text-text-muted leading-relaxed">
+                Creates a consistent, hot SQLite WAL backup verified with{' '}
+                <span className="font-mono text-text-secondary">PRAGMA integrity_check</span>.
+              </p>
+            </Card>
+
+            {/* Recovery Overview */}
+            <Card className="lg:col-span-7 p-4 rounded-2xl border border-border bg-surface flex flex-col justify-between space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <h2 className="text-xs font-semibold text-text-primary">
+                    Crash Recovery &amp; Project Health
+                  </h2>
+                </div>
+                <Badge variant={recoveryStatus?.recovery_ready ? 'success' : 'default'}>
+                  {recoveryStatus?.recovery_ready ? 'Recovery Ready' : 'Inspecting'}
+                </Badge>
               </div>
 
-              <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1">
-                <span className="text-[10px] text-text-muted uppercase block">Missing Media Assets</span>
-                <span className="font-medium font-mono text-text-primary block">
-                  {recoveryStatus?.missing_media_count || 0}
-                </span>
-                <span className="text-[10px] text-text-muted">
-                  Use Relink Media in Media Library.
-                </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 min-w-0">
+                  <span className="text-[11px] text-text-muted block">Last verified backup</span>
+                  <span className="font-medium text-text-primary block truncate" title={recoveryStatus?.last_backup?.backup_filename || 'No backups yet'}>
+                    {recoveryStatus?.last_backup?.backup_filename || 'No backups yet'}
+                  </span>
+                  <span className="text-[11px] font-mono tabular-nums text-text-muted block">
+                    {recoveryStatus?.last_backup ? formatBytes(recoveryStatus.last_backup.file_size_bytes) : 'Create a snapshot'}
+                  </span>
+                </div>
+
+                <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 min-w-0">
+                  <span className="text-[11px] text-text-muted block">Interrupted jobs</span>
+                  <span className={`text-lg font-semibold font-mono tabular-nums block ${(recoveryStatus?.interrupted_jobs_count || 0) > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-text-primary'}`}>
+                    {recoveryStatus?.interrupted_jobs_count || 0}
+                  </span>
+                  <span className="text-[11px] text-text-muted block">
+                    Checkpoints preserved
+                  </span>
+                </div>
+
+                <div className="p-3 bg-canvas-subtle rounded-xl border border-border space-y-1 min-w-0">
+                  <span className="text-[11px] text-text-muted block">Missing media assets</span>
+                  <span className={`text-lg font-semibold font-mono tabular-nums block ${(recoveryStatus?.missing_media_count || 0) > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-text-primary'}`}>
+                    {recoveryStatus?.missing_media_count || 0}
+                  </span>
+                  <span className="text-[11px] text-text-muted block">
+                    Relink in Media Library
+                  </span>
+                </div>
               </div>
-            </div>
-          </Card>
+            </Card>
+          </div>
 
           {/* Existing Backups Table */}
           {(() => {
@@ -1778,15 +1848,15 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                 : backups.filter((b) => classifyBackup(b).kind === backupFilter);
 
             return (
-          <Card className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border pb-2.5">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                <h2 className="text-xs font-semibold text-text-primary">
+          <Card className="p-4 rounded-2xl border border-border bg-surface space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
+              <div className="flex items-center gap-2.5">
+                <Clock className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <h2 className="text-xs font-semibold text-text-primary tabular-nums">
                   Existing Backups ({backups.length})
                 </h2>
               </div>
-              <div className="flex items-center gap-1.5 text-[11px]">
+              <div className="inline-flex flex-wrap items-center gap-0.5 p-0.5 rounded-xl bg-canvas-subtle border border-border text-[11px]">
                 {(
                   [
                     { id: 'all', label: `All (${backups.length})` },
@@ -1798,10 +1868,10 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
                     key={f.id}
                     type="button"
                     onClick={() => setBackupFilter(f.id)}
-                    className={`px-2.5 py-1 rounded-lg border transition ${
+                    className={`px-2.5 py-1 rounded-lg transition-colors tabular-nums ${
                       backupFilter === f.id
-                        ? 'border-brand bg-brand-subtle text-text-primary font-medium'
-                        : 'border-border bg-canvas-subtle text-text-secondary hover:text-text-primary'
+                        ? 'bg-surface border border-border text-text-primary font-medium shadow-2xs'
+                        : 'border border-transparent text-text-secondary hover:text-text-primary'
                     }`}
                   >
                     {f.label}
@@ -1810,45 +1880,49 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               </div>
             </div>
 
-            <p className="text-[11px] text-text-muted">
-              Only <span className="font-mono text-text-primary">zezedit.db</span> is used while running. Automatic{' '}
-              <span className="font-mono">pre_migration_*</span> snapshots are safety copies saved during database upgrades.
+            <p className="text-[11px] text-text-muted leading-relaxed">
+              Only <span className="font-mono text-text-primary">zezedit.db</span> is active while running. Automatic{' '}
+              <span className="font-mono text-text-secondary">pre_migration_*</span> snapshots are safety copies saved during database upgrades.
             </p>
 
             {visibleBackups.length === 0 ? (
-              <p className="text-xs text-text-muted py-4 text-center">No backups match the selected filter.</p>
+              <div className="py-8 px-4 rounded-xl bg-canvas-subtle border border-dashed border-border text-center text-xs text-text-muted">
+                No backups match the selected filter.
+              </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto rounded-xl border border-border">
                 <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-border text-text-muted text-[10px] uppercase">
-                      <th className="py-2 px-3">Filename</th>
-                      <th className="py-2 px-3">Type</th>
-                      <th className="py-2 px-3">Size</th>
-                      <th className="py-2 px-3">Created</th>
-                      <th className="py-2 px-3">Integrity</th>
-                      <th className="py-2 px-3 text-right">Actions</th>
+                  <thead className="bg-canvas-subtle">
+                    <tr className="border-b border-border text-text-muted text-[11px] font-medium">
+                      <th className="py-2.5 px-3">Filename</th>
+                      <th className="py-2.5 px-3">Type</th>
+                      <th className="py-2.5 px-3">Size</th>
+                      <th className="py-2.5 px-3">Created</th>
+                      <th className="py-2.5 px-3">Integrity</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {visibleBackups.map((b) => {
                       const info = classifyBackup(b);
                       return (
-                      <tr key={b.backup_filename} className="hover:bg-canvas-subtle/50 transition">
-                        <td className="py-2 px-3 font-mono text-text-primary text-[11px] truncate max-w-xs">
+                      <tr key={b.backup_filename} className="hover:bg-surface-hover/60 transition-colors">
+                        <td className="py-2.5 px-3 font-mono text-text-primary text-[11px] truncate max-w-xs" title={b.backup_filename}>
                           {b.backup_filename}
                         </td>
-                        <td className="py-2 px-3">
+                        <td className="py-2.5 px-3">
                           <Badge variant={info.variant}>{info.label}</Badge>
                         </td>
-                        <td className="py-2 px-3 font-mono text-text-muted">{formatBytes(b.file_size_bytes)}</td>
-                        <td className="py-2 px-3 text-text-muted">{new Date(b.created_at).toLocaleString()}</td>
-                        <td className="py-2 px-3">
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-text-secondary">{formatBytes(b.file_size_bytes)}</td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-[11px] text-text-muted whitespace-nowrap">
+                          {new Date(b.created_at).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-3">
                           <Badge variant={b.integrity_verified ? 'success' : 'danger'}>
                             {b.integrity_verified ? 'Verified OK' : 'Check Failed'}
                           </Badge>
                         </td>
-                        <td className="py-2 px-3 text-right">
+                        <td className="py-2.5 px-3 text-right">
                           <Button
                             variant="outline"
                             size="sm"
@@ -2279,7 +2353,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
               <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl space-y-1">
                 <span className="text-xs font-semibold text-red-700 dark:text-red-400 block">Issues Detected:</span>
                 {unifiedDiag.database.issues.map((iss, idx) => (
-                  <p key={idx} className="text-xs text-red-300 font-mono">• {iss}</p>
+                  <p key={idx} className="text-xs text-red-700 dark:text-red-300 font-mono">• {iss}</p>
                 ))}
               </div>
             )}

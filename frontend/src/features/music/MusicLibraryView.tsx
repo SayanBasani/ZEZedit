@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Tooltip } from '../../components/ui/Tooltip';
 import {
   analyzeMusicTrack,
   createMusicHook,
@@ -497,13 +498,13 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
               <Music className="w-4 h-4" />
             </div>
             <h1 className="text-xl font-semibold text-text-primary tracking-tight">Music Library &amp; Hooks</h1>
+            <Tooltip content="Manage reusable songs, auto-extracted mood tags, bar-by-bar energy hooks, and pinned prompt notes for auto-matching & swaps." side="bottom">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-border text-[10px] text-text-muted cursor-help">?</span>
+            </Tooltip>
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
               {tracks.length} tracks · 8 Moods
             </span>
           </div>
-          <p className="text-xs text-text-secondary max-w-2xl">
-            Manage reusable songs, auto-extracted mood tags, bar-by-bar energy quality hooks, and custom pinned prompt notes for auto-matching &amp; instant song swaps.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

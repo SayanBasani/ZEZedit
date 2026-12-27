@@ -18,9 +18,15 @@ from app.core.errors import NotFoundError, ProcessingError, MediaFileMissingErro
 from app.db.connection import sqlite_session
 from app.services.audio_extractor import (
     analyze_audio_prosody,
+    analyze_audio_transients,
     extract_audio_16k_mono,
     inspect_audio_stream,
     AudioMetadata,
+)
+from app.services.anime_action_analyzer import (
+    analyze_anime_visual_events,
+    analyze_sakuga_motion,
+    compute_scene_action_weights,
 )
 from app.services.frame_sampler import (
     SampledFrame,
@@ -998,17 +1004,41 @@ class VideoAnalysisPipeline:
 
             t_scene_start = time.monotonic()
             scenes: List[DetectedScene] = []
+            anime_visual = None
+            sakuga_motion = None
+            audio_transients = None
             if media_type == "video" and duration > 0.5:
                 scene_timeout = max(600.0, float(duration) * 0.75)
+                anime_fps = 4.0 if profile == "fast" else (5.0 if profile == "balanced" else 6.0)
                 async with _heartbeat_ticker(
                     effective_job_id, "detecting_scenes", self.job_orchestrator, max_stage_seconds=scene_timeout
                 ):
+                    try:
+                        anime_visual = await asyncio.to_thread(
+                            analyze_anime_visual_events,
+                            media_path,
+                            sample_fps=anime_fps,
+                        )
+                    except Exception as exc:
+                        logger.warning("Anime flash/lighting scan skipped for %s: %s", media_path.name, exc)
+
                     scenes = await asyncio.to_thread(
                         detect_scenes_ffmpeg,
                         media_path,
                         duration_seconds=duration,
                         thumbnails_dir=scenes_dir,
+                        flash_timestamps=(anime_visual.flash_timestamps if anime_visual else None),
                     )
+
+                    try:
+                        sakuga_motion = await asyncio.to_thread(
+                            analyze_sakuga_motion,
+                            media_path,
+                            sample_fps=(4.0 if profile == "fast" else 6.0),
+                            run_optical_flow=(profile != "fast"),
+                        )
+                    except Exception as exc:
+                        logger.warning("Sakuga optical-flow scan skipped for %s: %s", media_path.name, exc)
             else:
                 single_scene = DetectedScene(0, 0.0, max(duration, 1.0), max(duration / 2.0, 0.5), 0.0)
                 scenes = [single_scene]
@@ -1019,7 +1049,7 @@ class VideoAnalysisPipeline:
                 self.update_run_progress(run_id, "cancelled", 70.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
-            # Compute scene-aligned audio prosody & emotion priors when WAV audio is available
+            # Compute scene-aligned audio prosody & 50ms transient/sub-bass impacts when WAV audio is available
             prosody_by_scene: Dict[int, Dict[str, Any]] = {}
             if audio_meta.has_audio and audio_path.exists():
                 seg_dicts = [
@@ -1039,7 +1069,33 @@ class VideoAnalysisPipeline:
                             prosody_by_scene[sc_obj.scene_index] = pw
                 except Exception as exc:
                     logger.warning("Scene audio prosody computation failed: %s", exc)
+                try:
+                    audio_transients = await asyncio.to_thread(
+                        analyze_audio_transients,
+                        audio_path,
+                        window_ms=50.0,
+                    )
+                except Exception as exc:
+                    logger.warning("Audio 50ms transient detection skipped: %s", exc)
             stage_details["audio_prosody"] = audio_meta.prosody_windows[:120]
+
+            # Fuse Phase 25 telemetry into compact JSON summary + per-scene action weights
+            scene_action_weights = compute_scene_action_weights(
+                scenes,
+                visual_telemetry=anime_visual,
+                sakuga_telemetry=sakuga_motion,
+                audio_transients=audio_transients,
+            )
+            stage_details["anime_action_telemetry"] = {
+                "flash_timestamps": (anime_visual.flash_timestamps[:120] if anime_visual else []),
+                "impact_markers_count": (len(anime_visual.impact_markers) if anime_visual else 0),
+                "lighting_bursts": ([b.to_dict() for b in anime_visual.lighting_bursts[:40]] if anime_visual else []),
+                "sakuga_windows": ([w.to_dict() for w in sakuga_motion.action_windows[:40]] if sakuga_motion else []),
+                "optical_flow_refined": (sakuga_motion.optical_flow_windows_refined if sakuga_motion else 0),
+                "audio_peak_timestamps": (audio_transients.peak_timestamps[:120] if audio_transients else []),
+                "audio_impact_count": (len(audio_transients.impact_markers) if audio_transients else 0),
+                "scene_action_weights": {str(k): v for k, v in list(scene_action_weights.items())[:120]},
+            }
 
             # Stage 7: Visual Frame & Shot-Aware Contact Strip Sampling
             stage_details["stage"] = "sampling_frames"
@@ -1066,6 +1122,15 @@ class VideoAnalysisPipeline:
                 for pw in audio_meta.prosody_windows:
                     if pw.get("energy_level") in ("intense", "explosive") or pw.get("prosody_emotions", {}).get("surprise", 0.0) >= 0.5:
                         promising_focus.append(round((float(pw["start_time"]) + float(pw["end_time"])) * 0.5, 2))
+                if anime_visual:
+                    for m in sorted(anime_visual.impact_markers, key=lambda x: x.intensity, reverse=True)[:12]:
+                        promising_focus.append(float(m.timestamp))
+                if sakuga_motion:
+                    for w in sorted(sakuga_motion.action_windows, key=lambda x: x.sakuga_motion_score, reverse=True)[:12]:
+                        promising_focus.append(float(w.peak_timestamp))
+                if audio_transients:
+                    for m in sorted(audio_transients.impact_markers, key=lambda x: x.intensity, reverse=True)[:12]:
+                        promising_focus.append(float(m.timestamp))
                 async with _heartbeat_ticker(
                     effective_job_id, "sampling_frames", self.job_orchestrator, max_stage_seconds=sample_timeout
                 ):
@@ -1077,6 +1142,7 @@ class VideoAnalysisPipeline:
                         duration_seconds=duration,
                         max_strips=max_strips,
                         focus_timestamps=promising_focus or None,
+                        action_weights=scene_action_weights or None,
                     )
             sample_time = round(time.monotonic() - t_sample_start, 2)
             logger.info(

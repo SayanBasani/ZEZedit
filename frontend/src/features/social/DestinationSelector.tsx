@@ -183,8 +183,8 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
       {/* Header & Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-xs font-bold text-white">Publishing Destinations</h3>
-          <p className="text-[11px] text-slate-400">
+          <h3 className="text-xs font-bold text-text-primary">Publishing Destinations</h3>
+          <p className="text-[11px] text-text-muted">
             Choose where this video will be published. Every eligible connected account is selected by default.
           </p>
         </div>
@@ -203,16 +203,16 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
       </div>
 
       {/* Default Preference Selector */}
-      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-        <div className="font-semibold text-slate-200">Default Selection Preference</div>
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 text-[11px] text-slate-300">
+      <div className="p-3 rounded-xl bg-canvas border border-border space-y-2 text-xs">
+        <div className="font-semibold text-text-secondary">Default Selection Preference</div>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 text-[11px] text-text-secondary">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="radio"
               name="destPreferenceMode"
               checked={preferenceMode === 'all_eligible_connected_accounts'}
               onChange={() => void handlePreferenceChange('all_eligible_connected_accounts')}
-              className="text-indigo-600 bg-slate-900 border-border"
+              className="text-indigo-600 bg-surface border-border"
             />
             <span>Select all eligible connected accounts automatically (Default)</span>
           </label>
@@ -222,7 +222,7 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
               name="destPreferenceMode"
               checked={preferenceMode === 'remember_last_selected'}
               onChange={() => void handlePreferenceChange('remember_last_selected')}
-              className="text-indigo-600 bg-slate-900 border-border"
+              className="text-indigo-600 bg-surface border-border"
             />
             <span>Remember my last selected accounts</span>
           </label>
@@ -249,9 +249,9 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
 
       {/* Accounts Grouped by Platform */}
       {loading && accounts.length === 0 ? (
-        <div className="p-6 text-center text-xs text-slate-400">Loading destination accounts...</div>
+        <div className="p-6 text-center text-xs text-text-muted">Loading destination accounts...</div>
       ) : accounts.length === 0 ? (
-        <div className="p-5 rounded-xl bg-slate-950 border border-slate-800 text-center text-xs text-slate-400">
+        <div className="p-5 rounded-xl bg-canvas border border-border text-center text-xs text-text-muted">
           No social accounts connected yet. Open <strong>Social Accounts</strong> to connect YouTube, Instagram, or Facebook.
         </div>
       ) : (
@@ -260,11 +260,11 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
             const list = grouped[plat] || [];
             if (list.length === 0) return null;
             return (
-              <div key={plat} className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-white capitalize border-b border-slate-800 pb-1.5">
+              <div key={plat} className="p-3 rounded-xl bg-canvas border border-border space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-text-primary capitalize border-b border-border pb-1.5">
                   {renderPlatformIcon(plat)}
                   <span>{plat}</span>
-                  <span className="text-[10px] font-mono text-slate-400">({list.length})</span>
+                  <span className="text-[10px] font-mono text-text-muted">({list.length})</span>
                 </div>
 
                 <div className="space-y-1.5">
@@ -280,20 +280,20 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
                             ? 'border-amber-800/40 bg-amber-950/10 opacity-75 cursor-not-allowed'
                             : checked
                             ? 'border-indigo-500/70 bg-indigo-950/25 cursor-pointer'
-                            : 'border-slate-800 bg-slate-900/60 hover:border-slate-700 cursor-pointer'
+                            : 'border-border bg-surface/60 hover:border-border cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           {checked ? (
                             <CheckSquare className="w-4 h-4 text-indigo-400 shrink-0" />
                           ) : (
-                            <Square className="w-4 h-4 text-slate-500 shrink-0" />
+                            <Square className="w-4 h-4 text-text-muted shrink-0" />
                           )}
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold text-white truncate">
+                            <div className="text-xs font-semibold text-text-primary truncate">
                               {acc.user_label || acc.account_name}
                             </div>
-                            <div className="text-[10px] text-slate-400 font-mono truncate">
+                            <div className="text-[10px] text-text-muted font-mono truncate">
                               {acc.account_name} {acc.account_id ? `• ${acc.account_id}` : ''}
                             </div>
                           </div>
@@ -332,11 +332,11 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
       {/* Selection Controls Footer */}
       {accounts.length > 0 && (
         <div className="p-3 rounded-xl bg-surface border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="font-mono text-slate-300">
+          <div className="font-mono text-text-secondary">
             <strong className="text-indigo-400">{selectedCount}</strong> selected destination
             {selectedCount === 1 ? '' : 's'}
             {eligibleAccounts.length < accounts.length && (
-              <span className="text-slate-500 ml-2">
+              <span className="text-text-muted ml-2">
                 ({accounts.length - eligibleAccounts.length} ineligible excluded)
               </span>
             )}
@@ -365,7 +365,7 @@ export const DestinationSelector: React.FC<DestinationSelectorProps> = ({
               size="sm"
               onClick={handleDeselectAll}
               disabled={selectedCount === 0}
-              className="text-xs text-slate-400"
+              className="text-xs text-text-muted"
             >
               Clear selection
             </Button>

@@ -543,9 +543,42 @@ class FfmpegFliteTtsProvider(BaseTtsProvider):
         return voice, 22050
 
 
+EDGE_TTS_VOICE_CATALOG: List[Tuple[str, str, str, str]] = [
+    # (voice_id, display_name, language, gender) — live-verified via edge_tts.list_voices()
+    # Native Hindi (hi-IN)
+    ("hi-IN-SwaraNeural", "Swara (Hindi Female · Warm & Clear)", "hi-IN", "female"),
+    ("hi-IN-MadhurNeural", "Madhur (Hindi Male · Confident & Natural)", "hi-IN", "male"),
+    # Multilingual Neural (fluent Hindi, Hinglish & English)
+    ("en-US-AvaMultilingualNeural", "Ava Multilingual (Female · Expressive Hindi/EN)", "hi-IN", "female"),
+    ("en-US-EmmaMultilingualNeural", "Emma Multilingual (Female · Bright Hindi/EN)", "hi-IN", "female"),
+    ("en-US-AndrewMultilingualNeural", "Andrew Multilingual (Male · Natural Hindi/EN)", "hi-IN", "male"),
+    ("en-US-BrianMultilingualNeural", "Brian Multilingual (Male · Smooth Hindi/EN)", "hi-IN", "male"),
+    ("en-AU-WilliamMultilingualNeural", "William Multilingual (Male · Crisp Hindi/EN)", "hi-IN", "male"),
+    # Indian English (en-IN)
+    ("en-IN-NeerjaExpressiveNeural", "Neerja Expressive (Female · Indian EN)", "en-IN", "female"),
+    ("en-IN-NeerjaNeural", "Neerja (Female · Indian EN)", "en-IN", "female"),
+    ("en-IN-PrabhatNeural", "Prabhat (Male · Indian EN)", "en-IN", "male"),
+]
+
+_EDGE_VOICE_IDS: set[str] = {vid for vid, _n, _l, _g in EDGE_TTS_VOICE_CATALOG}
+
+EDGE_DELIVERY_PROSODY: Dict[str, Tuple[int, int]] = {
+    # (rate_pct, pitch_hz)
+    "storytelling": (0, 0),
+    "dramatic": (-6, -4),
+    "conversational": (4, 2),
+    "explanatory": (-2, 0),
+    "hype": (12, 6),
+    "excited": (10, 5),
+    "sad": (-10, -6),
+    "suspense": (-8, -5),
+    "humorous": (6, 4),
+}
+
+
 class EdgeTtsSlotProvider(BaseTtsProvider):
     provider_id = "edge_tts"
-    display_name = "Edge Neural TTS (Optional Package)"
+    display_name = "Edge Neural TTS (Hindi, Hinglish & EN)"
     quality_tier = "neural"
     requires_network = True
     estimated_download_mb = 0.0
@@ -562,48 +595,85 @@ class EdgeTtsSlotProvider(BaseTtsProvider):
             license_name=self.license_name,
             availability_status="available_verified" if installed else "missing_dependencies",
             availability_reason=(
-                "edge-tts Python package available."
+                f"edge-tts ready with {len(EDGE_TTS_VOICE_CATALOG)} native Hindi, Multilingual & Indian English voices."
                 if installed
-                else "Optional package 'edge-tts' is not installed (no unauthorized auto-install performed)."
+                else "Optional package 'edge-tts' is not installed."
             ),
             voices=[
-                TtsVoiceInfo(voice_id="en-US-AndrewMultilingualNeural", display_name="Andrew Neural", language="en-US", gender="male", provider_id=self.provider_id),
-                TtsVoiceInfo(voice_id="en-US-JennyNeural", display_name="Jenny Neural", language="en-US", gender="female", provider_id=self.provider_id),
+                TtsVoiceInfo(
+                    voice_id=vid,
+                    display_name=dname,
+                    language=lang,
+                    gender=gender,
+                    provider_id=self.provider_id,
+                )
+                for vid, dname, lang, gender in EDGE_TTS_VOICE_CATALOG
             ],
         )
 
     def synthesize(self, **kwargs) -> Tuple[str, int]:
         if importlib.util.find_spec("edge_tts") is None:
-            raise ValidationError("Optional 'edge-tts' package is not installed; use 'windows_sapi' or install with approval.")
+            raise ValidationError("Optional 'edge-tts' package is not installed; use 'kokoro_onnx' or 'windows_sapi'.")
         import asyncio
         import edge_tts
 
         text = _strip_ssml_for_plain(_apply_pronunciation(kwargs["text"], kwargs.get("pronunciation_map") or {}))
-        voice = kwargs.get("voice_id") or "en-US-AndrewMultilingualNeural"
+        pref_gender = str(kwargs.get("preferred_gender") or "").strip().lower()
+        req_voice = (kwargs.get("voice_id") or "").strip()
+        if req_voice in _EDGE_VOICE_IDS:
+            voice = req_voice
+        elif re.search(r"[\u0900-\u097F]", text):
+            voice = "hi-IN-MadhurNeural" if pref_gender == "male" else "hi-IN-SwaraNeural"
+        else:
+            voice = "en-US-AndrewMultilingualNeural" if pref_gender == "male" else "en-US-AvaMultilingualNeural"
+
         delivery = str(kwargs.get("delivery_style") or "storytelling").lower()
-        style_rate, pitch_hint = DELIVERY_STYLE_PROSODY.get(delivery, (1.0, "default"))
-        eff_rate = max(0.55, min(1.75, float(kwargs.get("speaking_rate", 1.0)) * style_rate))
-        pct = int(round((eff_rate - 1.0) * 100.0))
-        rate_str = f"{pct:+d}%"
-        pitch_hz = _parse_pct(pitch_hint) * 2
-        pitch_str = f"{pitch_hz:+d}Hz"
+        base_pct, pitch_hz = EDGE_DELIVERY_PROSODY.get(delivery, (0, 0))
+        user_pct = int(round((float(kwargs.get("speaking_rate", 1.0)) - 1.0) * 100.0))
+        rate_pct = max(-35, min(55, base_pct + user_pct))
+        rate_str = f"{rate_pct:+d}%"
+        pitch_str = f"{max(-20, min(20, pitch_hz)):+d}Hz"
         tmp_mp3 = Path(kwargs["output_wav"]).with_suffix(".edge.mp3")
 
-        async def _run():
-            comm = edge_tts.Communicate(text, voice, rate=rate_str, pitch=pitch_str)
+        async def _run_once(v_name: str):
+            comm = edge_tts.Communicate(text, v_name, rate=rate_str, pitch=pitch_str)
             await comm.save(str(tmp_mp3))
 
-        asyncio.run(_run())
+        last_err: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                asyncio.run(_run_once(voice))
+                if tmp_mp3.exists() and tmp_mp3.stat().st_size > 200:
+                    last_err = None
+                    break
+            except Exception as exc:
+                last_err = exc
+                logger.warning("edge-tts attempt %d failed for %s: %s", attempt + 1, voice, exc)
+                tmp_mp3.unlink(missing_ok=True)
+        if last_err is not None or not tmp_mp3.exists() or tmp_mp3.stat().st_size <= 200:
+            raise ProcessingError(f"Edge Neural TTS failed for '{voice}': {last_err or 'empty audio'}")
+
         ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-        proc = subprocess.run([ffmpeg, "-y", "-i", str(tmp_mp3), "-ar", "22050", "-ac", "1", str(kwargs["output_wav"])], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(
+            [ffmpeg, "-y", "-i", str(tmp_mp3), "-ar", "24000", "-ac", "1", str(kwargs["output_wav"])],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         tmp_mp3.unlink(missing_ok=True)
         if proc.returncode != 0:
             raise ProcessingError(f"Failed converting edge-tts output: {proc.stderr[:200]}")
-        return voice, 22050
+        return voice, 24000
 
 
 KOKORO_VOICE_CATALOG: List[Tuple[str, str, str, str]] = [
     # (voice_id, display_name, language, gender)
+    # Native Hindi (hi-IN) neural voices — bundled offline in voices-v1.0.bin
+    ("hf_alpha", "Alpha (Hindi Female Host)", "hi-IN", "female"),
+    ("hf_beta", "Beta (Hindi Female Narrator)", "hi-IN", "female"),
+    ("hm_omega", "Omega (Hindi Male Host)", "hi-IN", "male"),
+    ("hm_psi", "Psi (Hindi Male Narrator)", "hi-IN", "male"),
+    # English US & UK neural voices
     ("am_michael", "Michael (Warm Male Narrator)", "en-US", "male"),
     ("am_adam", "Adam (Deep Male Host)", "en-US", "male"),
     ("am_eric", "Eric (Crisp Male Commentator)", "en-US", "male"),
@@ -770,7 +840,7 @@ def _resolve_kokoro_voice_embedding(
         return vec
 
     base_vec = np.asarray(kokoro.get_voice_style(base_voice), dtype=np.float32)
-    if not enable_blending:
+    if not enable_blending or base_voice.startswith(("hf_", "hm_")):
         return base_vec
 
     prof = EMOTION_KOKORO_PROFILES.get(emotion, EMOTION_KOKORO_PROFILES["storytelling"])
@@ -978,7 +1048,13 @@ class KokoroOnnxSlotProvider(BaseTtsProvider):
             voice = "am_michael" if pref_gender == "male" else "af_heart"
 
         gender = _KOKORO_GENDER_MAP.get(voice, pref_gender if pref_gender in {"male", "female"} else "female")
-        lang = "en-gb" if voice.startswith(("bm_", "bf_")) else "en-us"
+        raw_text_probe = str(kwargs["text"])
+        if voice.startswith(("hf_", "hm_")) or re.search(r"[\u0900-\u097F]", raw_text_probe):
+            lang = "hi"
+        elif voice.startswith(("bm_", "bf_")):
+            lang = "en-gb"
+        else:
+            lang = "en-us"
         fallback_delivery = str(kwargs.get("delivery_style") or "storytelling").lower()
         user_rate = float(kwargs.get("speaking_rate", 1.0))
         enable_blending = bool(kwargs.get("emotion_blending", True))
@@ -992,7 +1068,7 @@ class KokoroOnnxSlotProvider(BaseTtsProvider):
         # Expand each pause-delimited chunk into individual sentences so each gets its own emotion blend & pace
         sent_items: List[Tuple[str, float, bool]] = []  # (sentence, pause_after_sec, is_explicit_pause)
         for chunk_text, pause_sec in raw_chunks:
-            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", chunk_text) if s.strip()]
+            sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", chunk_text) if s.strip()]
             if not sents:
                 continue
             for si, sent in enumerate(sents):
@@ -1265,6 +1341,17 @@ def get_unified_ai_voice_models_status(settings: Settings) -> Dict[str, object]:
         }
         for vid, dname, lang, gender in KOKORO_VOICE_CATALOG
     ]
+    edge_pkg_ok = importlib.util.find_spec("edge_tts") is not None
+    edge_voices = [
+        {
+            "voice_id": vid,
+            "display_name": dname,
+            "language": lang,
+            "gender": gender,
+            "provider_id": "edge_tts",
+        }
+        for vid, dname, lang, gender in EDGE_TTS_VOICE_CATALOG
+    ]
     return {
         "kokoro": {
             "provider_id": "kokoro_onnx",
@@ -1280,6 +1367,15 @@ def get_unified_ai_voice_models_status(settings: Settings) -> Dict[str, object]:
             "manifest": w_info.get("manifest"),
             "voice_count": len(voices),
             "voices": voices,
+        },
+        "edge_tts": {
+            "provider_id": "edge_tts",
+            "display_name": "Edge Neural TTS (Hindi, Hinglish & EN)",
+            "license": "LGPL-3.0 (edge-tts)",
+            "requires_network": True,
+            "ready": edge_pkg_ok,
+            "voice_count": len(edge_voices),
+            "voices": edge_voices,
         },
         "windows_sapi": {
             "provider_id": "windows_sapi",
@@ -1579,22 +1675,55 @@ class TtsVoiceService:
             delivery_style=req.delivery_style,
         )
 
+    def _resolve_provider_for_voice(
+        self,
+        provider_id: Optional[str],
+        voice_id: Optional[str],
+        text: str,
+    ) -> Tuple[BaseTtsProvider, TtsProviderCapability]:
+        if provider_id:
+            return self._select_provider(provider_id)
+        vid = (voice_id or "").strip()
+        if vid in _EDGE_VOICE_IDS:
+            try:
+                return self._select_provider("edge_tts")
+            except Exception:
+                pass
+        return self._select_provider(None)
+
     def synthesize(self, req: TtsSynthesizeRequest) -> TtsSynthesizeResponse:
-        provider, cap = self._select_provider(req.provider_id)
+        provider, cap = self._resolve_provider_for_voice(req.provider_id, req.voice_id, req.text)
         tts_dir = self.layout.media / req.project_id / "_tts"
         tts_dir.mkdir(parents=True, exist_ok=True)
         out_wav = tts_dir / f"narration_{uuid.uuid4().hex[:10]}.wav"
 
-        voice_used, sr = provider.synthesize(
-            text=req.text,
-            output_wav=out_wav,
-            voice_id=req.voice_id,
-            speaking_rate=req.speaking_rate,
-            delivery_style=req.delivery_style,
-            pronunciation_map=req.pronunciation_map,
-            emotion_blending=req.emotion_blending,
-            preferred_gender=req.preferred_gender,
-        )
+        try:
+            voice_used, sr = provider.synthesize(
+                text=req.text,
+                output_wav=out_wav,
+                voice_id=req.voice_id,
+                speaking_rate=req.speaking_rate,
+                delivery_style=req.delivery_style,
+                pronunciation_map=req.pronunciation_map,
+                emotion_blending=req.emotion_blending,
+                preferred_gender=req.preferred_gender,
+            )
+        except Exception as exc:
+            if provider.provider_id == "edge_tts":
+                logger.warning("edge_tts synthesis failed (%s); falling back to offline provider.", exc)
+                provider, cap = self._select_provider("kokoro_onnx")
+                voice_used, sr = provider.synthesize(
+                    text=req.text,
+                    output_wav=out_wav,
+                    voice_id=None,
+                    speaking_rate=req.speaking_rate,
+                    delivery_style=req.delivery_style,
+                    pronunciation_map=req.pronunciation_map,
+                    emotion_blending=req.emotion_blending,
+                    preferred_gender=req.preferred_gender,
+                )
+            else:
+                raise
         emotion_summary = detect_sentence_emotion(req.text, req.delivery_style)
         probe = probe_media_file(out_wav, ffprobe_path=self.settings.ffprobe_path)
         dur = float(probe.duration_seconds or 1.0)
@@ -1656,7 +1785,7 @@ class TtsVoiceService:
         clean_text = (text or "").strip()[:240]
         if len(clean_text) < 2:
             raise ValidationError("Preview text must be at least 2 characters.")
-        provider, _cap = self._select_provider(provider_id)
+        provider, _cap = self._resolve_provider_for_voice(provider_id, voice_id, clean_text)
         prev_dir = self.layout.temp / "tts_previews"
         prev_dir.mkdir(parents=True, exist_ok=True)
         # Keep directory tidy (retain latest 12 previews)
@@ -1664,13 +1793,29 @@ class TtsVoiceService:
         for old in existing[12:]:
             old.unlink(missing_ok=True)
         out_wav = prev_dir / f"preview_{uuid.uuid4().hex[:10]}.wav"
-        provider.synthesize(
-            text=clean_text,
-            output_wav=out_wav,
-            voice_id=voice_id,
-            speaking_rate=max(0.65, min(1.5, float(speaking_rate))),
-            delivery_style=delivery_style,
-            pronunciation_map={},
-            emotion_blending=True,
-        )
+        try:
+            provider.synthesize(
+                text=clean_text,
+                output_wav=out_wav,
+                voice_id=voice_id,
+                speaking_rate=max(0.65, min(1.5, float(speaking_rate))),
+                delivery_style=delivery_style,
+                pronunciation_map={},
+                emotion_blending=True,
+            )
+        except Exception as exc:
+            if provider.provider_id == "edge_tts":
+                logger.warning("edge_tts preview failed (%s); falling back to offline Kokoro.", exc)
+                fallback_prov, _ = self._select_provider("kokoro_onnx")
+                fallback_prov.synthesize(
+                    text=clean_text,
+                    output_wav=out_wav,
+                    voice_id=None,
+                    speaking_rate=max(0.65, min(1.5, float(speaking_rate))),
+                    delivery_style=delivery_style,
+                    pronunciation_map={},
+                    emotion_blending=True,
+                )
+            else:
+                raise
         return out_wav

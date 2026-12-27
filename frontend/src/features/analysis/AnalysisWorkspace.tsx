@@ -25,6 +25,7 @@ import {
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { Tooltip } from '../../components/ui/Tooltip';
 import {
   cancelAnalysisRun,
   deleteTranscriptCorrection,
@@ -354,25 +355,39 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <select
-                value={profile}
-                onChange={(e) => setProfile(e.target.value as 'fast' | 'balanced' | 'detailed')}
-                className="bg-surface border border-border rounded-lg text-xs px-2.5 py-1.5 text-text-primary focus:outline-none focus:ring-1 focus:ring-brand"
-              >
-                <option value="fast">Fast (Quick scan, fewer frames)</option>
-                <option value="balanced">Balanced (Whisper + scenes + vision)</option>
-                <option value="detailed">Detailed (Dense keyframe inspection)</option>
-              </select>
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-canvas-subtle border border-border">
+                {([
+                  { id: 'fast', label: 'Fast', tip: 'Quick scan with fewer sampled keyframes' },
+                  { id: 'balanced', label: 'Balanced', tip: 'Whisper transcript + scene cuts + vision cues' },
+                  { id: 'detailed', label: 'Detailed', tip: 'Dense keyframe inspection (slower on CPU)' },
+                ] as const).map((opt) => (
+                  <Tooltip key={opt.id} content={opt.tip} side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => setProfile(opt.id)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                        profile === opt.id
+                          ? 'bg-surface border border-border text-text-primary shadow-2xs'
+                          : 'border border-transparent text-text-muted hover:text-text-primary'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  </Tooltip>
+                ))}
+              </div>
 
-              <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer px-1">
-                <input
-                  type="checkbox"
-                  checked={forceReanalysis}
-                  onChange={(e) => setForceReanalysis(e.target.checked)}
-                  className="rounded border-border text-brand focus:ring-brand"
-                />
-                <span>Force fresh</span>
-              </label>
+              <Tooltip content="Skip cached results and run a completely fresh analysis" side="bottom">
+                <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer px-1">
+                  <input
+                    type="checkbox"
+                    checked={forceReanalysis}
+                    onChange={(e) => setForceReanalysis(e.target.checked)}
+                    className="rounded border-border text-brand focus:ring-brand"
+                  />
+                  <span>Fresh</span>
+                </label>
+              </Tooltip>
 
               <Button onClick={handleStartAnalysis} size="sm" variant="primary" className="gap-1.5">
                 <Sparkles className="w-4 h-4" /> Start Analysis

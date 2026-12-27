@@ -454,14 +454,14 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
   return (
     <div className="space-y-4">
       {/* Header + Optional Context + Generate */}
-      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+      <div className="p-3.5 rounded-xl bg-canvas border border-border space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+            <h3 className="text-xs font-bold text-text-primary flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
               AI Social Metadata Assistant
             </h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-text-muted">
               Generates platform-specific titles, captions, and hashtags strictly from this clip&apos;s cached transcript &amp; visual evidence.
             </p>
           </div>
@@ -489,21 +489,21 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             placeholder="Optional topic focus..."
-            className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary placeholder-text-muted"
           />
           <input
             type="text"
             value={tone}
             onChange={(e) => setTone(e.target.value)}
             placeholder="Optional tone (e.g. informative)"
-            className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary placeholder-text-muted"
           />
           <input
             type="text"
             value={audience}
             onChange={(e) => setAudience(e.target.value)}
             placeholder="Optional target audience"
-            className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary placeholder-text-muted"
           />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -511,7 +511,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
             aria-label="Metadata language"
             value={metadataLanguage}
             onChange={(e) => setMetadataLanguage(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary"
           >
             <option value="">Language: Auto (from clip transcript)</option>
             <option value="en">Language: English (en)</option>
@@ -523,7 +523,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
             value={parentVideoTitle}
             onChange={(e) => setParentVideoTitle(e.target.value)}
             placeholder="Optional original/parent video title (user-confirmed)"
-            className="px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-border text-white placeholder-slate-500"
+            className="px-2.5 py-1.5 text-xs rounded-lg bg-surface border border-border text-text-primary placeholder-text-muted"
           />
         </div>
       </div>
@@ -555,7 +555,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-2 border transition ${
                 isSelected
                   ? 'border-indigo-500 bg-indigo-950/40 text-white'
-                  : 'border-border bg-surface text-slate-400 hover:text-white'
+                  : 'border-border bg-surface text-text-muted hover:text-text-primary'
               }`}
             >
               {renderPlatformIcon(plat)}
@@ -575,14 +575,14 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
 
       {/* Active Platform Editor */}
       {!currentDraft ? (
-        <div className="p-6 rounded-xl bg-slate-950 border border-slate-800 text-center text-xs text-slate-400">
+        <div className="p-6 rounded-xl bg-canvas border border-border text-center text-xs text-text-muted">
           Click <strong>Generate AI Metadata</strong> above to create a clip-grounded draft for{' '}
-          <span className="capitalize font-semibold text-white">{activeTab}</span>.
+          <span className="capitalize font-semibold text-text-primary">{activeTab}</span>.
         </div>
       ) : (
         <div className="space-y-4">
           {/* Source Facts vs AI Suggestions Header */}
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] space-y-1.5">
+          <div className="p-3 rounded-xl bg-canvas border border-border text-[11px] space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Badge variant={currentDraft.is_user_edited ? 'info' : 'purple'} className="text-[10px]">
@@ -591,7 +591,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                 <Badge variant={reviewBadgeVariant(currentDraft.validation.status)} className="text-[10px] font-mono">
                   Review: {currentDraft.validation.status}
                 </Badge>
-                <Badge variant="default" className="text-[10px] font-mono border-slate-700 text-slate-300">
+                <Badge variant="default" className="text-[10px] font-mono border-border text-text-secondary">
                   Mode: {currentDraft.generation_mode === 'ai_model' ? `Ollama (${currentDraft.model_name || 'AI'})` : 'Grounded Fallback'}
                 </Badge>
               </div>
@@ -618,7 +618,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
               </div>
             </div>
 
-            <div className="text-slate-300 font-medium">
+            <div className="text-text-secondary font-medium">
               <strong className="text-indigo-300">Evidence Grounding:</strong>{' '}
               {currentDraft.grounding_summary || currentDraft.evidence.evidence_summary || (
                 `${currentDraft.evidence.clip_start_time.toFixed(1)}s–${currentDraft.evidence.clip_end_time.toFixed(1)}s • ${currentDraft.evidence.transcript_segments.length} transcript segment(s) • ${currentDraft.evidence.scene_descriptions.length} scene observation(s)`
@@ -632,10 +632,10 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
 
             {/* Parent Relationship & Quality Indicators (YT-06.2) */}
             {activeTab === 'youtube' && (
-              <div className="pt-2 border-t border-slate-800/80 space-y-2">
+              <div className="pt-2 border-t border-border/80 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                    <Link2 className="w-3.5 h-3.5 text-slate-400" />
+                  <div className="flex items-center gap-1.5 text-[11px] text-text-secondary">
+                    <Link2 className="w-3.5 h-3.5 text-text-muted" />
                     <span>Parent Video:</span>
                     <Badge
                       variant={
@@ -649,37 +649,37 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                       {currentDraft.evidence.parent_relationship_status || 'unavailable'}
                     </Badge>
                     {currentDraft.evidence.parent_video_title && (
-                      <span className="text-slate-200 font-medium truncate max-w-[260px]">
+                      <span className="text-text-secondary font-medium truncate max-w-[260px]">
                         {currentDraft.evidence.parent_video_title}
                       </span>
                     )}
                   </div>
                   {currentDraft.generation_latency_ms != null && (
-                    <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                    <span className="text-[10px] font-mono text-text-muted tabular-nums">
                       {currentDraft.generation_latency_ms.toFixed(1)} ms
                     </span>
                   )}
                 </div>
 
                 {currentDraft.quality_indicators && (
-                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300 tabular-nums">
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-text-secondary tabular-nums">
+                    <span className="px-2 py-0.5 rounded bg-surface border border-border">
                       Quality: <strong>{currentDraft.quality_indicators.overall_score}/100</strong>
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                    <span className="px-2 py-0.5 rounded bg-surface border border-border">
                       Grounding: {currentDraft.quality_indicators.content_grounding}%
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                    <span className="px-2 py-0.5 rounded bg-surface border border-border">
                       Tag Relevance: {currentDraft.quality_indicators.tag_relevance}%
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                    <span className="px-2 py-0.5 rounded bg-surface border border-border">
                       Language: {currentDraft.quality_indicators.language_consistency}%
                     </span>
                   </div>
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                  <span className="text-slate-400">Lock fields:</span>
+                  <span className="text-text-muted">Lock fields:</span>
                   {(['title', 'description', 'tags', 'hashtags'] as const).map((lf) => {
                     const isLocked = (lockedFieldsByPlatform[activeTab] || []).includes(lf);
                     return (
@@ -690,7 +690,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border transition ${
                           isLocked
                             ? 'bg-amber-950/50 border-amber-600/50 text-amber-200'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                            : 'bg-surface border-border text-text-muted hover:text-text-secondary'
                         }`}
                       >
                         {isLocked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
@@ -706,14 +706,14 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
           {/* Variant Selector & Alternative Title Angles */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-slate-400 text-[11px]">Active Style Variant:</span>
+              <span className="text-text-muted text-[11px]">Active Style Variant:</span>
               <button
                 type="button"
                 onClick={() => void handleSelectVariant(activeTab, 'recommended')}
                 className={`px-2.5 py-1 rounded-md text-[11px] border transition ${
                   currentDraft.active_variant_id === 'recommended'
-                    ? 'border-indigo-500 bg-indigo-950/40 text-white font-semibold'
-                    : 'border-border bg-surface text-slate-400 hover:text-white'
+                    ? 'border-indigo-500 bg-indigo-950/40 text-text-primary font-semibold'
+                    : 'border-border bg-surface text-text-muted hover:text-text-primary'
                 }`}
               >
                 Recommended (Clear &amp; Informative)
@@ -727,8 +727,8 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                   }
                   className={`px-2.5 py-1 rounded-md text-[11px] border transition ${
                     currentDraft.active_variant_id === alt.variant_id
-                      ? 'border-indigo-500 bg-indigo-950/40 text-white font-semibold'
-                      : 'border-border bg-surface text-slate-400 hover:text-white'
+                      ? 'border-indigo-500 bg-indigo-950/40 text-text-primary font-semibold'
+                      : 'border-border bg-surface text-text-muted hover:text-text-primary'
                   }`}
                 >
                   {alt.style_label}
@@ -738,13 +738,13 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
 
             {/* Alternative Title Hook Angles */}
             {currentDraft.alternatives && currentDraft.alternatives.length > 0 && (
-              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
+              <div className="p-3.5 rounded-xl bg-surface border border-border space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                    <span className="text-xs font-bold text-white">Alternative Title Angles (Hooks)</span>
+                    <span className="text-xs font-bold text-text-primary">Alternative Title Angles (Hooks)</span>
                   </div>
-                  <span className="text-[10px] text-slate-400">Click to select an angle</span>
+                  <span className="text-[10px] text-text-muted">Click to select an angle</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {currentDraft.alternatives.map((alt) => {
@@ -756,7 +756,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                         className={`p-2.5 rounded-lg border text-left transition flex flex-col justify-between ${
                           isSelected
                             ? 'border-indigo-500 bg-indigo-950/40 shadow-xs'
-                            : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
+                            : 'border-border bg-canvas/80 hover:border-border'
                         }`}
                       >
                         <div className="space-y-1">
@@ -764,11 +764,11 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                             <Badge variant="purple" className="text-[9px]">
                               {alt.style_label}
                             </Badge>
-                            <span className={`text-[10px] font-mono ${altTitle.length > 70 ? 'text-amber-400' : 'text-slate-400'}`}>
+                            <span className={`text-[10px] font-mono ${altTitle.length > 70 ? 'text-amber-400' : 'text-text-muted'}`}>
                               {altTitle.length}/100
                             </span>
                           </div>
-                          <p className="text-xs text-slate-200 font-medium line-clamp-2">
+                          <p className="text-xs text-text-secondary font-medium line-clamp-2">
                             "{altTitle}"
                           </p>
                         </div>
@@ -787,7 +787,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                           className={`mt-2 w-full py-1 text-[11px] font-medium rounded border transition text-center ${
                             isSelected
                               ? 'bg-indigo-600/30 text-indigo-300 border-indigo-500/40'
-                              : 'bg-slate-800 text-slate-300 hover:text-white border-slate-700 hover:bg-slate-700'
+                              : 'bg-surface-hover text-text-secondary hover:text-text-primary border-border hover:bg-surface-hover'
                           }`}
                         >
                           {isSelected ? '✓ Selected' : 'Select This Angle'}
@@ -842,20 +842,20 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                     }
                     regenerating={regenField === 'pinned_comment_suggestion'}
                   />
-                  <p className="text-[10px] text-slate-400 italic">
+                  <p className="text-[10px] text-text-muted italic">
                     Note: YouTube video upload API does not automatically pin comments. You can copy this comment and pin it via YouTube Studio after publishing.
                   </p>
                 </div>
 
                 {/* YouTube Video Tags (Chips UI & 500-char budget) */}
-                <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
+                <div className="p-3.5 rounded-xl bg-surface border border-border space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-white">YouTube Video Tags</span>
-                      <span className="text-[10px] text-slate-400">(Distinct from Hashtags)</span>
+                      <span className="text-xs font-bold text-text-primary">YouTube Video Tags</span>
+                      <span className="text-[10px] text-text-muted">(Distinct from Hashtags)</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className={`text-[11px] font-mono ${tagsBudgetUsed > 500 ? 'text-red-400 font-bold' : tagsBudgetUsed > 450 ? 'text-amber-400' : 'text-slate-400'}`}>
+                      <span className={`text-[11px] font-mono ${tagsBudgetUsed > 500 ? 'text-red-400 font-bold' : tagsBudgetUsed > 450 ? 'text-amber-400' : 'text-text-muted'}`}>
                         {tagsBudgetUsed} / 500 chars budget
                       </span>
                       <button
@@ -871,19 +871,19 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                       <button
                         type="button"
                         onClick={() => handleCopy(currentTags.join(', '), 'yt_all_tags')}
-                        className="px-2 py-0.5 text-[10px] rounded bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition"
+                        className="px-2 py-0.5 text-[10px] rounded bg-surface-hover text-text-secondary hover:text-text-primary border border-border transition"
                       >
                         {copiedField === 'yt_all_tags' ? 'Copied Tags!' : 'Copy Tags'}
                       </button>
                     </div>
                   </div>
-                  <p className="text-[10px] text-slate-400 italic">
+                  <p className="text-[10px] text-text-muted italic">
                     "Tags can be useful if the content of your video is commonly misspelled. Otherwise, tags play a minimal role in your video's discovery." — YouTube Help
                   </p>
                   {/* Tags chips */}
-                  <div className="flex flex-wrap gap-1.5 min-h-[32px] p-2 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="flex flex-wrap gap-1.5 min-h-[32px] p-2 rounded-lg bg-canvas border border-border">
                     {currentTags.length === 0 ? (
-                      <span className="text-[11px] text-slate-500">No tags added yet. Enter keywords below.</span>
+                      <span className="text-[11px] text-text-muted">No tags added yet. Enter keywords below.</span>
                     ) : (
                       currentTags.map((tag, idx) => (
                         <span
@@ -915,7 +915,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                         }
                       }}
                       placeholder="Add tag (e.g. coffee brewing) and press Enter..."
-                      className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-border text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                      className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-canvas border border-border text-text-primary placeholder-text-muted focus:outline-none focus:border-indigo-500"
                     />
                     <Button
                       variant="outline"
@@ -1012,7 +1012,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
               regenerating={regenField === 'hashtags'}
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
               <div className="flex items-center gap-2">
                 {appliedPlatforms[activeTab] ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-950/60 border border-emerald-800/50 text-[11px] text-emerald-300 font-medium">
@@ -1020,7 +1020,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                     Applied to Publishing Form
                   </span>
                 ) : (
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-text-muted">
                     Draft is ready to review and apply
                   </span>
                 )}
@@ -1053,11 +1053,11 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
           </div>
 
           {/* Validation & Risk Review Panel (Stage 5) */}
-          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-canvas border border-border space-y-3 text-xs">
             {/* Overall Summary across selected platforms */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-white flex items-center gap-1.5">
+                <span className="font-bold text-text-primary flex items-center gap-1.5">
                   <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
                   Content Safety &amp; Policy Review
                 </span>
@@ -1079,18 +1079,18 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                   {activeTab}: {renderStatusLabel(currentDraft.validation.status)}
                 </Badge>
                 {currentDraft.validation.review_mode && (
-                  <span className="text-[10px] text-slate-500 font-mono">
+                  <span className="text-[10px] text-text-muted font-mono">
                     Mode: {currentDraft.validation.review_mode}
                   </span>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <label className="flex items-center gap-1.5 text-[11px] text-text-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={runAiReview}
                     onChange={(e) => setRunAiReview(e.target.checked)}
-                    className="rounded border-slate-700 bg-slate-900"
+                    className="rounded border-border bg-surface"
                   />
                   <span>AI-assisted check</span>
                 </label>
@@ -1127,7 +1127,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
               currentDraft.validation.risk_issues.length === 0 &&
               currentDraft.validation.warnings.length === 0 &&
               currentDraft.validation.errors.length === 0 && (
-                <div className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 text-[11px]">
+                <div className="p-2 rounded-lg bg-surface border border-border text-text-secondary text-[11px]">
                   No issues detected in the checks performed.
                 </div>
               )}
@@ -1141,13 +1141,13 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
               return (
                 <div
                   key={issueKey}
-                  className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] space-y-1.5"
+                  className="p-2.5 rounded-lg bg-surface border border-border text-[11px] space-y-1.5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => toggleIssueExpanded(issueKey)}
-                      className="flex items-start gap-1.5 text-left font-semibold text-amber-200 hover:text-white"
+                      className="flex items-start gap-1.5 text-left font-semibold text-amber-200 hover:text-text-primary"
                     >
                       {isExpanded ? (
                         <ChevronDown className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -1169,39 +1169,39 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                   </div>
 
                   {isExpanded && (
-                    <div className="pl-5 space-y-1 text-slate-300 border-l border-slate-700">
+                    <div className="pl-5 space-y-1 text-text-secondary border-l border-border">
                       {issue.rule_id && (
-                        <div className="text-[10px] text-slate-400 font-mono">
+                        <div className="text-[10px] text-text-muted font-mono">
                           Rule: {issue.rule_id} • Category: {issue.category || 'general'} • Confidence:{' '}
                           {issue.confidence || 'medium'} ({issue.rule_source_type || 'internal_heuristic'})
                         </div>
                       )}
                       {issue.matched_text && (
                         <div>
-                          <span className="text-slate-400">Matched text:</span>{' '}
-                          <code className="px-1 py-0.5 rounded bg-slate-950 text-amber-300">
+                          <span className="text-text-muted">Matched text:</span>{' '}
+                          <code className="px-1 py-0.5 rounded bg-canvas text-amber-300">
                             {issue.matched_text}
                           </code>
                         </div>
                       )}
                       {issue.evidence_reference && (
                         <div>
-                          <span className="text-slate-400">Evidence:</span> {issue.evidence_reference}
+                          <span className="text-text-muted">Evidence:</span> {issue.evidence_reference}
                         </div>
                       )}
                       {issue.reason && (
                         <div>
-                          <span className="text-slate-400">Reason:</span> {issue.reason}
+                          <span className="text-text-muted">Reason:</span> {issue.reason}
                         </div>
                       )}
                       {(issue.suggested_remediation || issue.suggestion) && (
                         <div className="text-emerald-300">
-                          <span className="text-slate-400">Remediation:</span>{' '}
+                          <span className="text-text-muted">Remediation:</span>{' '}
                           {issue.suggested_remediation || issue.suggestion}
                         </div>
                       )}
                       {issue.source_url && (
-                        <div className="text-[10px] text-slate-400">
+                        <div className="text-[10px] text-text-muted">
                           Policy Reference: {issue.source_url}
                           {issue.verified_date ? ` (verified ${issue.verified_date})` : ''}
                         </div>
@@ -1211,8 +1211,8 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
 
                   {showReplacement && (
                     <div className="pl-5 flex flex-wrap items-center gap-2 pt-1">
-                      <span className="text-[10px] text-slate-400">Suggested edit:</span>
-                      <code className="text-[10px] px-1.5 py-0.5 rounded bg-slate-950 text-emerald-300 max-w-full truncate">
+                      <span className="text-[10px] text-text-muted">Suggested edit:</span>
+                      <code className="text-[10px] px-1.5 py-0.5 rounded bg-canvas text-emerald-300 max-w-full truncate">
                         {issue.suggested_replacement}
                       </code>
                       <Button
@@ -1240,8 +1240,8 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
             {/* Human-Review Acknowledgement */}
             {(currentDraft.validation.needs_review_count ?? 0) > 0 &&
               currentDraft.validation.status !== 'blocked' && (
-                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-700 flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[11px] text-slate-300">
+                <div className="p-2.5 rounded-lg bg-surface border border-border flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-text-secondary">
                     {currentDraft.validation.acknowledged_by_user && !isActiveDraftDirty
                       ? 'Human-review items acknowledged for this draft version (does not guarantee platform approval).'
                       : 'Human review is recommended for flagged items above.'}
@@ -1265,7 +1265,7 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
                 </div>
               )}
 
-            <div className="text-[10px] text-slate-500 pt-1 border-t border-slate-800">
+            <div className="text-[10px] text-text-muted pt-1 border-t border-border">
               {currentDraft.validation.disclaimer}
             </div>
           </div>
@@ -1307,13 +1307,13 @@ const FieldEditor: React.FC<FieldEditorProps> = ({
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="text-xs font-semibold text-slate-300">{label}</label>
+        <label className="text-xs font-semibold text-text-secondary">{label}</label>
         <div className="flex items-center gap-2 text-[11px]">
           {overFold && advisoryNote && (
             <span className="text-amber-400 font-mono text-[10px]">{advisoryNote}</span>
           )}
           {maxChars !== undefined && (
-            <span className={`font-mono ${overLimit ? 'text-red-400 font-bold' : overFold ? 'text-amber-400' : 'text-slate-400'}`}>
+            <span className={`font-mono ${overLimit ? 'text-red-400 font-bold' : overFold ? 'text-amber-400' : 'text-text-muted'}`}>
               {value.length} / {maxChars}
             </span>
           )}
@@ -1330,7 +1330,7 @@ const FieldEditor: React.FC<FieldEditorProps> = ({
           <button
             type="button"
             onClick={onCopy}
-            className="text-slate-400 hover:text-white flex items-center gap-1"
+            className="text-text-muted hover:text-text-primary flex items-center gap-1"
             title={`Copy ${label}`}
           >
             {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
@@ -1344,7 +1344,7 @@ const FieldEditor: React.FC<FieldEditorProps> = ({
           rows={3}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className={`w-full px-3 py-2 text-xs rounded-lg bg-slate-950 border text-white focus:outline-none ${
+          className={`w-full px-3 py-2 text-xs rounded-lg bg-canvas border text-text-primary focus:outline-none ${
             overLimit ? 'border-red-500' : 'border-border focus:border-indigo-500'
           }`}
         />
@@ -1353,7 +1353,7 @@ const FieldEditor: React.FC<FieldEditorProps> = ({
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className={`w-full px-3 py-2 text-xs rounded-lg bg-slate-950 border text-white focus:outline-none ${
+          className={`w-full px-3 py-2 text-xs rounded-lg bg-canvas border text-text-primary focus:outline-none ${
             overLimit ? 'border-red-500' : 'border-border focus:border-indigo-500'
           }`}
         />

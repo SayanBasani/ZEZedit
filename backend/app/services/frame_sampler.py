@@ -282,6 +282,7 @@ def sample_shot_aware_strips(
     max_strips: int = 60,
     max_dimension: int = 512,
     focus_timestamps: Optional[List[float]] = None,
+    action_weights: Optional[Dict[int, float]] = None,
 ) -> Tuple[List[SampledFrame], List[SampledSceneStrip]]:
     """Sample multi-frame chronological strips per scene so long videos retain motion and scene coverage."""
     settings = get_settings()
@@ -305,20 +306,26 @@ def sample_shot_aware_strips(
             )
         ]
 
-    # Select up to max_strips scenes uniformly across duration, always prioritizing focus-hit scenes
+    # Select up to max_strips scenes: route ~75% to top action/lighting/audio peaks when action_weights present
     focus_list = focus_timestamps or []
+    weights_map = action_weights or {}
     scored_indices: List[Tuple[int, float]] = []
     for idx, sc in enumerate(scenes):
         span = max(0.1, float(sc.end_time) - float(sc.start_time))
         focus_hits = sum(1 for ft in focus_list if sc.start_time <= ft <= sc.end_time)
-        priority = span + (focus_hits * 15.0) + float(sc.change_score or 0.0) * 10.0
+        action_w = float(weights_map.get(int(sc.scene_index), 0.0))
+        if weights_map:
+            priority = (action_w * 40.0) + (focus_hits * 8.0) + float(sc.change_score or 0.0) * 6.0 + min(span, 10.0) * 0.25
+        else:
+            priority = span + (focus_hits * 15.0) + float(sc.change_score or 0.0) * 10.0
         scored_indices.append((idx, priority))
 
     if len(scenes) <= max_strips:
         selected_scene_positions = list(range(len(scenes)))
     else:
-        # Uniform temporal scaffold + top-priority scenes up to max_strips
-        base_positions = {int(round(i * (len(scenes) - 1) / max(1, max_strips // 2 - 1))) for i in range(max(2, max_strips // 2))}
+        # With anime action weights, keep 25% uniform scaffold for narrative context & route 75% to peak action
+        scaffold_count = max(2, max_strips // 4) if weights_map else max(2, max_strips // 2)
+        base_positions = {int(round(i * (len(scenes) - 1) / max(1, scaffold_count - 1))) for i in range(scaffold_count)}
         remaining_budget = max(0, max_strips - len(base_positions))
         by_prio = [idx for idx, _ in sorted(scored_indices, key=lambda x: x[1], reverse=True) if idx not in base_positions]
         selected_scene_positions = sorted(base_positions.union(by_prio[:remaining_budget]))
