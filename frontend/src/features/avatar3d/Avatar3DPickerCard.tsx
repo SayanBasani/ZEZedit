@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
-import { Box, Eye, Sparkles } from 'lucide-react';
+import React, { Suspense, lazy, useState } from 'react';
+import { Box, Eye, Loader2, Sparkles } from 'lucide-react';
 import { AVATAR_3D_PRESETS, Avatar3DMood } from './avatar3dConfig';
-import { Avatar3DPreviewStage } from './Avatar3DPreviewStage';
+
+const Avatar3DPreviewStage = lazy(() =>
+  import('./Avatar3DPreviewStage').then((m) => ({ default: m.Avatar3DPreviewStage })),
+);
 
 export interface Avatar3DPickerCardProps {
   selectedPresetId: string;
@@ -96,13 +99,22 @@ export const Avatar3DPickerCard: React.FC<Avatar3DPickerCardProps> = ({
 
       {showPreview && (
         <div className="pt-1 flex justify-center">
-          <Avatar3DPreviewStage
-            presetId={selectedPresetId}
-            mood={mood}
-            silentObserver={silentObserver}
-            width={180}
-            height={180}
-          />
+          <Suspense
+            fallback={
+              <div className="w-[180px] h-[180px] rounded-xl border border-border bg-canvas/60 flex flex-col items-center justify-center gap-2 text-[11px] text-text-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                <span>Loading 3D preview…</span>
+              </div>
+            }
+          >
+            <Avatar3DPreviewStage
+              presetId={selectedPresetId}
+              mood={mood}
+              silentObserver={silentObserver}
+              width={180}
+              height={180}
+            />
+          </Suspense>
         </div>
       )}
     </div>

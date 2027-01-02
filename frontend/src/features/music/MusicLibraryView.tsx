@@ -13,14 +13,15 @@ import {
   RotateCcw,
   RotateCw,
   Save,
-  Search,
   Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { FilterBar } from '../../components/ui/FilterBar';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import {
   analyzeMusicTrack,
   createMusicHook,
@@ -137,6 +138,8 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
     return projects[0]?.id || '';
   }, [selectedProjectId, projects]);
 
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 180);
+
   const loadTracks = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -144,7 +147,7 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
       const list = await fetchMusicLibrary({
         includeGlobal: true,
         mood: moodFilter !== 'all' ? moodFilter : undefined,
-        query: searchQuery || undefined,
+        query: debouncedSearchQuery || undefined,
       });
       setTracks(list);
       setSelectedTrackId((prev) => {
@@ -156,13 +159,10 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [moodFilter, searchQuery]);
+  }, [moodFilter, debouncedSearchQuery]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadTracks();
-    }, 150);
-    return () => window.clearTimeout(timer);
+    void loadTracks();
   }, [loadTracks]);
 
   const selectedTrack = useMemo(
@@ -599,35 +599,33 @@ export const MusicLibraryView: React.FC<MusicLibraryViewProps> = ({
         </div>
       )}
 
-      {/* Search & 8-Mood Filter Bar */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-[220px] max-w-md">
-          <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search title, artist, tag, or notes..."
-            className="w-full h-9 pl-9 pr-3 rounded-lg bg-surface border border-border text-xs text-text-primary placeholder:text-text-muted"
-          />
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {['all', ...MUSIC_MOOD_TAGS].map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMoodFilter(m)}
-              className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium capitalize transition-colors ${
-                moodFilter === m
-                  ? 'bg-indigo-600 border-indigo-500 text-white'
-                  : 'bg-surface border-border text-text-secondary hover:text-text-primary'
-              }`}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Unified Search & 8-Mood FilterBar */}
+      <FilterBar
+        data-testid="music-library-filter-bar"
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search title, artist, tag, or notes..."
+        filterGroups={[
+          {
+            id: 'mood',
+            label: 'Mood',
+            value: moodFilter,
+            options: [
+              { value: 'all', label: 'All moods' },
+              ...MUSIC_MOOD_TAGS.map((m) => ({
+                value: m,
+                label: m.charAt(0).toUpperCase() + m.slice(1),
+              })),
+            ],
+            onChange: setMoodFilter,
+          },
+        ]}
+        resultCount={`${tracks.length} tracks`}
+        onResetAll={() => {
+          setSearchQuery('');
+          setMoodFilter('all');
+        }}
+      />
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

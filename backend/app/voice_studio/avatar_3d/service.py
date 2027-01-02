@@ -78,13 +78,29 @@ def list_3d_presets() -> List[Dict[str, Any]]:
     ]
 
 
+def _assert_contained_path(path_obj: Path, allowed_roots: List[Path], label: str) -> Path:
+    """Reject path-traversal or arbitrary host paths outside managed storage/temp roots."""
+    resolved = path_obj.resolve()
+    for root in allowed_roots:
+        try:
+            if resolved.is_relative_to(root.resolve()):
+                return resolved
+        except (ValueError, OSError):
+            continue
+    raise ValidationError(f"{label} escapes allowed managed storage/temp directories: {path_obj.name}")
+
+
 def render_3d_avatar_video(
     req: Avatar3DRenderRequest,
     settings: Optional[Settings] = None,
 ) -> Avatar3DRenderResult:
     """Render an H.264/AAC MP4 of an articulated 3D avatar synced to audio (or silent observer)."""
     cfg = settings or get_settings()
-    wav_path = Path(req.audio_path)
+    allowed_roots = [Path(cfg.storage_root).resolve(), Path(tempfile.gettempdir()).resolve()]
+    raw_wav = Path(req.audio_path)
+    if ".." in raw_wav.parts:
+        raise ValidationError("Audio file path cannot contain parent traversal ('..').")
+    wav_path = _assert_contained_path(raw_wav, allowed_roots, "audio_path")
     if not wav_path.is_file():
         raise ValidationError(f"Audio file not found: {wav_path}")
 
@@ -104,13 +120,16 @@ def render_3d_avatar_video(
     )
 
     if req.output_path:
-        out_path = Path(req.output_path)
+        raw_out = Path(req.output_path)
+        if ".." in raw_out.parts:
+            raise ValidationError("Output path cannot contain parent traversal ('..').")
+        out_path = _assert_contained_path(raw_out, allowed_roots, "output_path")
         out_path.parent.mkdir(parents=True, exist_ok=True)
     else:
         layout = StorageLayout.from_root(cfg.storage_root)
         out_dir = layout.media / req.project_id / "_presenter"
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / f"avatar3d_{uuid.uuid4().hex[:10]}.mp4"
+        out_path = _assert_contained_path(out_dir / f"avatar3d_{uuid.uuid4().hex[:10]}.mp4", allowed_roots, "output_path")
 
     preset = AVATAR_3D_PRESETS.get(req.preset_id, AVATAR_3D_PRESETS["neo_3d"])
     base_bg = _make_background(w, h, preset["bg_top_bgr"], preset["bg_bot_bgr"], preset["accent_bgr"])

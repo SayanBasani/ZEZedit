@@ -30,6 +30,10 @@ from app.db.connection import sqlite_session
 from app.services.jobs import JobOrchestrator
 from app.services.media import MediaService
 from app.services.media_pipeline import MediaPipelineService
+from app.services.audio_stem_separator import (
+    extract_instrumental_stem_wav,
+    resolve_stem_cache_path,
+)
 from app.services.media_probe import AUDIO_EXTENSIONS, probe_media_file
 from app.services.music_metadata import extract_music_metadata_hints
 from app.services.projects import ProjectService
@@ -148,6 +152,11 @@ class MusicImportService:
         return p if p.is_file() else None
 
     def _find_yt_dlp(self) -> Optional[str]:
+        import sys
+
+        venv_candidate = Path(sys.executable).resolve().parent / ("yt-dlp.exe" if shutil.which("cmd") else "yt-dlp")
+        if venv_candidate.is_file():
+            return str(venv_candidate)
         found = shutil.which("yt-dlp")
         if found:
             return found
@@ -319,6 +328,20 @@ class MusicImportService:
                 rows = conn.execute("SELECT * FROM music_tracks ORDER BY created_at DESC").fetchall()
 
         records = [self._row_to_track(r) for r in rows]
+        # Deduplicate identical (normalized title, artist) rows, keeping the newest entry
+        # while leaving underlying database rows untouched for safe user-controlled cleanup.
+        seen_keys: set[tuple[str, str]] = set()
+        deduped: List[MusicTrackRecord] = []
+        for r in records:
+            norm_title = re.sub(r"\s+", " ", (r.title or "").strip().lower())
+            norm_artist = re.sub(r"\s+", " ", (r.artist or "").strip().lower())
+            key = (norm_title, norm_artist)
+            if norm_title and key in seen_keys:
+                continue
+            if norm_title:
+                seen_keys.add(key)
+            deduped.append(r)
+        records = deduped
         if mood:
             m_low = mood.strip().lower()
             records = [r for r in records if m_low in [m.lower() for m in r.mood_tags]]
@@ -613,6 +636,17 @@ class MusicImportService:
             generate_proxy_now=False,
             generate_thumbnail_now=False,
         )
+        # ZE-28.4: Eagerly isolate instrumental+percussion stem for clean video_extract DSP analysis
+        try:
+            stem_out = resolve_stem_cache_path(out_path)
+            extract_instrumental_stem_wav(
+                out_path,
+                stem_out,
+                ffmpeg_path=str(self.ffmpeg_path),
+                ffprobe_path=str(self.ffprobe_path),
+            )
+        except Exception as stem_exc:
+            logger.debug("Optional stem separation skipped for %s: %s", out_path.name, stem_exc)
         ext_probe = probe_media_file(out_path, ffprobe_path=self.ffprobe_path)
         hints = extract_music_metadata_hints(
             title=req.title,
@@ -660,6 +694,12 @@ class MusicImportService:
         parsed = urlparse(req.url.strip())
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValidationError("Only valid http:// or https:// audio URLs are supported.")
+
+        clean_url = req.url.strip()
+        existing_tracks = self.list_tracks(project_id, include_global=True)
+        for existing in existing_tracks:
+            if existing.source_url and existing.source_url.strip() == clean_url:
+                return existing
 
         host = parsed.netloc.lower()
         is_yt = any(dom in host for dom in ("youtube.com", "youtu.be", "music.youtube.com"))

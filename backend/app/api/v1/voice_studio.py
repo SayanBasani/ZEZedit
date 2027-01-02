@@ -1,6 +1,6 @@
 """FastAPI routes for ZEZ Voice Studio (Phase 8)."""
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse

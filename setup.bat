@@ -29,6 +29,7 @@ if "%PS_EXE%"=="" (
 
 set "FIRST_ARG=%~1"
 set "PS_ARGS="
+if /I "%FIRST_ARG%"=="Help" set "PS_ARGS=-Help"
 if /I "%FIRST_ARG%"=="Check" set "PS_ARGS=-Check"
 if /I "%FIRST_ARG%"=="Install" set "PS_ARGS=-Install"
 if /I "%FIRST_ARG%"=="Repair" set "PS_ARGS=-Repair"
@@ -36,7 +37,7 @@ if /I "%FIRST_ARG%"=="Diagnostics" set "PS_ARGS=-Diagnostics"
 if /I "%FIRST_ARG%"=="Update" set "PS_ARGS=-Update"
 
 if defined PS_ARGS (
-    "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %PS_ARGS% %2 %3 %4 %5 %6
+    "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %PS_ARGS% %2 %3 %4 %5 %6 %7 %8 %9
 ) else if "%FIRST_ARG%"=="" (
     "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" -Install
 ) else (

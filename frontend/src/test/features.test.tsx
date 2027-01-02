@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { DashboardView } from '../features/dashboard/DashboardView';
-import { ProjectsManager } from '../features/projects/ProjectsManager';
+import { ProjectsManager } from '../legacy_archive/projects/ProjectsManager';
 import { SettingsManager } from '../features/settings/SettingsManager';
 import { ThemeProvider } from '../context/ThemeContext';
 import { ProjectItem, JobItem } from '../types/projects';

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { VoiceStudioView } from '../features/voiceStudio/VoiceStudioView';
+import { VoiceStudioView } from '../legacy_archive/voiceStudio/VoiceStudioView';
 import { MediaAssetItem } from '../types/projects';
 import {
   AudioInspectionResponse,

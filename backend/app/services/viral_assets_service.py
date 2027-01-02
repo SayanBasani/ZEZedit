@@ -88,26 +88,42 @@ BUILTIN_STICKER_SPECS: List[Tuple[str, str]] = [
     ("vs_badge", "VS Badge"),
 ]
 
-# Style -> preferred AudioTextureProfile archetypes & target BPM/bass bands
+# Style -> preferred AudioTextureProfile archetypes & target BPM/bass bands (complete 33/33 registry)
 _STYLE_AUDIO_TARGETS: Dict[str, Tuple[Tuple[str, ...], float, float]] = {
     # style_id -> (preferred_profiles, ideal_bpm, ideal_bass_ratio)
+    "multi_clip_storytelling": (("ambient_aesthetic", "slowed_phonk", "dialogue_review"), 104.0, 0.36),
+    "moment_highlight": (("pop_sfx", "dialogue_review", "ambient_aesthetic"), 112.0, 0.38),
+    "action_music_sync": (("slowed_phonk", "fast_funk"), 128.0, 0.60),
+    "anime_cartoon_action": (("slowed_phonk", "fast_funk"), 130.0, 0.60),
+    "character_edit": (("slowed_phonk", "fast_funk"), 114.0, 0.58),
+    "velocity_edit": (("slowed_phonk", "fast_funk"), 118.0, 0.58),
+    "cinematic_mood": (("ambient_aesthetic", "slowed_phonk"), 105.0, 0.40),
+    "action_compilation": (("fast_funk", "slowed_phonk"), 134.0, 0.58),
+    "beat_sync": (("fast_funk", "slowed_phonk", "pop_sfx"), 128.0, 0.55),
+    "emotional_montage": (("ambient_aesthetic",), 96.0, 0.28),
+    "typography_based": (("pop_sfx", "fast_funk", "dialogue_review"), 118.0, 0.42),
+    "transcript_based": (("dialogue_review", "ambient_aesthetic"), 94.0, 0.26),
+    "ai_voice_commentary": (("dialogue_review", "ambient_aesthetic"), 98.0, 0.28),
+    "ai_avatar_presenter": (("dialogue_review", "ambient_aesthetic"), 98.0, 0.28),
+    "parallel_comparison": (("slowed_phonk", "fast_funk", "pop_sfx"), 116.0, 0.48),
+    "transition_based": (("pop_sfx", "fast_funk", "slowed_phonk"), 126.0, 0.50),
+    "sound_design": (("slowed_phonk", "ambient_aesthetic", "fast_funk"), 110.0, 0.52),
+    "music_driven_montage": (("fast_funk", "slowed_phonk", "pop_sfx"), 124.0, 0.52),
+    "trailer_teaser": (("slowed_phonk", "ambient_aesthetic", "fast_funk"), 108.0, 0.54),
+    "comedy_meme": (("pop_sfx", "dialogue_review"), 116.0, 0.34),
+    "educational_explainer": (("dialogue_review", "ambient_aesthetic"), 96.0, 0.26),
+    "sports_highlight": (("fast_funk", "slowed_phonk"), 132.0, 0.56),
+    "gaming_montage": (("fast_funk", "pop_sfx", "slowed_phonk"), 140.0, 0.54),
+    "travel_aesthetic": (("ambient_aesthetic",), 104.0, 0.30),
+    "custom_prompt_edit": (("ambient_aesthetic", "slowed_phonk", "pop_sfx"), 114.0, 0.44),
     "aura_sigma_freeze": (("slowed_phonk", "fast_funk"), 110.0, 0.68),
     "sfx_amv_flash": (("pop_sfx", "fast_funk", "slowed_phonk"), 142.0, 0.48),
     "vs_crossover_blur": (("slowed_phonk", "fast_funk"), 112.0, 0.64),
     "season_round_progression": (("slowed_phonk", "fast_funk"), 120.0, 0.56),
-    "action_music_sync": (("slowed_phonk", "fast_funk"), 128.0, 0.60),
-    "anime_cartoon_action": (("slowed_phonk", "fast_funk"), 130.0, 0.60),
-    "beat_sync": (("fast_funk", "slowed_phonk", "pop_sfx"), 128.0, 0.55),
-    "velocity_edit": (("slowed_phonk", "fast_funk"), 118.0, 0.58),
-    "twixtor_scenic_aesthetic": (("ambient_aesthetic", "slowed_phonk"), 108.0, 0.35),
-    "travel_aesthetic": (("ambient_aesthetic",), 104.0, 0.30),
-    "emotional_montage": (("ambient_aesthetic",), 96.0, 0.28),
-    "cinematic_mood": (("ambient_aesthetic", "slowed_phonk"), 105.0, 0.40),
-    "two_phase_narrative_drop": (("slowed_phonk", "fast_funk"), 112.0, 0.62),
-    "meme_card_comedy": (("dialogue_review", "pop_sfx"), 100.0, 0.32),
     "split_commentary_presenter": (("dialogue_review", "ambient_aesthetic"), 98.0, 0.28),
-    "ai_voice_commentary": (("dialogue_review", "ambient_aesthetic"), 98.0, 0.28),
-    "ai_avatar_presenter": (("dialogue_review", "ambient_aesthetic"), 98.0, 0.28),
+    "meme_card_comedy": (("dialogue_review", "pop_sfx"), 100.0, 0.32),
+    "twixtor_scenic_aesthetic": (("ambient_aesthetic", "slowed_phonk"), 108.0, 0.35),
+    "two_phase_narrative_drop": (("slowed_phonk", "fast_funk"), 112.0, 0.62),
 }
 
 
@@ -415,28 +431,41 @@ def resolve_sticker_box(position: str, canvas_w: int, canvas_h: int) -> str:
     return f"box:{size}:{size}:{max(0, x)}:{max(0, y)}"
 
 
+# Complete 33/33 style -> canonical mood defaults (all in SUPPORTED_MUSIC_MOODS)
 _STYLE_DEFAULT_MOODS: Dict[str, str] = {
+    "multi_clip_storytelling": "dramatic",
+    "moment_highlight": "dramatic",
+    "action_music_sync": "action",
+    "anime_cartoon_action": "action",
+    "character_edit": "dramatic",
+    "velocity_edit": "action",
+    "cinematic_mood": "dramatic",
+    "action_compilation": "action",
+    "beat_sync": "action",
+    "emotional_montage": "sad",
+    "typography_based": "dramatic",
+    "transcript_based": "ambient",
+    "ai_voice_commentary": "ambient",
+    "ai_avatar_presenter": "ambient",
+    "parallel_comparison": "dramatic",
+    "transition_based": "action",
+    "sound_design": "suspense",
+    "music_driven_montage": "dramatic",
+    "trailer_teaser": "dramatic",
+    "comedy_meme": "comedy",
+    "educational_explainer": "ambient",
+    "sports_highlight": "action",
+    "gaming_montage": "action",
+    "travel_aesthetic": "ambient",
+    "custom_prompt_edit": "dramatic",
     "aura_sigma_freeze": "action",
     "sfx_amv_flash": "action",
     "vs_crossover_blur": "action",
     "season_round_progression": "action",
-    "action_music_sync": "action",
-    "anime_cartoon_action": "action",
-    "action_compilation": "action",
-    "velocity_edit": "action",
-    "sports_highlight": "action",
-    "gaming_montage": "action",
-    "twixtor_scenic_aesthetic": "ambient",
-    "travel_aesthetic": "ambient",
-    "emotional_montage": "sad",
-    "cinematic_mood": "dramatic",
-    "trailer_teaser": "dramatic",
-    "two_phase_narrative_drop": "dramatic",
-    "meme_card_comedy": "comedy",
-    "comedy_meme": "comedy",
     "split_commentary_presenter": "ambient",
-    "ai_voice_commentary": "ambient",
-    "ai_avatar_presenter": "ambient",
+    "meme_card_comedy": "comedy",
+    "twixtor_scenic_aesthetic": "ambient",
+    "two_phase_narrative_drop": "dramatic",
 }
 
 _THEME_MOOD_MAP: Dict[str, str] = {
@@ -593,6 +622,7 @@ def _select_best_hook_window(
     target_duration_sec: float,
     rec_key: str,
     context_tokens: set[str],
+    excluded_hook_counts: Optional[Dict[str, int]] = None,
 ) -> Tuple[float, float, float, Optional[str], str, Optional[str], bool, Optional[str]]:
     """Select the highest-priority hook window (manual/pinned > AI bar-quality > recommendation).
 
@@ -602,14 +632,25 @@ def _select_best_hook_window(
     dur_total = float(getattr(analysis, "duration_seconds", 0.0) or 0.0)
 
     def _fit_window(s: float, e: float) -> Tuple[float, float]:
+        # Expand short hook peaks into a continuous window covering target_duration_sec
+        # so videos play naturally from the best hook instead of repeating a 3-second loop
+        # or truncating the entire montage down to 3 seconds.
         s_clamped = max(0.0, s)
+        target_dur = max(0.5, float(target_duration_sec or 20.0))
         if dur_total > 0.5:
             s_clamped = min(s_clamped, max(0.0, dur_total - 0.5))
-        desired_end = max(e, s_clamped + target_duration_sec)
-        if dur_total > 0.5:
-            desired_end = min(dur_total, desired_end)
-        if desired_end <= s_clamped + 0.5 and dur_total > 0.5:
+        hook_len = max(0.0, e - s_clamped)
+        if hook_len >= target_dur - 0.25:
+            e_clamped = min(dur_total, s_clamped + target_dur) if dur_total > 0.5 else (s_clamped + target_dur)
+            return round(s_clamped, 2), round(max(s_clamped + 0.5, e_clamped), 2)
+
+        # Anchor at hook start (or shift earlier if near end of track so we get a full continuous span)
+        desired_end = s_clamped + target_dur
+        if dur_total > 0.5 and desired_end > dur_total:
             desired_end = dur_total
+            s_clamped = max(0.0, desired_end - target_dur)
+        elif dur_total > 0.5:
+            desired_end = min(dur_total, desired_end)
         return round(s_clamped, 2), round(max(s_clamped + 0.5, desired_end), 2)
 
     best_tuple: Optional[Tuple[float, float, float, float, Optional[str], str, Optional[str], bool, Optional[str]]] = None
@@ -640,6 +681,8 @@ def _select_best_hook_window(
             rank_pts += 2.5
 
         pts = min(15.0, rank_pts + mood_match * 3.5 + hk_energy * 2.5 + note_overlap * 2.0)
+        if excluded_hook_counts and hk_id and excluded_hook_counts.get(str(hk_id), 0) > 0:
+            pts -= 4.5 * int(excluded_hook_counts[str(hk_id)])
         hs, he = _fit_window(float(hk.start_time), float(hk.end_time))
         cand = (pts, hs, he, pts, hk_id, hk_src, hk_label, hk_pin, hk_note or None)
         if best_tuple is None or cand[0] > best_tuple[0]:
@@ -677,6 +720,7 @@ def match_songs_for_style(
     context_text: Optional[str] = None,
     include_global: bool = True,
     exclude_track_ids: Optional[List[str]] = None,
+    exclude_hook_ids: Optional[List[str]] = None,
 ) -> List[StyleMusicMatchItem]:
     """Score all project + global music library tracks across DSP, 8 moods, metadata, and pinned hooks."""
     registry = StyleRegistry()
@@ -694,7 +738,14 @@ def match_songs_for_style(
         preferred_mood=preferred_mood,
         context_text=context_text,
     )
-    excluded_set = {tid for tid in (exclude_track_ids or []) if tid}
+    excluded_track_counts: Dict[str, int] = {}
+    for tid in (exclude_track_ids or []):
+        if tid:
+            excluded_track_counts[tid] = excluded_track_counts.get(tid, 0) + 1
+    excluded_hook_counts: Dict[str, int] = {}
+    for hid in (exclude_hook_ids or []):
+        if hid:
+            excluded_hook_counts[hid] = excluded_hook_counts.get(hid, 0) + 1
     context_tokens = {
         tok
         for tok in (context_text or "").lower().replace("_", " ").replace(",", " ").split()
@@ -753,6 +804,7 @@ def match_songs_for_style(
             target_duration_sec=target_duration_sec,
             rec_key=rec_key,
             context_tokens=context_tokens,
+            excluded_hook_counts=excluded_hook_counts,
         )
 
         # 4. Context / prompt-note keyword relevance (10 pts)
@@ -772,9 +824,11 @@ def match_songs_for_style(
             note_pts = min(10.0, hits * 2.5)
 
         raw_score = dsp_pts + mood_pts + hook_pts + note_pts
-        # Soft batch-diversity penalty so multi-video batches pick varied songs when multiple exist
-        if tr.id in excluded_set:
-            raw_score -= 18.0
+        # Soft round-robin batch-diversity penalty so multi-video batches and repeat runs
+        # rotate evenly across all matching tracks instead of repeating the same song.
+        tr_uses = excluded_track_counts.get(tr.id, 0)
+        if tr_uses > 0:
+            raw_score -= 18.0 * tr_uses
         total_score = int(round(max(5.0, min(99.0, raw_score))))
 
         label_map = {

@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     default_acceleration_mode: str = "cpu"  # "cpu", "auto", "qsv", "nvenc", "amf"
     max_memory_mb: int = 8192
 
+    # ZE-28.6: Configurable Whisper ASR accuracy/speed balance (tiny|base|small|medium|large-v3-turbo|large-v3)
+    whisper_model_size: str = "tiny"
+    whisper_vad_filter: bool = True
+    whisper_beam_size: int = 2
+    whisper_trust_container_language: bool = False
+
     # Large-file ingestion and streaming configuration (P1.3)
     max_upload_size_bytes: int = 2500 * 1024 * 1024  # 2.5 GB maximum upload limit
     upload_chunk_size_bytes: int = 1024 * 1024  # 1 MB bounded chunk buffer

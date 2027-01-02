@@ -36,6 +36,12 @@ from app.core.errors import (
 )
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
+from app.services.character_reid import _cosine_similarity, _has_sface_signal, _pair_similarity_and_threshold
+from app.services.neural_person_detector import (
+    NeuralFaceDetection,
+    detect_faces_neural,
+    extract_neural_person_descriptor,
+)
 from app.services.storage import StorageService
 from app.models.character import (
     BoundingBox,
@@ -109,64 +115,85 @@ class CharacterService:
             logger.debug("Frame extraction failed at t=%.2f: %s", timestamp, e)
             return False
 
-    def _detect_candidate_regions(
+    def _extract_frames_batched(
+        self,
+        video_path: Path,
+        frames_dir: Path,
+        job_record_id: str,
+        interval: float,
+        max_duration: float,
+        max_frames: int,
+    ) -> List[Tuple[float, Path]]:
+        """Extract sampled frames in one batched FFmpeg pass instead of spawning one process per frame."""
+        batch_pattern = frames_dir / f"f_{job_record_id}_%04d.jpg"
+        cmd = [
+            self.ffmpeg_path,
+            "-y",
+            "-loglevel", "error",
+            "-i", str(video_path),
+            "-t", f"{max(0.5, max_duration):.3f}",
+            "-vf", f"fps={1.0 / max(0.2, interval):.4f}",
+            "-frames:v", str(max(1, int(max_frames))),
+            "-q:v", "2",
+            str(batch_pattern),
+        ]
+        results: List[Tuple[float, Path]] = []
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=90.0)
+            files = sorted(frames_dir.glob(f"f_{job_record_id}_*.jpg"))
+            for idx, fp in enumerate(files[:max_frames]):
+                if fp.stat().st_size > 0:
+                    results.append((round(idx * interval, 3), fp))
+        except Exception as exc:
+            logger.debug("Batched character frame extraction fallback: %s", exc)
+        return results
+
+    def _detect_candidate_regions_with_faces(
         self,
         frame_bgr: np.ndarray,
         min_size: int = 30,
-    ) -> List[Tuple[int, int, int, int, str, float]]:
-        """
-        Detect candidate face / person regions in a frame.
-        Uses skin-tone color segmentation (YCrCb) + contour analysis + contrast saliency.
-        Returns list of (x, y, w, h, detection_type, confidence).
-        """
+    ) -> List[Tuple[int, int, int, int, str, float, Optional[NeuralFaceDetection]]]:
+        """Detect face/person candidates returning optional NeuralFaceDetection for 192-D Re-ID descriptors."""
         h, w = frame_bgr.shape[:2]
-        regions: List[Tuple[int, int, int, int, str, float]] = []
+        regions: List[Tuple[int, int, int, int, str, float, Optional[NeuralFaceDetection]]] = []
 
         try:
-            # 1. Skin-tone mask in YCrCb
-            ycrcb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2YCrCb)
-            lower = np.array([0, 133, 77], dtype=np.uint8)
-            upper = np.array([255, 173, 127], dtype=np.uint8)
-            skin_mask = cv2.inRange(ycrcb, lower, upper)
+            neural_dets = detect_faces_neural(
+                frame_bgr,
+                min_box_px=max(16, int(min_size)),
+                allow_structural_fallback=True,
+                storage_root=self.storage_layout.root,
+            )
+            for fdet in neural_dets:
+                bx, by, bw, bh = fdet.bbox
+                regions.append((bx, by, bw, bh, "face", fdet.confidence, fdet))
 
-            # Morphological smoothing to consolidate skin regions
-            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-            skin_mask = cv2.dilate(skin_mask, kernel, iterations=2)
-            skin_mask = cv2.erode(skin_mask, kernel, iterations=1)
-
-            contours, _ = cv2.findContours(skin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-            for c in contours:
-                bx, by, bw, bh = cv2.boundingRect(c)
-                # Filter out tiny noise
-                if bw < min_size or bh < min_size:
-                    continue
-                # Aspect ratio check: Face/head typically 0.6 to 1.6
-                aspect = bh / float(bw)
-                if 0.5 <= aspect <= 2.2:
-                    # Confidence heuristic based on area and centeredness
-                    area_ratio = (bw * bh) / float(w * h)
-                    conf = min(0.95, max(0.60, 0.70 + area_ratio * 2.0))
-                    det_type = "face" if aspect <= 1.4 else "person"
-                    regions.append((bx, by, bw, bh, det_type, conf))
-
-            # 2. If no skin-tone regions found, provide central saliency candidate
             if not regions:
                 cw = int(w * 0.35)
                 ch = int(h * 0.45)
                 cx = int((w - cw) / 2)
                 cy = int(h * 0.20)
-                regions.append((cx, cy, cw, ch, "person", 0.50))
-
+                regions.append((cx, cy, cw, ch, "person", 0.50, None))
         except Exception as e:
             logger.warning("Region detection error: %s", e)
             cw = int(w * 0.35)
             ch = int(h * 0.45)
             cx = int((w - cw) / 2)
             cy = int(h * 0.20)
-            regions.append((cx, cy, cw, ch, "person", 0.50))
+            regions.append((cx, cy, cw, ch, "person", 0.50, None))
 
         return regions
+
+    def _detect_candidate_regions(
+        self,
+        frame_bgr: np.ndarray,
+        min_size: int = 30,
+    ) -> List[Tuple[int, int, int, int, str, float]]:
+        """Detect candidate face / person regions via YuNet + Anime ONNX (backward-compatible tuple format)."""
+        return [
+            (bx, by, bw, bh, det_type, conf)
+            for bx, by, bw, bh, det_type, conf, _ in self._detect_candidate_regions_with_faces(frame_bgr, min_size=min_size)
+        ]
 
     def _generate_thumbnail(
         self,
@@ -344,36 +371,62 @@ class CharacterService:
 
         frames_dir, thumbs_dir = self._ensure_character_dirs(resolved_project_id)
 
-        # Sampling loop with safety upper bound for long-form media
+        # Sampling via single batched FFmpeg pass (per-frame fallback only if batch yields empty)
         interval = max(0.2, config.sample_interval_sec)
-        sampled_timestamps: List[float] = []
         max_duration = config.max_duration_sec if config.max_duration_sec and config.max_duration_sec > 0 else duration
         max_f = config.max_frames if config.max_frames and config.max_frames > 0 else 150
-        t = 0.0
-        while t <= max_duration + 0.01 and len(sampled_timestamps) < max_f:
-            sampled_timestamps.append(round(t, 3))
-            t += interval
+        sampled_frames = self._extract_frames_batched(
+            media_path, frames_dir, job_record_id, interval, max_duration, max_f
+        )
+        if not sampled_frames:
+            t = 0.0
+            idx = 0
+            while t <= max_duration + 0.01 and len(sampled_frames) < max_f:
+                ts = round(t, 3)
+                frame_img_path = frames_dir / f"f_{job_record_id}_{idx:04d}_{ts:.2f}.jpg"
+                if self._extract_frame_at_timestamp(media_path, ts, frame_img_path):
+                    sampled_frames.append((ts, frame_img_path))
+                t += interval
+                idx += 1
+
+        # Preload dialogue segments ONCE instead of opening a SQLite connection per frame
+        dialogue_segments: List[Tuple[str, float, float]] = []
+        try:
+            with sqlite_session(self.db_path) as conn:
+                rows = conn.execute(
+                    "SELECT text, start_time, end_time FROM transcript_segments WHERE media_asset_id = ? ORDER BY start_time ASC",
+                    (config.media_asset_id,),
+                ).fetchall()
+                dialogue_segments = [(str(r[0]), float(r[1]), float(r[2])) for r in rows]
+        except Exception as exc:
+            logger.debug("Preload dialogue segments failed: %s", exc)
+
+        def _match_dialogue(ts_val: float) -> Optional[str]:
+            matches = [row for row in dialogue_segments if row[1] <= ts_val <= row[2]]
+            if not matches:
+                return None
+            text, st, et = min(matches, key=lambda r: r[2] - r[1])
+            return f"[Tentative Dialogue {st:.1f}s-{et:.1f}s]: \"{text}\" (Tentative attribution based on timestamp overlap; Unverified speaker identity)"
 
         detections_by_frame: List[Dict[str, Any]] = []
         total_detections = 0
 
-        for idx, ts in enumerate(sampled_timestamps):
-            frame_img_path = frames_dir / f"f_{job_record_id}_{idx:04d}_{ts:.2f}.jpg"
-            if not self._extract_frame_at_timestamp(media_path, ts, frame_img_path):
-                continue
-
+        for ts, frame_img_path in sampled_frames:
             frame_bgr = cv2.imread(str(frame_img_path))
             if frame_bgr is None:
                 logger.warning("OpenCV could not decode extracted frame image from '%s'", frame_img_path)
                 continue
 
-            regions = self._detect_candidate_regions(frame_bgr, min_size=config.min_face_size)
-            dialogue = self._find_intersecting_dialogue(config.media_asset_id, ts)
+            regions = self._detect_candidate_regions_with_faces(frame_bgr, min_size=config.min_face_size)
+            dialogue = _match_dialogue(ts)
 
-            for bx, by, bw, bh, det_type, conf in regions:
+            for bx, by, bw, bh, det_type, conf, fdet in regions:
                 obs_id = f"obs_{uuid.uuid4().hex[:12]}"
                 thumb_path = thumbs_dir / f"{obs_id}.jpg"
                 self._generate_thumbnail(frame_bgr, (bx, by, bw, bh), thumb_path)
+                descriptor = extract_neural_person_descriptor(
+                    frame_bgr, (bx, by, bw, bh), face_det=fdet, storage_root=self.storage_layout.root
+                )
 
                 detections_by_frame.append({
                     "id": obs_id,
@@ -384,17 +437,20 @@ class CharacterService:
                     "detection_type": det_type,
                     "confidence": conf,
                     "dialogue": dialogue,
+                    "descriptor": descriptor,
+                    "has_sface": _has_sface_signal(descriptor),
+                    "detector_kind": fdet.detector_kind if fdet else "saliency_fallback",
                 })
                 total_detections += 1
 
         # ---------------------------------------------------------------------
-        # Spatial-temporal provisional clustering into Candidates
+        # Neural Re-ID Clustering (192-D descriptors + same-frame cannot-link)
         # ---------------------------------------------------------------------
-        # Cluster detections based on temporal gap and spatial centroid distance
-        clusters: List[List[Dict[str, Any]]] = []
-
+        cluster_buckets: List[Dict[str, Any]] = []
         for det in detections_by_frame:
-            placed = False
+            ts_key = round(float(det["timestamp"]), 3)
+            desc = det.get("descriptor") or []
+            has_sf = bool(det.get("has_sface"))
             bx = det["bounding_box"]["x"]
             by = det["bounding_box"]["y"]
             bw = det["bounding_box"]["width"]
@@ -402,27 +458,53 @@ class CharacterService:
             cx = bx + bw / 2.0
             cy = by + bh / 2.0
 
-            for cl in clusters:
-                last_det = cl[-1]
-                time_gap = det["timestamp"] - last_det["timestamp"]
-                # Must be within 3.5 seconds
-                if 0.0 <= time_gap <= 3.5:
-                    last_bx = last_det["bounding_box"]["x"]
-                    last_by = last_det["bounding_box"]["y"]
-                    last_bw = last_det["bounding_box"]["width"]
-                    last_bh = last_det["bounding_box"]["height"]
-                    last_cx = last_bx + last_bw / 2.0
-                    last_cy = last_by + last_bh / 2.0
+            best_bucket: Optional[Dict[str, Any]] = None
+            best_score = -1.0
+            for bucket in cluster_buckets:
+                # Same-frame cannot-link: two detections in the exact same frame can never collapse
+                if ts_key in bucket["timestamps"]:
+                    continue
+                if desc and bucket["centroid"]:
+                    sim, thresh = _pair_similarity_and_threshold(
+                        desc,
+                        has_sf,
+                        bucket["centroid"],
+                        bucket["has_sface"],
+                        default_appearance_thresh=0.78,
+                    )
+                    if sim >= thresh and sim > best_score:
+                        best_score = sim
+                        best_bucket = bucket
+                else:
+                    last_det = bucket["items"][-1]
+                    time_gap = det["timestamp"] - last_det["timestamp"]
+                    if 0.0 <= time_gap <= 3.5:
+                        lx = last_det["bounding_box"]["x"] + last_det["bounding_box"]["width"] / 2.0
+                        ly = last_det["bounding_box"]["y"] + last_det["bounding_box"]["height"] / 2.0
+                        if math.hypot(cx - lx, cy - ly) < max(bw, last_det["bounding_box"]["width"]) * 1.5:
+                            best_bucket = bucket
+                            break
 
-                    # Normalized spatial distance
-                    dist = math.hypot(cx - last_cx, cy - last_cy)
-                    if dist < max(bw, last_bw) * 1.5:
-                        cl.append(det)
-                        placed = True
-                        break
+            if best_bucket is not None:
+                best_bucket["items"].append(det)
+                best_bucket["timestamps"].add(ts_key)
+                best_bucket["has_sface"] = best_bucket["has_sface"] or has_sf
+                if desc and best_bucket["centroid"]:
+                    valid = [x["descriptor"] for x in best_bucket["items"] if x.get("descriptor")]
+                    if valid:
+                        dim = len(desc)
+                        mean_v = [sum(v[k] for v in valid) / len(valid) for k in range(dim)]
+                        norm_v = math.sqrt(sum(val * val for val in mean_v))
+                        best_bucket["centroid"] = [val / norm_v for val in mean_v] if norm_v > 1e-9 else mean_v
+            else:
+                cluster_buckets.append({
+                    "items": [det],
+                    "timestamps": {ts_key},
+                    "centroid": list(desc),
+                    "has_sface": has_sf,
+                })
 
-            if not placed:
-                clusters.append([det])
+        clusters: List[List[Dict[str, Any]]] = [b["items"] for b in cluster_buckets]
 
         # Save candidates and observations into database
         candidates_count = len(clusters)
@@ -450,7 +532,7 @@ class CharacterService:
                         sampled_screen_time_seconds, estimated_screen_time_seconds,
                         representative_thumbnail_path, detection_methodology,
                         clustering_confidence, notes, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, 'provisional', ?, ?, ?, ?, 'opencv_haar_spatial_temporal', ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, 'provisional', ?, ?, ?, ?, 'neural_yunet_anime_reid', ?, ?, ?, ?)
                     """,
                     (
                         cand_id,
@@ -476,7 +558,7 @@ class CharacterService:
                             timestamp, frame_path, thumbnail_path, bounding_box,
                             detection_type, confidence, detection_method,
                             unverified_dialogue, is_detached, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'opencv_haar', ?, 0, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                         """,
                         (
                             det["id"],
@@ -490,6 +572,7 @@ class CharacterService:
                             json.dumps(det["bounding_box"]),
                             det["detection_type"],
                             det["confidence"],
+                            det.get("detector_kind", "neural_yunet_anime_reid"),
                             det["dialogue"],
                             now,
                         ),
@@ -507,7 +590,7 @@ class CharacterService:
                 WHERE id = ?
                 """,
                 (
-                    len(sampled_timestamps),
+                    len(sampled_frames),
                     total_detections,
                     candidates_count,
                     now,

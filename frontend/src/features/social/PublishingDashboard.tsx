@@ -24,6 +24,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { FilterBar } from '../../components/ui/FilterBar';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { sharedPollingCoordinator } from '../../services/pollingCoordinator';
 import {
   cancelPublishJob,
   fetchPublishRequestStatus,
@@ -120,18 +121,25 @@ export const PublishingDashboard: React.FC<PublishingDashboardProps> = ({
     }
   }, [activeTab, loadHistoryData]);
 
-  // Active Request Polling
+  // Active Request Polling via sharedPollingCoordinator
   const hasActiveJobs = Boolean(request?.jobs?.some((j) => ACTIVE_JOB_STATUSES.has(j.status)));
 
   useEffect(() => {
     if (!hasActiveJobs || !request?.id || !onRequestUpdated) return;
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void fetchPublishRequestStatus(request.id)
-        .then((updated) => onRequestUpdated(updated))
-        .catch(() => {});
-    }, 2500);
-    return () => clearInterval(timer);
+    const reqId = request.id;
+    const unsub = sharedPollingCoordinator.subscribe(
+      `publish-request:${reqId}`,
+      {
+        intervalMs: 2500,
+        maxBackoffMs: 30000,
+        pauseWhenHidden: true,
+        shouldPoll: () => hasActiveJobs,
+        fetcher: () => fetchPublishRequestStatus(reqId),
+        onData: (updated) => onRequestUpdated(updated),
+      },
+      false,
+    );
+    return () => unsub();
   }, [hasActiveJobs, request?.id, onRequestUpdated]);
 
   const refreshActiveRequest = async () => {

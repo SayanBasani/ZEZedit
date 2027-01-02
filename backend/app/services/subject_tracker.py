@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.models.reframing import DetectedSubject, SubjectTrack
+from app.services.neural_person_detector import detect_faces_neural
 
 logger = logging.getLogger("zezedit.reframing.tracker")
 
@@ -41,6 +42,148 @@ def _compute_iou(boxA: Tuple[float, float, float, float], boxB: Tuple[float, flo
     unionArea = areaA + areaB - interArea
 
     return interArea / unionArea if unionArea > 0 else 0.0
+
+
+class _BoxKalmanFilter:
+    """8-state constant-velocity Kalman filter [cx, cy, aspect, height, vx, vy, va, vh] for ByteTrack."""
+
+    def __init__(self, bbox: Tuple[float, float, float, float]) -> None:
+        x, y, w, h = bbox
+        cx = x + w * 0.5
+        cy = y + h * 0.5
+        hh = max(2.0, float(h))
+        aa = max(0.1, float(w) / hh)
+        self.x = np.array([cx, cy, aa, hh, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+        self.P = np.diag([10.0, 10.0, 0.05, 10.0, 50.0, 50.0, 0.2, 50.0])
+        self.F = np.eye(8, dtype=np.float64)
+        for i in range(4):
+            self.F[i, i + 4] = 1.0
+        self.H = np.zeros((4, 8), dtype=np.float64)
+        for i in range(4):
+            self.H[i, i] = 1.0
+        self.Q = np.diag([1.0, 1.0, 0.01, 1.0, 4.0, 4.0, 0.04, 4.0])
+        self.R = np.diag([4.0, 4.0, 0.04, 4.0])
+
+    def predict(self, dt_scale: float = 1.0, shift_xy: Tuple[float, float] = (0.0, 0.0)) -> Tuple[float, float, float, float]:
+        dt = max(0.1, min(3.0, float(dt_scale)))
+        F = np.eye(8, dtype=np.float64)
+        for i in range(4):
+            F[i, i + 4] = dt
+        self.x = F @ self.x
+        # Compensate global camera pan/tilt shift before association
+        self.x[0] += float(shift_xy[0])
+        self.x[1] += float(shift_xy[1])
+        self.x[2] = max(0.15, min(6.0, float(self.x[2])))
+        self.x[3] = max(4.0, float(self.x[3]))
+        self.P = F @ self.P @ F.T + (self.Q * dt)
+        return self.predicted_box()
+
+    def update(self, bbox: Tuple[float, float, float, float]) -> None:
+        bx, by, bw, bh = bbox
+        hh = max(2.0, float(bh))
+        aa = max(0.15, min(6.0, float(bw) / hh))
+        z = np.array([bx + bw * 0.5, by + bh * 0.5, aa, hh], dtype=np.float64)
+        y = z - (self.H @ self.x)
+        S = self.H @ self.P @ self.H.T + self.R
+        K = self.P @ self.H.T @ np.linalg.inv(S)
+        self.x = self.x + (K @ y)
+        self.x[2] = max(0.15, min(6.0, float(self.x[2])))
+        self.x[3] = max(4.0, float(self.x[3]))
+        eye = np.eye(8, dtype=np.float64)
+        self.P = (eye - K @ self.H) @ self.P
+
+    def predicted_box(self) -> Tuple[float, float, float, float]:
+        cx, cy, aa, hh = float(self.x[0]), float(self.x[1]), float(self.x[2]), float(self.x[3])
+        ww = max(2.0, aa * hh)
+        return (cx - ww * 0.5, cy - hh * 0.5, ww, max(2.0, hh))
+
+
+def _hungarian_assignment(cost_matrix: "np.ndarray") -> List[Tuple[int, int]]:
+    """Pure-NumPy Jonker/Kuhn-Munkres Hungarian optimal linear assignment (no scipy dependency)."""
+    rows, cols = cost_matrix.shape
+    if rows == 0 or cols == 0:
+        return []
+    n = max(rows, cols)
+    pad_val = float(np.max(cost_matrix)) + 1.0 if cost_matrix.size else 1.0
+    C = np.full((n + 1, n + 1), pad_val, dtype=np.float64)
+    C[1 : rows + 1, 1 : cols + 1] = cost_matrix.astype(np.float64)
+
+    u = np.zeros(n + 1, dtype=np.float64)
+    v = np.zeros(n + 1, dtype=np.float64)
+    p = np.zeros(n + 1, dtype=np.int64)
+    way = np.zeros(n + 1, dtype=np.int64)
+
+    for i in range(1, n + 1):
+        p[0] = i
+        j0 = 0
+        minv = np.full(n + 1, np.inf, dtype=np.float64)
+        used = np.zeros(n + 1, dtype=bool)
+        while True:
+            used[j0] = True
+            i0 = p[j0]
+            delta = np.inf
+            j1 = 0
+            for j in range(1, n + 1):
+                if not used[j]:
+                    cur = C[i0, j] - u[i0] - v[j]
+                    if cur < minv[j]:
+                        minv[j] = cur
+                        way[j] = j0
+                    if minv[j] < delta:
+                        delta = minv[j]
+                        j1 = j
+            for j in range(n + 1):
+                if used[j]:
+                    u[p[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:
+            j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+            if j0 == 0:
+                break
+
+    pairs: List[Tuple[int, int]] = []
+    for j in range(1, cols + 1):
+        i = int(p[j])
+        if 1 <= i <= rows:
+            pairs.append((i - 1, j - 1))
+    return pairs
+
+
+def _estimate_global_camera_shift(prev_img: Any, cur_img: Any) -> Tuple[float, float, Optional[Any]]:
+    """Estimate affine global camera pan/tilt (tx, ty) and optional warped previous gray image."""
+    if not _OPENCV_AVAILABLE or prev_img is None or cur_img is None:
+        return 0.0, 0.0, None
+    try:
+        g0 = cv2.cvtColor(prev_img, cv2.COLOR_BGR2GRAY) if prev_img.ndim == 3 else prev_img
+        g1 = cv2.cvtColor(cur_img, cv2.COLOR_BGR2GRAY) if cur_img.ndim == 3 else cur_img
+        if g0.shape[:2] != g1.shape[:2]:
+            return 0.0, 0.0, None
+        pts0 = cv2.goodFeaturesToTrack(g0, maxCorners=48, qualityLevel=0.02, minDistance=8, blockSize=5)
+        if pts0 is None or len(pts0) < 6:
+            return 0.0, 0.0, g0
+        pts1, st, _ = cv2.calcOpticalFlowPyrLK(g0, g1, pts0, None, winSize=(15, 15), maxLevel=2)
+        if pts1 is None or st is None:
+            return 0.0, 0.0, g0
+        ok = st.ravel() == 1
+        if int(np.sum(ok)) < 6:
+            return 0.0, 0.0, g0
+        mat, inliers = cv2.estimateAffinePartial2D(pts0[ok], pts1[ok], method=cv2.RANSAC, ransacReprojThreshold=2.5)
+        if mat is None or inliers is None or float(np.mean(inliers)) < 0.60:
+            return 0.0, 0.0, g0
+        tx = float(mat[0, 2])
+        ty = float(mat[1, 2])
+        h, w = g0.shape[:2]
+        warped = cv2.warpAffine(g0, mat, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return tx, ty, warped
+    except Exception:
+        return 0.0, 0.0, None
 
 
 class SubjectTracker:
@@ -154,45 +297,15 @@ class SubjectTracker:
             frame_area = w * h
 
             # -------------------------------------------------------------
-            # Stage 1: Face & Person Detection via YCrCb Skin Tone Analysis
+            # Stage 1: Neural Human & Anime Face Detection (YuNet + Anime ONNX)
             # -------------------------------------------------------------
-            ycrcb = cv2.cvtColor(img, cv2.COLOR_BGR2YCrCb)
-            # Standard physiological skin color chroma range in YCrCb
-            skin_mask = cv2.inRange(ycrcb, (0, 133, 77), (255, 173, 127))
-
-            morph_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-            skin_mask = cv2.morphologyEx(skin_mask, cv2.MORPH_OPEN, morph_kernel)
-            skin_mask = cv2.morphologyEx(skin_mask, cv2.MORPH_CLOSE, morph_kernel)
-
-            skin_contours, _ = cv2.findContours(skin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
             occupied_boxes: List[Tuple[float, float, float, float]] = []
-
-            for cnt in skin_contours:
-                area = cv2.contourArea(cnt)
-                # Filter small noise (< 0.15% frame area) and extreme full-frame coverage (> 85%)
-                if area < (frame_area * 0.0015) or area > (frame_area * 0.85):
-                    continue
-
-                bx, by, bw, bh = cv2.boundingRect(cnt)
-                aspect = bh / max(1.0, bw)
-
-                # Classify based on bounding geometry & skin tone distribution
-                if aspect >= 1.3:
-                    cat = "person"
-                    conf = 0.88
-                elif 0.7 <= aspect < 1.3:
-                    cat = "face"
-                    conf = 0.90
-                else:
-                    cat = "person"
-                    conf = 0.82
-
+            for fdet in detect_faces_neural(img, allow_structural_fallback=True):
+                bx, by, bw, bh = fdet.bbox
                 sx = round(bx * scale_x, 1)
                 sy = round(by * scale_y, 1)
                 sw = round(bw * scale_x, 1)
                 sh = round(bh * scale_y, 1)
-
                 detections.append(
                     DetectedSubject(
                         timestamp=timestamp,
@@ -200,8 +313,8 @@ class SubjectTracker:
                         box_y=sy,
                         box_w=sw,
                         box_h=sh,
-                        confidence=conf,
-                        category=cat,
+                        confidence=fdet.confidence,
+                        category="face",
                     )
                 )
                 occupied_boxes.append((sx, sy, sw, sh))
@@ -264,16 +377,20 @@ class SubjectTracker:
                 occupied_boxes.append(candidate_box)
 
             # -------------------------------------------------------------
-            # Stage 3: Temporal Motion Differencing (Moving Subjects)
+            # Stage 3: Global-Motion-Compensated Temporal Differencing
             # -------------------------------------------------------------
             if prev_img is not None and _OPENCV_AVAILABLE:
                 try:
                     prev_gray = cv2.cvtColor(prev_img, cv2.COLOR_BGR2GRAY) if len(prev_img.shape) == 3 else prev_img
                     if prev_gray.shape[:2] == gray.shape[:2]:
-                        diff = cv2.absdiff(prev_gray, gray)
-                        _, motion_thresh = cv2.threshold(diff, 18, 255, cv2.THRESH_BINARY)
+                        # Subtract affine global camera pan so panning backgrounds don't trigger fake moving boxes
+                        _, _, warped_prev = _estimate_global_camera_shift(prev_gray, gray)
+                        ref_gray = warped_prev if warped_prev is not None else prev_gray
+                        diff = cv2.absdiff(ref_gray, gray)
+                        _, motion_thresh = cv2.threshold(diff, 22, 255, cv2.THRESH_BINARY)
                         motion_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
-                        motion_mask = cv2.morphologyEx(motion_thresh, cv2.MORPH_OPEN, morph_kernel)
+                        open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+                        motion_mask = cv2.morphologyEx(motion_thresh, cv2.MORPH_OPEN, open_kernel)
                         motion_mask = cv2.morphologyEx(motion_mask, cv2.MORPH_CLOSE, motion_kernel)
                         motion_contours, _ = cv2.findContours(motion_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                         for cnt in motion_contours:
@@ -373,16 +490,21 @@ class SubjectTracker:
         source_h: int,
         scene_cut_timestamps: Optional[List[float]] = None,
     ) -> List[SubjectTrack]:
-        """Associate detections across temporal samples into stable SubjectTracks
+        """ByteTrack two-stage temporal association (Kalman + Hungarian + camera-motion compensation).
 
-        using genuine TrackerMIL trackers and IoU/centroid association.
+        Stage 1 matches active tracks against high-confidence detections (>=0.50).
+        Stage 2 rescues remaining unmatched tracks against low-confidence detections (0.20-0.50) via IoU
+        so motion blur / partial occlusions never shatter track IDs or spawn ghost tracks.
         """
         scene_cuts = sorted(scene_cut_timestamps or [])
         tracks: List[SubjectTrack] = []
         active_tracks: List[SubjectTrack] = []
+        kalman_filters: Dict[str, _BoxKalmanFilter] = {}
         active_trackers: Dict[str, Any] = {}
         next_track_id = 1
         prev_img = None
+        prev_ts: Optional[float] = None
+        base_step = 1.0 / max(1.0, self.sample_fps)
 
         for timestamp, img_path in samples:
             # 1. Scene boundary cut check
@@ -392,172 +514,175 @@ class SubjectTracker:
                 cut_occurred = True
 
             if cut_occurred:
-                # Terminate active tracks cleanly across scene cut boundary
                 for trk in active_tracks:
                     trk.is_active = False
                 active_tracks = []
+                kalman_filters.clear()
                 active_trackers.clear()
                 prev_img = None
+                prev_ts = None
 
-            # 2. Read image frame
+            # 2. Read image frame & estimate global camera shift
             img = cv2.imread(str(img_path)) if _OPENCV_AVAILABLE else None
             h, w = (img.shape[:2]) if img is not None else (source_h, source_w)
-            scale_x = source_w / w
-            scale_y = source_h / h
+            scale_x = source_w / max(1, w)
+            scale_y = source_h / max(1, h)
+            shift_src = (0.0, 0.0)
+            if img is not None and prev_img is not None:
+                tx, ty, _ = _estimate_global_camera_shift(prev_img, img)
+                shift_src = (tx * scale_x, ty * scale_y)
 
-            # 3. Predict positions for active tracks via TrackerMIL
-            mil_predictions: Dict[str, Tuple[float, float, float, float]] = {}
-            if img is not None and self._has_tracker_mil:
-                for trk in list(active_tracks):
-                    tid = trk.track_id
-                    tracker = active_trackers.get(tid)
-                    if tracker is not None:
-                        try:
-                            ok, bbox = tracker.update(img)
-                            if ok and bbox[2] > 0 and bbox[3] > 0:
-                                mil_predictions[tid] = (
-                                    bbox[0] * scale_x,
-                                    bbox[1] * scale_y,
-                                    bbox[2] * scale_x,
-                                    bbox[3] * scale_y,
-                                )
-                        except Exception:
-                            active_trackers.pop(tid, None)
+            dt_scale = ((timestamp - prev_ts) / base_step) if (prev_ts is not None and timestamp > prev_ts) else 1.0
+            prev_ts = timestamp
 
-            # 4. Detect subjects in current frame with temporal motion differencing
+            # 3. Predict active track boxes via Kalman filter (camera-shift compensated)
+            predicted_boxes: Dict[str, Tuple[float, float, float, float]] = {}
+            for trk in active_tracks:
+                tid = trk.track_id
+                kf = kalman_filters.get(tid)
+                if kf is not None and _OPENCV_AVAILABLE:
+                    predicted_boxes[tid] = kf.predict(dt_scale=dt_scale, shift_xy=shift_src)
+                else:
+                    ld = trk.detections[-1]
+                    predicted_boxes[tid] = (ld.box_x + shift_src[0], ld.box_y + shift_src[1], ld.box_w, ld.box_h)
+
+            # 4. Detect subjects in current frame (with camera-compensated motion differencing)
             frame_input = img if img is not None else img_path
             detections = self.detect_subjects_in_frame(frame_input, timestamp, source_w, source_h, prev_img=prev_img)
             if img is not None:
                 prev_img = img.copy()
 
-            matched_detection_indices = set()
-            unmatched_tracks = []
+            # Split detections for ByteTrack two-stage matching
+            high_indices = [i for i, d in enumerate(detections) if d.confidence >= 0.50]
+            low_indices = [i for i, d in enumerate(detections) if 0.20 <= d.confidence < 0.50]
+            matched_det_indices: set[int] = set()
+            matched_track_ids: set[str] = set()
 
-            # 5. Associate detections with active tracks using combined metric
-            for trk in active_tracks:
-                best_match_idx = None
-                best_score = -1.0
+            def _bind_match(trk: SubjectTrack, det: DetectedSubject, det_idx: int) -> None:
                 tid = trk.track_id
-
-                # Use MIL predicted box if available, else last observed box
-                if tid in mil_predictions:
-                    ref_box = mil_predictions[tid]
-                else:
-                    last_det = trk.detections[-1]
-                    ref_box = (last_det.box_x, last_det.box_y, last_det.box_w, last_det.box_h)
-
-                ref_cx = ref_box[0] + (ref_box[2] / 2.0)
-                ref_cy = ref_box[1] + (ref_box[3] / 2.0)
-
-                for idx, det in enumerate(detections):
-                    if idx in matched_detection_indices:
-                        continue
+                det.subject_id = tid
+                trk.detections.append(det)
+                trk.last_seen = timestamp
+                matched_det_indices.add(det_idx)
+                matched_track_ids.add(tid)
+                if _OPENCV_AVAILABLE:
+                    kf_inst = kalman_filters.get(tid)
                     cur_box = (det.box_x, det.box_y, det.box_w, det.box_h)
-                    iou = _compute_iou(ref_box, cur_box)
+                    if kf_inst is None:
+                        kalman_filters[tid] = _BoxKalmanFilter(cur_box)
+                    else:
+                        kf_inst.update(cur_box)
 
-                    cx_diff = abs(det.center_x - ref_cx) / source_w
-                    cy_diff = abs(det.center_y - ref_cy) / source_h
-                    dist_score = max(0.0, 1.0 - math.sqrt(cx_diff**2 + cy_diff**2))
+            # Stage 1: Hungarian optimal matching against high-confidence detections
+            if active_tracks and high_indices and _OPENCV_AVAILABLE:
+                cost = np.ones((len(active_tracks), len(high_indices)), dtype=np.float64)
+                for r, trk in enumerate(active_tracks):
+                    ref_box = predicted_boxes[trk.track_id]
+                    ref_cx = ref_box[0] + ref_box[2] * 0.5
+                    ref_cy = ref_box[1] + ref_box[3] * 0.5
+                    for c, di in enumerate(high_indices):
+                        det = detections[di]
+                        cur_box = (det.box_x, det.box_y, det.box_w, det.box_h)
+                        iou = _compute_iou(ref_box, cur_box)
+                        cx_d = abs(det.center_x - ref_cx) / max(1.0, float(source_w))
+                        cy_d = abs(det.center_y - ref_cy) / max(1.0, float(source_h))
+                        dist_score = max(0.0, 1.0 - math.hypot(cx_d, cy_d))
+                        cat_bonus = 0.15 if det.category == trk.category else 0.0
+                        comb = min(1.0, (iou * 0.55) + (dist_score * 0.30) + cat_bonus)
+                        cost[r, c] = 1.0 - comb
+                for r, c in _hungarian_assignment(cost):
+                    if (1.0 - cost[r, c]) >= 0.28:
+                        _bind_match(active_tracks[r], detections[high_indices[c]], high_indices[c])
+            elif active_tracks and high_indices:
+                # Non-numpy fallback greedy matching
+                for trk in active_tracks:
+                    ref_box = predicted_boxes[trk.track_id]
+                    ref_cx = ref_box[0] + ref_box[2] * 0.5
+                    ref_cy = ref_box[1] + ref_box[3] * 0.5
+                    best_idx, best_s = None, -1.0
+                    for di in high_indices:
+                        if di in matched_det_indices:
+                            continue
+                        det = detections[di]
+                        iou = _compute_iou(ref_box, (det.box_x, det.box_y, det.box_w, det.box_h))
+                        dist_s = max(0.0, 1.0 - math.hypot(abs(det.center_x - ref_cx) / max(1.0, source_w), abs(det.center_y - ref_cy) / max(1.0, source_h)))
+                        comb = (iou * 0.55) + (dist_s * 0.30) + (0.15 if det.category == trk.category else 0.0)
+                        if comb >= 0.28 and comb > best_s:
+                            best_s, best_idx = comb, di
+                    if best_idx is not None:
+                        _bind_match(trk, detections[best_idx], best_idx)
 
-                    # Category affinity bonus
-                    cat_bonus = 0.15 if det.category == trk.category else 0.0
+            # Stage 2: ByteTrack rescue — match remaining tracks to low-confidence detections via pure IoU
+            rem_tracks = [t for t in active_tracks if t.track_id not in matched_track_ids]
+            if rem_tracks and low_indices and _OPENCV_AVAILABLE:
+                cost2 = np.ones((len(rem_tracks), len(low_indices)), dtype=np.float64)
+                for r, trk in enumerate(rem_tracks):
+                    ref_box = predicted_boxes[trk.track_id]
+                    for c, di in enumerate(low_indices):
+                        det = detections[di]
+                        iou = _compute_iou(ref_box, (det.box_x, det.box_y, det.box_w, det.box_h))
+                        cost2[r, c] = 1.0 - iou
+                for r, c in _hungarian_assignment(cost2):
+                    if (1.0 - cost2[r, c]) >= 0.25:
+                        _bind_match(rem_tracks[r], detections[low_indices[c]], low_indices[c])
 
-                    combined_score = (iou * 0.5) + (dist_score * 0.35) + cat_bonus
-
-                    if combined_score > 0.30 and combined_score > best_score:
-                        best_score = combined_score
-                        best_match_idx = idx
-
-                if best_match_idx is not None:
-                    matched_det = detections[best_match_idx]
-                    matched_det.subject_id = tid
-                    trk.detections.append(matched_det)
-                    trk.last_seen = timestamp
-                    matched_detection_indices.add(best_match_idx)
-
-                    # Refresh TrackerMIL with fresh detection for active tracker
-                    if img is not None and self._has_tracker_mil and tid in active_trackers:
-                        pixel_box = (
-                            int(matched_det.box_x / scale_x),
-                            int(matched_det.box_y / scale_y),
-                            int(matched_det.box_w / scale_x),
-                            int(matched_det.box_h / scale_y),
-                        )
-                        new_tracker = self._create_tracker(img, pixel_box)
-                        if new_tracker is not None:
-                            active_trackers[tid] = new_tracker
-                else:
-                    unmatched_tracks.append(trk)
-
-            # 6. Handle unmatched tracks (gap bridging / TrackerMIL prediction / expiration)
-            for trk in unmatched_tracks:
+            # 5. Handle still-unmatched tracks via Kalman prediction (gap bridging) or expiration
+            for trk in active_tracks:
+                if trk.track_id in matched_track_ids:
+                    continue
                 tid = trk.track_id
                 time_since_seen = timestamp - trk.last_seen
-
                 if time_since_seen <= self.gap_tolerance:
-                    # If TrackerMIL had a valid prediction, carry it forward
-                    if tid in mil_predictions:
-                        px, py, pw, ph = mil_predictions[tid]
-                        predicted_det = DetectedSubject(
+                    px, py, pw, ph = predicted_boxes.get(
+                        tid,
+                        (trk.detections[-1].box_x, trk.detections[-1].box_y, trk.detections[-1].box_w, trk.detections[-1].box_h),
+                    )
+                    px = max(0.0, min(float(source_w - 2), px))
+                    py = max(0.0, min(float(source_h - 2), py))
+                    pw = max(2.0, min(float(source_w) - px, pw))
+                    ph = max(2.0, min(float(source_h) - py, ph))
+                    trk.detections.append(
+                        DetectedSubject(
                             timestamp=timestamp,
                             box_x=round(px, 1),
                             box_y=round(py, 1),
                             box_w=round(pw, 1),
                             box_h=round(ph, 1),
-                            confidence=round(trk.detections[-1].confidence * 0.85, 2),
+                            confidence=round(trk.detections[-1].confidence * 0.82, 2),
                             category=trk.category,
                             subject_id=tid,
                         )
-                        trk.detections.append(predicted_det)
-                    else:
-                        last_det = trk.detections[-1]
-                        decayed_det = DetectedSubject(
-                            timestamp=timestamp,
-                            box_x=last_det.box_x,
-                            box_y=last_det.box_y,
-                            box_w=last_det.box_w,
-                            box_h=last_det.box_h,
-                            confidence=round(last_det.confidence * 0.75, 2),
-                            category=last_det.category,
-                            subject_id=tid,
-                        )
-                        trk.detections.append(decayed_det)
+                    )
                 else:
                     trk.is_active = False
+                    kalman_filters.pop(tid, None)
                     active_trackers.pop(tid, None)
 
             active_tracks = [t for t in active_tracks if t.is_active]
 
-            # 7. Spawn new tracks for remaining unmatched detections
-            for idx, det in enumerate(detections):
-                if idx not in matched_detection_indices:
-                    tid = f"subject_{next_track_id}"
-                    next_track_id += 1
-                    det.subject_id = tid
-                    new_track = SubjectTrack(
-                        track_id=tid,
-                        category=det.category,
-                        detections=[det],
-                        first_seen=timestamp,
-                        last_seen=timestamp,
-                        confidence_avg=det.confidence,
-                        is_active=True,
-                    )
-                    tracks.append(new_track)
-                    active_tracks.append(new_track)
+            # 6. Spawn new tracks strictly from unmatched HIGH-confidence detections (prevents ghost tracks)
+            for idx in high_indices:
+                if idx in matched_det_indices:
+                    continue
+                det = detections[idx]
+                tid = f"subject_{next_track_id}"
+                next_track_id += 1
+                det.subject_id = tid
+                new_track = SubjectTrack(
+                    track_id=tid,
+                    category=det.category,
+                    detections=[det],
+                    first_seen=timestamp,
+                    last_seen=timestamp,
+                    confidence_avg=det.confidence,
+                    is_active=True,
+                )
+                tracks.append(new_track)
+                active_tracks.append(new_track)
+                if _OPENCV_AVAILABLE:
+                    kalman_filters[tid] = _BoxKalmanFilter((det.box_x, det.box_y, det.box_w, det.box_h))
 
-                    if img is not None and self._has_tracker_mil and len(active_trackers) < 2:
-                        pixel_box = (
-                            int(det.box_x / scale_x),
-                            int(det.box_y / scale_y),
-                            int(det.box_w / scale_x),
-                            int(det.box_h / scale_y),
-                        )
-                        t_inst = self._create_tracker(img, pixel_box)
-                        if t_inst is not None:
-                            active_trackers[tid] = t_inst
-
-        # 8. Compute final summary statistics for each track
+        # 7. Compute final summary statistics for each track
         for trk in tracks:
             if trk.detections:
                 trk.first_seen = trk.detections[0].timestamp

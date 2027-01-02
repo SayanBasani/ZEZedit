@@ -529,6 +529,10 @@ class MediaService:
                     "id NOT LIKE 'sfx_%'",
                     "id NOT LIKE 'stk_%'",
                     "id NOT LIKE 'vref_%'",
+                    "id NOT LIKE 'mus_%'",
+                    "original_filename NOT LIKE 'mus_yt_%'",
+                    "original_filename NOT LIKE 'mus_url_%'",
+                    "original_filename NOT LIKE 'mus_ext_%'",
                     "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_presenter/%'",
                     "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_tts/%'",
                     "REPLACE(storage_path, '\\', '/') NOT LIKE '%/_sfx/%'",
@@ -1032,6 +1036,23 @@ class MediaService:
             )
 
         now = datetime.now(timezone.utc).isoformat()
+        meta_payload = dict(probe.raw_metadata or {"streams": probe.streams})
+        meta_payload.update(
+            {
+                "pix_fmt": probe.pix_fmt,
+                "rotation": probe.rotation,
+                "aspect_ratio": probe.aspect_ratio,
+                "is_vfr": probe.is_vfr,
+                "avg_frame_rate": probe.avg_frame_rate,
+                "r_frame_rate": probe.r_frame_rate,
+                "color_space": probe.color_space,
+                "color_transfer": probe.color_transfer,
+                "color_primaries": probe.color_primaries,
+                "color_range": probe.color_range,
+                "is_hdr": probe.is_hdr,
+                "bit_depth": probe.bit_depth,
+            }
+        )
         with sqlite_session(self.db_path) as conn:
             conn.execute(
                 """
@@ -1048,7 +1069,7 @@ class MediaService:
                     probe.duration_seconds,
                     probe.video_codec,
                     probe.audio_codec,
-                    json.dumps(probe.raw_metadata or {"streams": probe.streams}),
+                    json.dumps(meta_payload),
                     now,
                     asset_id,
                 ),

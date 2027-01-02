@@ -36,7 +36,13 @@ from app.services.audio_pipeline import AudioPipeline
 from app.services.caption_engine import CaptionEngine
 from app.services.hardware_acceleration import (
     ResolvedEncoder,
+    build_color_metadata_args,
+    build_hdr_to_bt709_filter,
+    detect_filter_complex_script_flag,
+    extract_video_color_meta,
     get_hardware_acceleration_service,
+    master_audio_two_pass_lufs,
+    render_worker_slot,
     sanitize_diagnostic_message,
 )
 from app.services.jobs import JobOrchestrator
@@ -1160,7 +1166,8 @@ class ExportService:
                         raise NotFoundError(f"Referenced media asset '{m_id}' not found.")
                     if row["availability_status"] == "missing":
                         raise MediaFileMissingError(f"Media asset '{m_id}' is marked missing. Relink file.")
-                    p = Path(row["storage_path"])
+                    raw_p = row["storage_path"]
+                    p = Path(raw_p) if Path(raw_p).is_absolute() else (self.layout.media / raw_p)
                     if not p.exists():
                         raise MediaFileMissingError(f"Source media file not found on disk: {p}")
                 media_asset_id = list(referenced_media_ids)[0] if referenced_media_ids else "timeline"
@@ -1352,27 +1359,27 @@ class ExportService:
         logger.info("Starting execution of export batch %s", batch_id)
 
         def _render_item(exp_id: str, job_id: str, is_timeline: bool, project_id: str, timeline_id: Optional[str], preset: ExportPreset) -> None:
-            with _EXPORT_CONCURRENCY_SEMAPHORE:
-                with sqlite_session(self.db_path) as conn:
-                    conn.row_factory = sqlite3.Row
-                    b_cur = conn.execute("SELECT status FROM export_batches WHERE id = ?", (batch_id,)).fetchone()
-                    if b_cur and b_cur["status"] in ("cancelling", "cancelled"):
-                        logger.info("Skipping export %s as batch %s is cancelled", exp_id, batch_id)
-                        return
+            # Concurrency is enforced once inside execute_render_job / _execute_timeline_render via render_worker_slot()
+            with sqlite_session(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                b_cur = conn.execute("SELECT status FROM export_batches WHERE id = ?", (batch_id,)).fetchone()
+                if b_cur and b_cur["status"] in ("cancelling", "cancelled"):
+                    logger.info("Skipping export %s as batch %s is cancelled", exp_id, batch_id)
+                    return
 
-                try:
-                    if is_timeline:
-                        from app.models.timeline import TimelineRenderRequest
-                        tl_req = TimelineRenderRequest(preset_id=preset.preset_id)
-                        from app.services.timeline_renderer import TimelineRenderer
-                        tl_renderer = TimelineRenderer(self.settings, self.db_path)
-                        tl_renderer._execute_timeline_render(job_id, project_id, timeline_id, preset, tl_req)
-                    else:
-                        self.execute_render_job(job_id)
-                except Exception as item_err:
-                    logger.error("Batch item %s (job %s) failed: %s", exp_id, job_id, item_err)
-                finally:
-                    self._sync_batch_progress(batch_id)
+            try:
+                if is_timeline:
+                    from app.models.timeline import TimelineRenderRequest
+                    tl_req = TimelineRenderRequest(preset_id=preset.preset_id)
+                    from app.services.timeline_renderer import TimelineRenderer
+                    tl_renderer = TimelineRenderer(self.settings, self.db_path)
+                    tl_renderer._execute_timeline_render(job_id, project_id, timeline_id, preset, tl_req)
+                else:
+                    self.execute_render_job(job_id)
+            except Exception as item_err:
+                logger.error("Batch item %s (job %s) failed: %s", exp_id, job_id, item_err)
+            finally:
+                self._sync_batch_progress(batch_id)
 
         with sqlite_session(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
@@ -1733,7 +1740,8 @@ class ExportService:
             )
             has_audio = self._check_media_has_audio(media_path)
             meta = json.loads(asset["metadata_json"] or "{}") if "metadata_json" in asset.keys() and asset["metadata_json"] else {}
-            is_10bit = "10" in str(meta.get("pix_fmt", "")) or "p010" in str(meta.get("pix_fmt", ""))
+            source_color_meta = extract_video_color_meta(meta)
+            is_10bit = bool(source_color_meta["is_10bit"] or source_color_meta["is_hdr"])
 
             # Stage 4 & 5: Load or resolve reframing instructions
             self.jobs.transition_job_state(job_id, "running", progress_pct=15.0, stage="resolving_framing")
@@ -1809,354 +1817,391 @@ class ExportService:
         cancelled_early = False
 
         try:
-            for attempt in range(max_attempts):
-                if attempt > 0:
-                    logger.warning("Hardware render failed with encoder '%s'. Initiating whole-export CPU fallback...", resolved_enc.encoder_name)
-                    self.jobs.transition_job_state(job_id, "running", progress_pct=25.0, stage="hardware_fallback_cpu")
-                    if temp_rendered_mp4.exists():
-                        try:
-                            temp_rendered_mp4.unlink(missing_ok=True)
-                        except Exception:
-                            pass
-                    attempt_enc = hw_svc.resolve_cpu_fallback(
-                        resolved_enc,
-                        quality_crf=crf,
-                        is_preview=is_preview,
-                        fallback_reason=last_error,
-                    )
-
-                # Stage 8 & 9: Build video filtergraph (Dynamic Crop + Scaling + Pixel Format)
-                self.jobs.transition_job_state(job_id, "running", progress_pct=25.0 if attempt == 0 else 30.0, stage="compiling_filtergraph")
-
-                caption_start = 0.0 if is_montage else clip_start
-                caption_end = duration if is_montage else clip_end
-                caption_segments = segments
-
-                if is_montage:
-                    # Remap transcript segments and word timings onto stitched montage timeline
-                    remapped_segments: List[Dict[str, Any]] = []
-                    timeline_offset = 0.0
-                    for idx_m, seg in enumerate(montage_segments):
-                        ms = seg["start_time"]
-                        me = seg["end_time"]
-                        seg_dur = me - ms
-                        for tr in segments:
-                            ts0 = float(tr.get("start_time", 0.0))
-                            te0 = float(tr.get("end_time", 0.0))
-                            if te0 <= ms or ts0 >= me:
-                                continue
-                            new_tr = dict(tr)
-                            clipped_s = max(ms, ts0)
-                            clipped_e = min(me, te0)
-                            new_tr["start_time"] = round(timeline_offset + (clipped_s - ms), 3)
-                            new_tr["end_time"] = round(timeline_offset + (clipped_e - ms), 3)
-                            if tr.get("words_json"):
-                                try:
-                                    wlist = json.loads(tr["words_json"]) if isinstance(tr["words_json"], str) else list(tr["words_json"])
-                                    new_words = []
-                                    for w in wlist:
-                                        ws = float(w.get("start", w.get("start_time", 0.0)))
-                                        we = float(w.get("end", w.get("end_time", 0.0)))
-                                        if we > ms and ws < me:
-                                            nw = dict(w)
-                                            nw_s = round(timeline_offset + (max(ms, ws) - ms), 3)
-                                            nw_e = round(timeline_offset + (min(me, we) - ms), 3)
-                                            if "start" in nw:
-                                                nw["start"] = nw_s
-                                            if "start_time" in nw:
-                                                nw["start_time"] = nw_s
-                                            if "end" in nw:
-                                                nw["end"] = nw_e
-                                            if "end_time" in nw:
-                                                nw["end_time"] = nw_e
-                                            new_words.append(nw)
-                                    new_tr["words_json"] = json.dumps(new_words)
-                                except Exception:
-                                    pass
-                            remapped_segments.append(new_tr)
-                        ov = montage_overlaps[idx_m] if idx_m < len(montage_overlaps) else 0.0
-                        timeline_offset += max(0.0, seg_dur - ov)
-                    caption_segments = remapped_segments
-
-                crop_filter, cw, ch = build_crop_filter_expression(
-                    keyframes=keyframes,
-                    start_time=clip_start,
-                    end_time=clip_end,
-                    source_w=source_w,
-                    source_h=source_h,
-                    output_w=target_w,
-                    output_h=target_h,
-                )
-
-                vf_filters = [crop_filter]
-                from app.models.export import ARTISTIC_STYLE_PRESETS
-                style_key = str(cfg.get("artistic_style") or "natural").lower().strip()
-                style_preset = ARTISTIC_STYLE_PRESETS.get(style_key, ARTISTIC_STYLE_PRESETS["natural"])
-                style_vf = str(style_preset.get("video_filter") or "").strip()
-                style_fade_sec = float(style_preset.get("audio_fade_sec", 0.025))
-                if style_vf:
-                    vf_filters.append(style_vf)
-
-                # Stage 10: Generate and attach captions if requested
-                ass_generated = False
-                if caption_cfg.mode != "none":
-                    caption_engine = CaptionEngine(caption_cfg)
-                    ass_path = job_temp_dir / "captions.ass"
-                    generated_ass = caption_engine.generate_ass_file(
-                        transcript_segments=caption_segments,
-                        clip_start_time=caption_start,
-                        clip_end_time=caption_end,
-                        output_file_path=ass_path,
-                        canvas_width=target_w,
-                        canvas_height=target_h,
-                    )
-                    if generated_ass and generated_ass.exists():
-                        ass_generated = True
-                        # Use relative filename inside job_temp_dir to completely avoid Windows path escaping issues
-                        vf_filters.append("ass=filename=captions.ass")
-
-                # Match resolved hardware or software pixel format
-                if attempt_enc.filter_format:
-                    vf_filters.append(attempt_enc.filter_format)
-
-                vf_str = ",".join(vf_filters)
-
-                # Stage 11: Apply audio processing filters
-                self.jobs.transition_job_state(job_id, "running", progress_pct=45.0, stage="processing_audio")
-                audio_pipe = AudioPipeline(audio_cfg)
-                af_str, extra_audio_args = audio_pipe.build_audio_filters(
-                    duration=duration,
-                    has_source_audio=has_audio,
-                )
-
-                # Stage 12: Encode video and audio with real-time FFmpeg progress
-                self.jobs.transition_job_state(job_id, "running", progress_pct=50.0, stage="rendering_video")
-
-                if is_montage:
-                    # Multi-segment FFmpeg stitching with per-cut dynamic subject framing + xfade/acrossfade transitions
-                    fc_parts: List[str] = []
-                    v_labels: List[str] = []
-                    a_labels: List[str] = []
-                    seg_durs: List[float] = []
-                    default_cx = keyframes[0].crop_x if keyframes else max(0, (source_w - cw) // 2)
-                    default_cy = keyframes[0].crop_y if keyframes else 0
-
-                    for idx_m, seg in enumerate(montage_segments):
-                        ms = seg["start_time"]
-                        me = seg["end_time"]
-                        seg_dur = max(0.2, me - ms)
-                        seg_durs.append(seg_dur)
-                        mid_t = (ms + me) * 0.5
-                        if keyframes:
-                            nearest_kf = min(keyframes, key=lambda kf: abs(kf.timestamp - mid_t))
-                            seg_cx, seg_cy = nearest_kf.crop_x, nearest_kf.crop_y
-                        else:
-                            seg_cx, seg_cy = default_cx, default_cy
-                        eff_cw = max(2, (min(cw, source_w) // 2) * 2)
-                        eff_ch = max(2, (min(ch, source_h) // 2) * 2)
-                        seg_cx = max(0, min(source_w - eff_cw, (seg_cx // 2) * 2))
-                        seg_cy = max(0, min(source_h - eff_ch, (seg_cy // 2) * 2))
-                        seg_crop = f"crop={eff_cw}:{eff_ch}:{seg_cx}:{seg_cy},scale={target_w}:{target_h},setsar=1"
-                        fc_parts.append(
-                            f"[0:v]trim=start={ms:.3f}:end={me:.3f},setpts=PTS-STARTPTS,{seg_crop}[v{idx_m}]"
-                        )
-                        v_labels.append(f"[v{idx_m}]")
-                        if has_audio:
-                            if use_xfade_dissolve:
-                                fc_parts.append(f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS[a{idx_m}]")
-                            else:
-                                req_fade = float(seg.get("transition_duration", style_fade_sec) or style_fade_sec)
-                                fade_d = min(max(style_fade_sec, req_fade), seg_dur * 0.15)
-                                fade_out_st = max(0.0, seg_dur - fade_d)
-                                fc_parts.append(
-                                    f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS,"
-                                    f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx_m}]"
-                                )
-                            a_labels.append(f"[a{idx_m}]")
-
-                    n_segs = len(montage_segments)
-                    v_post: List[str] = []
-                    if style_vf:
-                        v_post.append(style_vf)
-                    if ass_generated:
-                        v_post.append("ass=filename=captions.ass")
-                    if attempt_enc.filter_format:
-                        v_post.append(attempt_enc.filter_format)
-
-                    if use_xfade_dissolve:
-                        cur_v = v_labels[0]
-                        acc_t = seg_durs[0]
-                        for idx_m in range(1, n_segs):
-                            ov = montage_overlaps[idx_m - 1]
-                            offset = max(0.05, round(acc_t - ov, 3))
-                            nxt_v = "[vcat]" if (idx_m == n_segs - 1 and v_post) else ("[vout]" if idx_m == n_segs - 1 else f"[vx{idx_m}]")
-                            fc_parts.append(f"{cur_v}{v_labels[idx_m]}xfade=transition=fade:duration={ov:.3f}:offset={offset:.3f}{nxt_v}")
-                            cur_v = nxt_v
-                            acc_t = offset + seg_durs[idx_m]
-                        if v_post:
-                            fc_parts.append(f"[vcat]{','.join(v_post)}[vout]")
-                    elif v_post:
-                        fc_parts.append(f"{''.join(v_labels)}concat=n={n_segs}:v=1:a=0[vcat]")
-                        fc_parts.append(f"[vcat]{','.join(v_post)}[vout]")
-                    else:
-                        fc_parts.append(f"{''.join(v_labels)}concat=n={n_segs}:v=1:a=0[vout]")
-
-                    cmd = [
-                        self.settings.ffmpeg_path or "ffmpeg",
-                        "-y",
-                        "-i", str(media_path.resolve()),
-                    ]
-                    if has_audio:
-                        if use_xfade_dissolve:
-                            cur_a = a_labels[0]
-                            for idx_m in range(1, n_segs):
-                                ov = montage_overlaps[idx_m - 1]
-                                nxt_a = "[acat]" if (idx_m == n_segs - 1 and af_str) else ("[aout]" if idx_m == n_segs - 1 else f"[ax{idx_m}]")
-                                fc_parts.append(f"{cur_a}{a_labels[idx_m]}acrossfade=d={ov:.3f}:c1=tri:c2=tri{nxt_a}")
-                                cur_a = nxt_a
-                            if af_str:
-                                fc_parts.append(f"[acat]{af_str}[aout]")
-                        else:
-                            if af_str:
-                                fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[acat]")
-                                fc_parts.append(f"[acat]{af_str}[aout]")
-                            else:
-                                fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[aout]")
-                        cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[vout]", "-map", "[aout]"])
-                    else:
-                        if extra_audio_args:
-                            cmd.extend(extra_audio_args)
-                            cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[vout]", "-map", "1:a:0", "-shortest"])
-                        else:
-                            cmd.extend(["-filter_complex", ";".join(fc_parts), "-map", "[vout]"])
-                    cmd.extend(attempt_enc.output_args)
-                else:
-                    cmd = [
-                        self.settings.ffmpeg_path or "ffmpeg",
-                        "-y",
-                        "-ss", f"{clip_start:.3f}",
-                        "-t", f"{duration:.3f}",
-                        "-i", str(media_path.resolve()),
-                    ]
-                    if extra_audio_args:
-                        cmd.extend(extra_audio_args)
-                        cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-shortest"])
-
-                    cmd.extend(["-vf", vf_str])
-                    cmd.extend(attempt_enc.output_args)
-
-                    if af_str:
-                        cmd.extend(["-af", af_str])
-
-                cmd.extend([
-                    "-c:a", preset.audio_codec,
-                    "-b:a", preset.audio_bitrate,
-                    "-ar", str(audio_cfg.sample_rate),
-                    "-ac", str(audio_cfg.channels),
-                    "-movflags", "+faststart",
-                    "-threads", str(self.settings.ffmpeg_threads),
-                    "-progress", "pipe:1",
-                    "-nostats",
-                    str(temp_rendered_mp4.resolve()),
-                ])
-
-                logger.info("Executing export render cmd (attempt %d, encoder %s) in %s: %s", attempt, attempt_enc.encoder_name, job_temp_dir, " ".join(cmd[:15]))
-
-                t_render_start = time.perf_counter()
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(job_temp_dir),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                )
-
-                with _PROCESS_LOCK:
-                    _ACTIVE_RENDER_PROCESSES[job_id] = proc
-
-                self.jobs.transition_job_state(job_id, "running", worker_pid=proc.pid, stage="rendering_video")
-
-                output_lines: List[str] = []
-                cancelled_early = False
-                last_render_hb = time.monotonic()
-                if proc.stdout:
-                    for line in proc.stdout:
-                        line_str = line.strip()
-                        output_lines.append(line_str)
-                        if len(output_lines) > 50:
-                            output_lines.pop(0)
-
-                        now_hb = time.monotonic()
-                        if now_hb - last_render_hb >= 5.0:
-                            last_render_hb = now_hb
+            with render_worker_slot():
+                for attempt in range(max_attempts):
+                    if attempt > 0:
+                        logger.warning("Hardware render failed with encoder '%s'. Initiating whole-export CPU fallback...", resolved_enc.encoder_name)
+                        self.jobs.transition_job_state(job_id, "running", progress_pct=25.0, stage="hardware_fallback_cpu")
+                        if temp_rendered_mp4.exists():
                             try:
-                                self.jobs.record_heartbeat(job_id)
+                                temp_rendered_mp4.unlink(missing_ok=True)
                             except Exception:
                                 pass
+                        attempt_enc = hw_svc.resolve_cpu_fallback(
+                            resolved_enc,
+                            quality_crf=crf,
+                            is_preview=is_preview,
+                            fallback_reason=last_error,
+                        )
 
-                        # Periodic cancellation check
-                        if line_str.startswith("out_time_us=") or len(output_lines) % 10 == 0:
-                            try:
-                                job_cur = self.jobs.get_job(job_id)
-                                if job_cur.status in ("cancelling", "cancelled"):
+                    # Stage 8 & 9: Build video filtergraph (Dynamic Crop + Scaling + Pixel Format)
+                    self.jobs.transition_job_state(job_id, "running", progress_pct=25.0 if attempt == 0 else 30.0, stage="compiling_filtergraph")
+
+                    caption_start = 0.0 if is_montage else clip_start
+                    caption_end = duration if is_montage else clip_end
+                    caption_segments = segments
+
+                    if is_montage:
+                        # Remap transcript segments and word timings onto stitched montage timeline
+                        remapped_segments: List[Dict[str, Any]] = []
+                        timeline_offset = 0.0
+                        for idx_m, seg in enumerate(montage_segments):
+                            ms = seg["start_time"]
+                            me = seg["end_time"]
+                            seg_dur = me - ms
+                            for tr in segments:
+                                ts0 = float(tr.get("start_time", 0.0))
+                                te0 = float(tr.get("end_time", 0.0))
+                                if te0 <= ms or ts0 >= me:
+                                    continue
+                                new_tr = dict(tr)
+                                clipped_s = max(ms, ts0)
+                                clipped_e = min(me, te0)
+                                new_tr["start_time"] = round(timeline_offset + (clipped_s - ms), 3)
+                                new_tr["end_time"] = round(timeline_offset + (clipped_e - ms), 3)
+                                if tr.get("words_json"):
+                                    try:
+                                        wlist = json.loads(tr["words_json"]) if isinstance(tr["words_json"], str) else list(tr["words_json"])
+                                        new_words = []
+                                        for w in wlist:
+                                            ws = float(w.get("start", w.get("start_time", 0.0)))
+                                            we = float(w.get("end", w.get("end_time", 0.0)))
+                                            if we > ms and ws < me:
+                                                nw = dict(w)
+                                                nw_s = round(timeline_offset + (max(ms, ws) - ms), 3)
+                                                nw_e = round(timeline_offset + (min(me, we) - ms), 3)
+                                                if "start" in nw:
+                                                    nw["start"] = nw_s
+                                                if "start_time" in nw:
+                                                    nw["start_time"] = nw_s
+                                                if "end" in nw:
+                                                    nw["end"] = nw_e
+                                                if "end_time" in nw:
+                                                    nw["end_time"] = nw_e
+                                                new_words.append(nw)
+                                        new_tr["words_json"] = json.dumps(new_words)
+                                    except Exception:
+                                        pass
+                                remapped_segments.append(new_tr)
+                            ov = montage_overlaps[idx_m] if idx_m < len(montage_overlaps) else 0.0
+                            timeline_offset += max(0.0, seg_dur - ov)
+                        caption_segments = remapped_segments
+
+                    crop_filter, cw, ch = build_crop_filter_expression(
+                        keyframes=keyframes,
+                        start_time=clip_start,
+                        end_time=clip_end,
+                        source_w=source_w,
+                        source_h=source_h,
+                        output_w=target_w,
+                        output_h=target_h,
+                    )
+
+                    vf_filters = [crop_filter]
+                    if source_color_meta.get("is_hdr"):
+                        hdr_out_fmt = (
+                            attempt_enc.pixel_fmt
+                            if ("10" in attempt_enc.pixel_fmt or "p010" in attempt_enc.pixel_fmt)
+                            else ("yuv420p10le" if is_10bit else "yuv420p")
+                        )
+                        vf_filters.insert(0, build_hdr_to_bt709_filter(source_color_meta, output_pix_fmt=hdr_out_fmt))
+                    from app.models.export import ARTISTIC_STYLE_PRESETS
+                    style_key = str(cfg.get("artistic_style") or "natural").lower().strip()
+                    style_preset = ARTISTIC_STYLE_PRESETS.get(style_key, ARTISTIC_STYLE_PRESETS["natural"])
+                    style_vf = str(style_preset.get("video_filter") or "").strip()
+                    style_fade_sec = float(style_preset.get("audio_fade_sec", 0.025))
+                    if style_vf:
+                        vf_filters.append(style_vf)
+
+                    # Stage 10: Generate and attach captions if requested
+                    ass_generated = False
+                    if caption_cfg.mode != "none":
+                        caption_engine = CaptionEngine(caption_cfg)
+                        ass_path = job_temp_dir / "captions.ass"
+                        generated_ass = caption_engine.generate_ass_file(
+                            transcript_segments=caption_segments,
+                            clip_start_time=caption_start,
+                            clip_end_time=caption_end,
+                            output_file_path=ass_path,
+                            canvas_width=target_w,
+                            canvas_height=target_h,
+                        )
+                        if generated_ass and generated_ass.exists():
+                            ass_generated = True
+                            # Use relative filename inside job_temp_dir to completely avoid Windows path escaping issues
+                            vf_filters.append("ass=filename=captions.ass")
+
+                    # Match resolved hardware or software pixel format
+                    if attempt_enc.filter_format:
+                        vf_filters.append(attempt_enc.filter_format)
+
+                    vf_str = ",".join(vf_filters)
+
+                    # Stage 11: Apply audio processing filters
+                    self.jobs.transition_job_state(job_id, "running", progress_pct=45.0, stage="processing_audio")
+                    audio_pipe = AudioPipeline(audio_cfg)
+                    af_str, extra_audio_args = audio_pipe.build_audio_filters(
+                        duration=duration,
+                        has_source_audio=has_audio,
+                    )
+
+                    # Stage 12: Encode video and audio with real-time FFmpeg progress
+                    self.jobs.transition_job_state(job_id, "running", progress_pct=50.0, stage="rendering_video")
+
+                    if is_montage:
+                        # Multi-segment FFmpeg stitching with per-cut dynamic subject framing + xfade/acrossfade transitions
+                        fc_parts: List[str] = []
+                        v_labels: List[str] = []
+                        a_labels: List[str] = []
+                        seg_durs: List[float] = []
+                        default_cx = keyframes[0].crop_x if keyframes else max(0, (source_w - cw) // 2)
+                        default_cy = keyframes[0].crop_y if keyframes else 0
+
+                        for idx_m, seg in enumerate(montage_segments):
+                            ms = seg["start_time"]
+                            me = seg["end_time"]
+                            seg_dur = max(0.2, me - ms)
+                            seg_durs.append(seg_dur)
+                            mid_t = (ms + me) * 0.5
+                            if keyframes:
+                                nearest_kf = min(keyframes, key=lambda kf: abs(kf.timestamp - mid_t))
+                                seg_cx, seg_cy = nearest_kf.crop_x, nearest_kf.crop_y
+                            else:
+                                seg_cx, seg_cy = default_cx, default_cy
+                            eff_cw = max(2, (min(cw, source_w) // 2) * 2)
+                            eff_ch = max(2, (min(ch, source_h) // 2) * 2)
+                            seg_cx = max(0, min(source_w - eff_cw, (seg_cx // 2) * 2))
+                            seg_cy = max(0, min(source_h - eff_ch, (seg_cy // 2) * 2))
+                            seg_crop = f"crop={eff_cw}:{eff_ch}:{seg_cx}:{seg_cy},scale={target_w}:{target_h},setsar=1"
+                            seg_hdr = (
+                                f",{build_hdr_to_bt709_filter(source_color_meta, output_pix_fmt='yuv420p10le' if is_10bit else 'yuv420p')}"
+                                if source_color_meta.get("is_hdr")
+                                else ""
+                            )
+                            seg_pix = (
+                                attempt_enc.pixel_fmt
+                                if ("10" in attempt_enc.pixel_fmt or "p010" in attempt_enc.pixel_fmt)
+                                else ("yuv420p10le" if is_10bit else "yuv420p")
+                            )
+                            fc_parts.append(
+                                f"[0:v]trim=start={ms:.3f}:end={me:.3f},setpts=PTS-STARTPTS{seg_hdr},"
+                                f"{seg_crop},fps={preset.fps},settb=AVTB,format={seg_pix}[v{idx_m}]"
+                            )
+                            v_labels.append(f"[v{idx_m}]")
+                            if has_audio:
+                                if use_xfade_dissolve:
+                                    fc_parts.append(f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS[a{idx_m}]")
+                                else:
+                                    req_fade = float(seg.get("transition_duration", style_fade_sec) or style_fade_sec)
+                                    fade_d = min(max(style_fade_sec, req_fade), seg_dur * 0.15)
+                                    fade_out_st = max(0.0, seg_dur - fade_d)
+                                    fc_parts.append(
+                                        f"[0:a]atrim=start={ms:.3f}:end={me:.3f},asetpts=PTS-STARTPTS,"
+                                        f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}[a{idx_m}]"
+                                    )
+                                a_labels.append(f"[a{idx_m}]")
+
+                        n_segs = len(montage_segments)
+                        v_post: List[str] = []
+                        if style_vf:
+                            v_post.append(style_vf)
+                        if ass_generated:
+                            v_post.append("ass=filename=captions.ass")
+                        if attempt_enc.filter_format:
+                            v_post.append(attempt_enc.filter_format)
+
+                        if use_xfade_dissolve:
+                            cur_v = v_labels[0]
+                            acc_t = seg_durs[0]
+                            for idx_m in range(1, n_segs):
+                                ov = montage_overlaps[idx_m - 1]
+                                offset = max(0.05, round(acc_t - ov, 3))
+                                nxt_v = "[vcat]" if (idx_m == n_segs - 1 and v_post) else ("[vout]" if idx_m == n_segs - 1 else f"[vx{idx_m}]")
+                                fc_parts.append(f"{cur_v}{v_labels[idx_m]}xfade=transition=fade:duration={ov:.3f}:offset={offset:.3f}{nxt_v}")
+                                cur_v = nxt_v
+                                acc_t = offset + seg_durs[idx_m]
+                            if v_post:
+                                fc_parts.append(f"[vcat]{','.join(v_post)}[vout]")
+                        elif v_post:
+                            fc_parts.append(f"{''.join(v_labels)}concat=n={n_segs}:v=1:a=0[vcat]")
+                            fc_parts.append(f"[vcat]{','.join(v_post)}[vout]")
+                        else:
+                            fc_parts.append(f"{''.join(v_labels)}concat=n={n_segs}:v=1:a=0[vout]")
+
+                        cmd = [
+                            self.settings.ffmpeg_path or "ffmpeg",
+                            "-y",
+                            "-i", str(media_path.resolve()),
+                        ]
+                        if has_audio:
+                            if use_xfade_dissolve:
+                                cur_a = a_labels[0]
+                                for idx_m in range(1, n_segs):
+                                    ov = montage_overlaps[idx_m - 1]
+                                    nxt_a = "[acat]" if (idx_m == n_segs - 1 and af_str) else ("[aout]" if idx_m == n_segs - 1 else f"[ax{idx_m}]")
+                                    fc_parts.append(f"{cur_a}{a_labels[idx_m]}acrossfade=d={ov:.3f}:c1=tri:c2=tri{nxt_a}")
+                                    cur_a = nxt_a
+                                if af_str:
+                                    fc_parts.append(f"[acat]{af_str}[aout]")
+                            else:
+                                if af_str:
+                                    fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[acat]")
+                                    fc_parts.append(f"[acat]{af_str}[aout]")
+                                else:
+                                    fc_parts.append(f"{''.join(a_labels)}concat=n={n_segs}:v=0:a=1[aout]")
+                            fc_graph = ";".join(fc_parts)
+                            if len(fc_graph) > 6000:
+                                fc_script_path = job_temp_dir / f".fc_exp_{uuid.uuid4().hex[:10]}.txt"
+                                fc_script_path.write_text(fc_graph, encoding="utf-8")
+                                fc_flag = detect_filter_complex_script_flag(self.settings.ffmpeg_path or "ffmpeg")
+                                cmd.extend([fc_flag, str(fc_script_path), "-map", "[vout]", "-map", "[aout]"])
+                            else:
+                                cmd.extend(["-filter_complex", fc_graph, "-map", "[vout]", "-map", "[aout]"])
+                        else:
+                            fc_graph = ";".join(fc_parts)
+                            if len(fc_graph) > 6000:
+                                fc_script_path = job_temp_dir / f".fc_exp_{uuid.uuid4().hex[:10]}.txt"
+                                fc_script_path.write_text(fc_graph, encoding="utf-8")
+                                fc_flag = detect_filter_complex_script_flag(self.settings.ffmpeg_path or "ffmpeg")
+                                fc_args = [fc_flag, str(fc_script_path)]
+                            else:
+                                fc_args = ["-filter_complex", fc_graph]
+                            if extra_audio_args:
+                                cmd.extend(extra_audio_args)
+                                cmd.extend(fc_args + ["-map", "[vout]", "-map", "1:a:0", "-shortest"])
+                            else:
+                                cmd.extend(fc_args + ["-map", "[vout]"])
+                        cmd.extend(attempt_enc.output_args)
+                    else:
+                        cmd = [
+                            self.settings.ffmpeg_path or "ffmpeg",
+                            "-y",
+                            "-ss", f"{clip_start:.3f}",
+                            "-t", f"{duration:.3f}",
+                            "-i", str(media_path.resolve()),
+                        ]
+                        if extra_audio_args:
+                            cmd.extend(extra_audio_args)
+                            cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-shortest"])
+
+                        cmd.extend(["-vf", vf_str])
+                        cmd.extend(attempt_enc.output_args)
+
+                        if af_str:
+                            cmd.extend(["-af", af_str])
+
+                    cmd.extend(build_color_metadata_args())
+                    cmd.extend([
+                        "-fps_mode", "cfr",
+                        "-r", str(preset.fps),
+                        "-c:a", preset.audio_codec,
+                        "-b:a", preset.audio_bitrate,
+                        "-ar", str(audio_cfg.sample_rate),
+                        "-ac", str(audio_cfg.channels),
+                        "-movflags", "+faststart",
+                        "-threads", str(self.settings.ffmpeg_threads),
+                        "-progress", "pipe:1",
+                        "-nostats",
+                        str(temp_rendered_mp4.resolve()),
+                    ])
+
+                    logger.info("Executing export render cmd (attempt %d, encoder %s) in %s: %s", attempt, attempt_enc.encoder_name, job_temp_dir, " ".join(cmd[:15]))
+
+                    t_render_start = time.perf_counter()
+                    proc = subprocess.Popen(
+                        cmd,
+                        cwd=str(job_temp_dir),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        bufsize=1,
+                    )
+
+                    with _PROCESS_LOCK:
+                        _ACTIVE_RENDER_PROCESSES[job_id] = proc
+
+                    self.jobs.transition_job_state(job_id, "running", worker_pid=proc.pid, stage="rendering_video")
+
+                    output_lines: List[str] = []
+                    cancelled_early = False
+                    last_render_hb = time.monotonic()
+                    if proc.stdout:
+                        for line in proc.stdout:
+                            line_str = line.strip()
+                            output_lines.append(line_str)
+                            if len(output_lines) > 50:
+                                output_lines.pop(0)
+
+                            now_hb = time.monotonic()
+                            if now_hb - last_render_hb >= 5.0:
+                                last_render_hb = now_hb
+                                try:
+                                    self.jobs.record_heartbeat(job_id)
+                                except Exception:
+                                    pass
+
+                            # Periodic cancellation check
+                            if line_str.startswith("out_time_us=") or len(output_lines) % 10 == 0:
+                                try:
+                                    job_cur = self.jobs.get_job(job_id)
+                                    if job_cur.status in ("cancelling", "cancelled"):
+                                        cancelled_early = True
+                                        proc.kill()
+                                        break
+                                except Exception:
+                                    pass
+
+                            if line_str.startswith("out_time_us="):
+                                try:
+                                    us = int(line_str.split("=")[1])
+                                    curr_sec = us / 1_000_000.0
+                                    pct = min(92.0, 50.0 + (curr_sec / max(0.1, duration)) * 42.0)
+                                    self.jobs.transition_job_state(
+                                        job_id, "running", progress_pct=round(pct, 1), stage="rendering_video"
+                                    )
+                                except AppError:
+                                    # State transition rejected (e.g. status was transitioned to cancelling/cancelled)
                                     cancelled_early = True
                                     proc.kill()
                                     break
-                            except Exception:
-                                pass
+                                except Exception:
+                                    pass
 
-                        if line_str.startswith("out_time_us="):
+                    proc.wait()
+                    t_render_end = time.perf_counter()
+
+                    with _PROCESS_LOCK:
+                        _ACTIVE_RENDER_PROCESSES.pop(job_id, None)
+
+                    # Check if cancellation was requested or process was killed
+                    job_check = self.jobs.get_job(job_id)
+                    if cancelled_early or job_check.status in {"cancelling", "cancelled"}:
+                        if temp_rendered_mp4.exists():
                             try:
-                                us = int(line_str.split("=")[1])
-                                curr_sec = us / 1_000_000.0
-                                pct = min(92.0, 50.0 + (curr_sec / max(0.1, duration)) * 42.0)
-                                self.jobs.transition_job_state(
-                                    job_id, "running", progress_pct=round(pct, 1), stage="rendering_video"
-                                )
-                            except AppError:
-                                # State transition rejected (e.g. status was transitioned to cancelling/cancelled)
-                                cancelled_early = True
-                                proc.kill()
-                                break
+                                temp_rendered_mp4.unlink(missing_ok=True)
                             except Exception:
                                 pass
+                        if job_check.status == "cancelling":
+                            try:
+                                self.jobs.transition_job_state(job_id, "cancelled", stage="cancelled")
+                            except Exception:
+                                pass
+                        with sqlite_session(self.db_path) as conn:
+                            conn.execute(
+                                "UPDATE exports SET status = 'cancelled', error_message = 'Cancelled by user', completed_at = datetime('now') WHERE id = ?",
+                                (export_id,),
+                            )
+                        return {"status": "cancelled"}
 
-                proc.wait()
-                t_render_end = time.perf_counter()
-
-                with _PROCESS_LOCK:
-                    _ACTIVE_RENDER_PROCESSES.pop(job_id, None)
-
-                # Check if cancellation was requested or process was killed
-                job_check = self.jobs.get_job(job_id)
-                if cancelled_early or job_check.status in {"cancelling", "cancelled"}:
-                    if temp_rendered_mp4.exists():
-                        try:
-                            temp_rendered_mp4.unlink(missing_ok=True)
-                        except Exception:
-                            pass
-                    if job_check.status == "cancelling":
-                        try:
-                            self.jobs.transition_job_state(job_id, "cancelled", stage="cancelled")
-                        except Exception:
-                            pass
-                    with sqlite_session(self.db_path) as conn:
-                        conn.execute(
-                            "UPDATE exports SET status = 'cancelled', error_message = 'Cancelled by user', completed_at = datetime('now') WHERE id = ?",
-                            (export_id,),
-                        )
-                    return {"status": "cancelled"}
-
-                if proc.returncode == 0 and temp_rendered_mp4.exists() and temp_rendered_mp4.stat().st_size >= 100:
-                    render_success = True
-                    break
-                else:
-                    tail = "\n".join(output_lines[-20:]) if output_lines else f"FFmpeg exited with code {proc.returncode}"
-                    sanitized_tail = sanitize_diagnostic_message(tail)
-                    last_error = f"Render failed (code {proc.returncode}): {sanitized_tail}"
-                    if attempt_enc.family == "cpu":
+                    if proc.returncode == 0 and temp_rendered_mp4.exists() and temp_rendered_mp4.stat().st_size >= 100:
+                        render_success = True
                         break
+                    else:
+                        tail = "\n".join(output_lines[-20:]) if output_lines else f"FFmpeg exited with code {proc.returncode}"
+                        sanitized_tail = sanitize_diagnostic_message(tail)
+                        last_error = f"Render failed (code {proc.returncode}): {sanitized_tail}"
+                        if attempt_enc.family == "cpu":
+                            break
 
             if not render_success:
                 if temp_rendered_mp4.exists():
@@ -2165,6 +2210,22 @@ class ExportService:
                     except Exception:
                         pass
                 raise ProcessingError(last_error or "FFmpeg reported success but output file was not created or is empty.")
+
+            if render_success and has_audio and audio_cfg.normalize_loudness:
+                # ZE-28.7: Lossless-video 2-pass linear -14 LUFS broadcast mastering
+                self.jobs.transition_job_state(job_id, "running", progress_pct=93.0, stage="mastering_audio_lufs")
+                lufs_info = master_audio_two_pass_lufs(
+                    temp_rendered_mp4,
+                    ffmpeg_bin=self.settings.ffmpeg_path or "ffmpeg",
+                    target_i=-14.0,
+                    target_tp=-1.5,
+                    target_lra=11.0,
+                    audio_codec=preset.audio_codec,
+                    audio_bitrate=preset.audio_bitrate,
+                    sample_rate=audio_cfg.sample_rate,
+                    channels=audio_cfg.channels,
+                )
+                logger.info("Export render %s 2-pass LUFS mastering: %s", job_id, lufs_info)
 
             # Stage 13: Validate output
             self.jobs.transition_job_state(job_id, "running", progress_pct=94.0, stage="validating_output")

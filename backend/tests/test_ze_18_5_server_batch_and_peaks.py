@@ -161,7 +161,7 @@ def test_server_batch_persists_3_diverse_plans_and_queues_renders(tmp_path: Path
 
         queued_calls: list[tuple[str, str, str]] = []
 
-        def _fake_submit_render(self, project_id: str, timeline_id: str, render_req):
+        def _fake_submit_render(self, project_id: str, timeline_id: str, render_req, parent_job_id=None):
             jid = f"job_rnd_{len(queued_calls) + 1}"
             queued_calls.append((project_id, timeline_id, render_req.title or ""))
             return {

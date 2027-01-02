@@ -36,7 +36,7 @@ import {
 } from '../../types/exports';
 import { CandidateItem } from '../../types/highlights';
 import { JobItem, MediaAssetItem } from '../../types/projects';
-import { BatchExportModal } from './BatchExportModal';
+import { BatchExportModal } from '../../features/exports/BatchExportModal';
 
 interface ExportStudioProps {
   projectId: string;

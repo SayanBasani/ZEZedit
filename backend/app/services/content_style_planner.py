@@ -23,6 +23,11 @@ from app.models.timeline import SpeedInterpolation, SpeedSegment
 from app.services.editing_plan_compiler import EditingPlanSegment
 from app.services.music_analyzer import MusicTrackAnalysis
 from app.services.beat_sync_planner import BeatSyncClipInput, match_clips_to_music_sections
+from app.services.shot_suitability_engine import (
+    classify_shot_and_effect_suitability,
+    compute_speech_density,
+    load_speech_intervals_for_assets,
+)
 from app.services.style_registry import ResolvedStyleConfig
 from app.services.universal_moment_index import MomentIndexEntry
 
@@ -153,13 +158,36 @@ def load_speech_units(
     return units
 
 
+def _lookup_media_durations(db_path: Optional[Path], media_asset_ids: List[str]) -> Dict[str, float]:
+    if not db_path or not media_asset_ids:
+        return {}
+    ph = ",".join("?" for _ in media_asset_ids)
+    from app.db.connection import sqlite_session
+
+    out: Dict[str, float] = {}
+    try:
+        with sqlite_session(db_path) as conn:
+            rows = conn.execute(
+                f"SELECT id, duration_seconds FROM media_assets WHERE id IN ({ph})",
+                list(set(media_asset_ids)),
+            ).fetchall()
+            for r in rows:
+                dur = float(r[1] or 0.0)
+                if dur > 0.1:
+                    out[str(r[0])] = dur
+    except Exception:
+        pass
+    return out
+
+
 def snap_speech_unit_boundaries(
     unit: SpeechUnit,
     *,
     trim_silence: bool = True,
     pad_sec: float = 0.12,
+    max_duration: Optional[float] = None,
 ) -> Tuple[float, float]:
-    """Ensure cuts NEVER slice mid-word while optionally trimming dead leading/trailing silence."""
+    """Ensure cuts NEVER slice mid-word or overshoot media duration while trimming dead silence."""
     s_t, e_t = unit.start_time, unit.end_time
     if trim_silence and unit.words:
         valid_starts = [float(w["start"]) for w in unit.words if "start" in w]
@@ -170,7 +198,10 @@ def snap_speech_unit_boundaries(
             # Only trim if there is genuine silence margin, keeping safe pad so no consonant is clipped
             s_t = max(0.0, min(first_w - pad_sec, max(s_t, first_w - pad_sec)))
             e_t = max(s_t + 0.2, last_w + pad_sec)
-    return round(s_t, 3), round(max(s_t + 0.2, e_t), 3)
+    if max_duration is not None and max_duration > 0.2:
+        e_t = min(float(max_duration), e_t)
+        s_t = min(s_t, max(0.0, e_t - 0.15))
+    return round(max(0.0, s_t), 3), round(max(s_t + 0.15, e_t), 3)
 
 
 def _group_complete_sentences(units: List[SpeechUnit]) -> List[SpeechUnit]:
@@ -271,12 +302,17 @@ def plan_transcript_or_educational(
         scored = [(u, 0.5 + (0.3 if u.is_complete_sentence else 0.0)) for u in units]
 
     scored.sort(key=lambda x: x[1], reverse=True)
+    media_durs = _lookup_media_durations(db_path, media_asset_ids)
 
     # Select whole complete sentences up to target_duration_sec (NEVER truncate mid-sentence!)
     chosen: List[SpeechUnit] = []
     acc = 0.0
     for u, _sc in scored:
-        s_in, s_out = snap_speech_unit_boundaries(u, trim_silence=trim_silence)
+        s_in, s_out = snap_speech_unit_boundaries(
+            u,
+            trim_silence=trim_silence,
+            max_duration=media_durs.get(u.media_asset_id),
+        )
         dur = max(0.2, s_out - s_in)
         if chosen and (acc + dur) > target_duration_sec:
             continue
@@ -298,7 +334,32 @@ def plan_transcript_or_educational(
 
     segments: List[EditingPlanSegment] = []
     for u in chosen:
-        s_in, s_out = snap_speech_unit_boundaries(u, trim_silence=trim_silence)
+        s_in, s_out = snap_speech_unit_boundaries(
+            u,
+            trim_silence=trim_silence,
+            max_duration=media_durs.get(u.media_asset_id),
+        )
+        # ZE-28.5: Merge adjacent overlapping/micro-gap transcript units on same asset to eliminate jagged cuts
+        if (
+            not is_educational
+            and segments
+            and segments[-1].source_media_id == u.media_asset_id
+            and s_in <= segments[-1].source_out + 0.18
+        ):
+            prev = segments[-1]
+            merged_out = max(prev.source_out, s_out)
+            if u.media_asset_id in media_durs:
+                merged_out = min(media_durs[u.media_asset_id], merged_out)
+            segments[-1] = prev.model_copy(
+                update={
+                    "source_out": round(merged_out, 3),
+                    "metadata": {
+                        **prev.metadata,
+                        "complete_sentence": bool(prev.metadata.get("complete_sentence") or u.is_complete_sentence),
+                    },
+                }
+            )
+            continue
         segments.append(
             EditingPlanSegment(
                 source_media_id=u.media_asset_id,
@@ -327,6 +388,7 @@ def plan_comedy_meme(
 ) -> List[EditingPlanSegment]:
     """ZE-6.2 Style 20: Preserve setup-to-punchline comedic timing across speech & visual cues."""
     units = load_speech_units(db_path, media_asset_ids)
+    media_durs = _lookup_media_durations(db_path, media_asset_ids)
     candidates: List[Tuple[str, float, float, float, str]] = []  # (media_id, start, end, score, label)
 
     for u in units:
@@ -337,7 +399,12 @@ def plan_comedy_meme(
         if hits > 0 or punct > 0:
             s_in = max(0.0, u.start_time - preserve_setup_sec)
             s_out = max(s_in + 0.5, u.end_time + 0.35)
-            candidates.append((u.media_asset_id, round(s_in, 3), round(s_out, 3), sc, u.text[:44]))
+            # ZE-28.5: Clamp +0.35s tail pad against real media duration to avoid overshoot
+            max_dur = media_durs.get(u.media_asset_id)
+            if max_dur is not None and max_dur > 0.2:
+                s_out = min(max_dur, s_out)
+                s_in = min(s_in, max(0.0, s_out - 0.3))
+            candidates.append((u.media_asset_id, round(s_in, 3), round(max(s_in + 0.15, s_out), 3), sc, u.text[:44]))
 
     for m in pool:
         emo_sc = float(m.emotions.get("joy", 0.0)) + float(m.emotions.get("surprise", 0.0)) * 0.8
@@ -390,6 +457,7 @@ def plan_sports_or_gaming(
     music_end_time: Optional[float] = None,
     beat_sensitivity: float = 0.75,
     cut_density: str = "high",
+    db_path: Optional[Path] = None,
 ) -> Tuple[Optional[float], Optional[float], List[EditingPlanSegment]]:
     """ZE-6.2 Styles 22 (Sports) & 23 (Gaming): Sport/game-agnostic peak highlight ranking."""
     keys = (
@@ -398,8 +466,26 @@ def plan_sports_or_gaming(
         else ("sports_play", "celebration_triumph", "chase_motion", "sports", "triumph", "action")
     )
 
+    # ZE-30.5: Exclude static talking / pan-only scenes from sports_highlight and gaming_montage
+    # when enough suitable non-talking candidates exist.
+    speech_by_asset = (
+        load_speech_intervals_for_assets(db_path, [m.media_asset_id for m in pool])
+        if db_path and pool
+        else {}
+    )
+    suitable_pool = [
+        m
+        for m in pool
+        if not classify_shot_and_effect_suitability(
+            m,
+            compute_speech_density(m.start_time, m.end_time, speech_by_asset.get(m.media_asset_id) or []),
+        ).exclude_from_action
+    ]
+    min_required = 3 if len(pool) >= 4 else 1
+    active_pool = suitable_pool if len(suitable_pool) >= min_required else pool
+
     scored: List[Tuple[MomentIndexEntry, float]] = []
-    for m in pool:
+    for m in active_pool:
         sig_pool = {**m.emotions, **m.actions, **m.genres}
         aff = sum(float(sig_pool.get(k, 0.0)) * max(0.3, 1.0 - idx * 0.12) for idx, k in enumerate(keys))
         sc = m.motion_score * 0.55 + aff * 0.45
@@ -460,20 +546,38 @@ def plan_sports_or_gaming(
             for i, m in enumerate(chosen)
         ]
 
-    # Subtle replay slow-mo on the single strongest sports highlight if requested
+    # Subtle replay slow-mo on the single strongest sports highlight if requested (beat-locked invariant!)
     if not is_gaming and slow_mo_on_peak and segs:
         peak_i = max(range(len(segs)), key=lambda i: float(segs[i].metadata.get("motion_score", segs[i].metadata.get("slot_energy", 0.5))))
-        src_d = segs[peak_i].source_duration
+        pk_seg = segs[peak_i]
+        orig_tl_dur = float(pk_seg.metadata.get("slot_duration_sec") or pk_seg.timeline_duration)
+        src_d = pk_seg.source_duration
         if src_d >= 0.8:
+            mid_speed = 0.58
+            new_src_out = pk_seg.source_out
+            if pk_seg.metadata.get("beat_locked"):
+                inv_rate = 0.25 + (0.50 / mid_speed) + 0.25
+                solved_src = orig_tl_dur / inv_rate
+                media_durs = _lookup_media_durations(db_path, [pk_seg.source_media_id]) if db_path else {}
+                max_out = float(media_durs.get(pk_seg.source_media_id, 0.0))
+                if max_out > pk_seg.source_in + 0.2 and (pk_seg.source_in + solved_src) > max_out:
+                    src_d = max(0.3, max_out - pk_seg.source_in)
+                    rem_tl = orig_tl_dur - src_d * 0.50
+                    if rem_tl > 0.05:
+                        mid_speed = round(max(0.25, min(1.5, (0.50 * src_d) / rem_tl)), 2)
+                else:
+                    src_d = max(0.3, solved_src)
+                new_src_out = round(pk_seg.source_in + src_d, 3)
             mid_a = round(src_d * 0.25, 3)
             mid_b = round(src_d * 0.75, 3)
-            segs[peak_i] = segs[peak_i].model_copy(
+            segs[peak_i] = pk_seg.model_copy(
                 update={
+                    "source_out": new_src_out,
                     "speed_segments": [
                         SpeedSegment(start_offset=0.0, end_offset=mid_a, speed=1.0, interpolation=SpeedInterpolation.CONSTANT),
-                        SpeedSegment(start_offset=mid_a, end_offset=mid_b, speed=0.58, interpolation=SpeedInterpolation.SMOOTH),
+                        SpeedSegment(start_offset=mid_a, end_offset=mid_b, speed=mid_speed, interpolation=SpeedInterpolation.SMOOTH),
                         SpeedSegment(start_offset=mid_b, end_offset=round(src_d, 3), speed=1.0, interpolation=SpeedInterpolation.CONSTANT),
-                    ]
+                    ],
                 }
             )
     return m_start, m_end, segs

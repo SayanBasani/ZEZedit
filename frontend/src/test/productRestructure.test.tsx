@@ -154,7 +154,7 @@ describe('Product Restructure — Video-Centric Workflows', () => {
     fireEvent.click(genBtns[0]);
 
     // 25 Creative Styles is now first & selected by default; switch to Discovery Batch
-    expect(screen.getByTestId('modal-mode-creative_style')).toBeInTheDocument();
+    expect(await screen.findByTestId('modal-mode-creative_style')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('modal-mode-discovery'));
 
     expect(screen.getByText('Creative Direction')).toBeDefined();

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { HighlightsWorkspace } from '../features/highlights/HighlightsWorkspace';
+import { HighlightsWorkspace } from '../legacy_archive/highlights/HighlightsWorkspace';
 import * as apiClient from '../services/apiClient';
 import { CandidateItem, HighlightsOverview } from '../types/highlights';
 import { MediaAssetItem } from '../types/projects';

@@ -50,7 +50,9 @@ _SECRET_PATTERNS = [
     re.compile(r"(AIzaSy[A-Za-z0-9_\-]{10,})"),
     re.compile(r"(GOCSPX-[A-Za-z0-9_\-]{10,})"),
     re.compile(r"(ya29\.[A-Za-z0-9_\-\.]{10,})"),
-    re.compile(r"(?i)(encryption_key|client_secret|access_token|refresh_token|password)\s*[:=]\s*([^\s,;\"']+)"),
+    re.compile(r"\b(sk-[A-Za-z0-9_\-]{12,})\b"),
+    re.compile(r"\b(ghp_[A-Za-z0-9]{16,})\b"),
+    re.compile(r"(?i)(encryption_key|client_secret|access_token|refresh_token|api_key|token|password|bearer)\s*[:=]\s*([^\s,;\"']+)"),
 ]
 
 _DEFAULT_MANAGED_ENVS: Dict[str, str] = {

@@ -30,6 +30,51 @@ logger = logging.getLogger("zezedit.transcription")
 _WHISPER_CACHE: Dict[Tuple[str, str, str, int], Any] = {}
 _CACHE_LOCK = threading.Lock()
 
+SUPPORTED_WHISPER_MODELS: Tuple[str, ...] = (
+    "tiny",
+    "base",
+    "small",
+    "medium",
+    "large-v3-turbo",
+    "large-v3",
+)
+
+# ZE-28.6: Guides Faster-Whisper decoder on code-switched Hindi/English (Hinglish) & Devanagari punctuation
+HINGLISH_INITIAL_PROMPT = (
+    "यह हिंदी और English (Hinglish) dialogue है। "
+    "Use clear punctuation (। ? ! , .) and preserve natural Hindi/Hinglish wording."
+)
+
+
+def resolve_whisper_model_size(requested: Optional[str]) -> str:
+    """Validate requested Whisper model size against safe CPU/local allowlist."""
+    val = (requested or "tiny").strip().lower()
+    return val if val in SUPPORTED_WHISPER_MODELS else "tiny"
+
+
+def resolve_transcription_language(
+    container_lang: Optional[str],
+    *,
+    explicit_language: Optional[str] = None,
+    trust_container_tag: bool = False,
+) -> Optional[str]:
+    """Return explicit/trusted language code, or ``None`` to probe spoken audio directly.
+
+    ZE-28.6: MKV/MP4 tracks frequently carry noisy default ``eng`` metadata tags on Hindi/Japanese
+    uploads. Passing ``None`` lets Faster-Whisper detect the real spoken language from audio.
+    """
+    if explicit_language:
+        norm = str(explicit_language).strip().lower()
+        if norm in ("hi-in", "hinglish"):
+            return "hi"
+        if norm and norm not in ("auto", "und", "unknown", "none"):
+            return norm[:2]
+    if trust_container_tag and container_lang:
+        norm = str(container_lang).strip().lower()
+        if norm and norm not in ("auto", "und", "unknown", "none"):
+            return norm[:2]
+    return None
+
 
 @dataclass
 class TranscriptionResult:
@@ -49,7 +94,7 @@ class WhisperTranscriber:
         compute_type: str = "int8",
         cpu_threads: int = 4,
     ) -> None:
-        self.model_size = model_size
+        self.model_size = resolve_whisper_model_size(model_size)
         self.device = device
         self.compute_type = compute_type
         self.cpu_threads = cpu_threads
@@ -88,8 +133,9 @@ class WhisperTranscriber:
         audio_path: Path,
         language: Optional[str] = None,
         word_timestamps: bool = True,
-        beam_size: int = 1,
-        vad_filter: bool = False,
+        beam_size: int = 2,
+        vad_filter: bool = True,
+        initial_prompt: Optional[str] = None,
         progress_callback: Optional[Callable[[float, float, str], None]] = None,
     ) -> TranscriptionResult:
         """Transcribe an audio file (preferably 16kHz mono WAV) into normalized segments with streaming progress."""
@@ -97,8 +143,17 @@ class WhisperTranscriber:
             raise ProcessingError(f"Audio file does not exist: {audio_path}")
 
         model = self._get_model()
+        eff_lang = (language or "").strip().lower() or None
+        if eff_lang in ("auto", "hinglish"):
+            if eff_lang == "hinglish" and not initial_prompt:
+                initial_prompt = HINGLISH_INITIAL_PROMPT
+            eff_lang = "hi" if eff_lang == "hinglish" else None
+        elif eff_lang in ("hi", "hi-in"):
+            eff_lang = "hi"
+            if not initial_prompt:
+                initial_prompt = HINGLISH_INITIAL_PROMPT
 
-        logger.info("Transcribing audio %s with Faster-Whisper (%s, vad=%s)...", audio_path.name, self.model_size, vad_filter)
+        logger.info("Transcribing audio %s with Faster-Whisper (%s, lang=%s, vad=%s, beam=%d)...", audio_path.name, self.model_size, eff_lang or "auto", vad_filter, beam_size)
         try:
             # For very long WAV audio (>30 min), transcribe in 15-minute chunks to avoid 10GB+ STFT numpy OOM
             chunk_seconds = 900.0
@@ -118,21 +173,24 @@ class WhisperTranscriber:
                     audio_path=audio_path,
                     total_duration=wav_duration,
                     chunk_seconds=chunk_seconds,
-                    language=language,
+                    language=eff_lang,
                     word_timestamps=word_timestamps,
                     beam_size=beam_size,
                     vad_filter=vad_filter,
+                    initial_prompt=initial_prompt,
                     progress_callback=progress_callback,
                 )
 
-            raw_segments, info = model.transcribe(
-                str(audio_path),
-                language=language,
-                beam_size=beam_size,
-                word_timestamps=word_timestamps,
-                vad_filter=vad_filter,
-                vad_parameters=dict(min_silence_duration_ms=500) if vad_filter else None,
-            )
+            transcribe_kwargs: Dict[str, Any] = {
+                "language": eff_lang,
+                "beam_size": max(1, int(beam_size)),
+                "word_timestamps": word_timestamps,
+                "vad_filter": vad_filter,
+                "vad_parameters": dict(min_silence_duration_ms=450) if vad_filter else None,
+            }
+            if initial_prompt:
+                transcribe_kwargs["initial_prompt"] = initial_prompt
+            raw_segments, info = model.transcribe(str(audio_path), **transcribe_kwargs)
 
             total_duration = float(info.duration) if hasattr(info, "duration") and info.duration else 0.0
 
@@ -180,13 +238,15 @@ class WhisperTranscriber:
             # If VAD filter was requested and yielded 0 segments, fall back cleanly without VAD
             if not normalized_segments and vad_filter:
                 logger.info("VAD filter yielded 0 segments for %s; retrying without VAD filter", audio_path.name)
-                raw_segments, info = model.transcribe(
-                    str(audio_path),
-                    language=language,
-                    beam_size=beam_size,
-                    word_timestamps=word_timestamps,
-                    vad_filter=False,
-                )
+                fb_kwargs: Dict[str, Any] = {
+                    "language": eff_lang,
+                    "beam_size": max(1, int(beam_size)),
+                    "word_timestamps": word_timestamps,
+                    "vad_filter": False,
+                }
+                if initial_prompt:
+                    fb_kwargs["initial_prompt"] = initial_prompt
+                raw_segments, info = model.transcribe(str(audio_path), **fb_kwargs)
                 total_duration = float(info.duration) if hasattr(info, "duration") and info.duration else total_duration
                 for seg in raw_segments:
                     seg_text = seg.text.strip()
@@ -250,7 +310,8 @@ class WhisperTranscriber:
         word_timestamps: bool,
         beam_size: int,
         vad_filter: bool,
-        progress_callback: Optional[Callable[[float, float, str], None]],
+        initial_prompt: Optional[str] = None,
+        progress_callback: Optional[Callable[[float, float, str], None]] = None,
     ) -> TranscriptionResult:
         """Transcribe long WAV files in bounded chunks to prevent multi-GB numpy allocation OOM."""
         import math
@@ -289,28 +350,35 @@ class WhisperTranscriber:
                         out_wf.setframerate(framerate)
                         out_wf.writeframes(raw_bytes)
 
-                    raw_segments, info = model.transcribe(
-                        tmp_name,
-                        language=language if language else (detected_language if not first_chunk else None),
-                        beam_size=beam_size,
-                        word_timestamps=word_timestamps,
-                        vad_filter=vad_filter,
-                        vad_parameters=dict(min_silence_duration_ms=500) if vad_filter else None,
-                    )
-                    if first_chunk and hasattr(info, "language") and info.language:
+                    # ZE-28.6: Re-probe spoken language if chunk 1 had low confidence (<0.70) instead of locking a bad guess
+                    chunk_lang = language if language else (detected_language if (not first_chunk and lang_prob >= 0.70) else None)
+                    c_kwargs: Dict[str, Any] = {
+                        "language": chunk_lang,
+                        "beam_size": max(1, int(beam_size)),
+                        "word_timestamps": word_timestamps,
+                        "vad_filter": vad_filter,
+                        "vad_parameters": dict(min_silence_duration_ms=450) if vad_filter else None,
+                    }
+                    if initial_prompt:
+                        c_kwargs["initial_prompt"] = initial_prompt
+                    raw_segments, info = model.transcribe(tmp_name, **c_kwargs)
+                    info_prob = round(float(getattr(info, "language_probability", 1.0) or 1.0), 3)
+                    if (first_chunk or info_prob > lang_prob) and hasattr(info, "language") and info.language:
                         detected_language = info.language
-                        lang_prob = round(float(getattr(info, "language_probability", 1.0) or 1.0), 3)
+                        lang_prob = info_prob
                         first_chunk = False
 
                     chunk_segs = list(raw_segments)
                     if not chunk_segs and vad_filter:
-                        raw_segments, _ = model.transcribe(
-                            tmp_name,
-                            language=language or detected_language,
-                            beam_size=beam_size,
-                            word_timestamps=word_timestamps,
-                            vad_filter=False,
-                        )
+                        c_fb: Dict[str, Any] = {
+                            "language": language or (detected_language if lang_prob >= 0.70 else None),
+                            "beam_size": max(1, int(beam_size)),
+                            "word_timestamps": word_timestamps,
+                            "vad_filter": False,
+                        }
+                        if initial_prompt:
+                            c_fb["initial_prompt"] = initial_prompt
+                        raw_segments, _ = model.transcribe(tmp_name, **c_fb)
                         chunk_segs = list(raw_segments)
 
                     for seg in chunk_segs:

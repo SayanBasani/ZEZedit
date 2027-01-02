@@ -1,10 +1,10 @@
 {
-  "schema_version": "1.1.0",
+  "schema_version": "1.2.0",
   "dependency_classification": {
-    "core_required": ["python", "nodejs", "fastapi", "uvicorn", "pydantic", "ffmpeg", "ffprobe"],
-    "optional_feature": ["opencv-python-headless", "faster-whisper"],
-    "optional_ai_engine": ["onnxruntime", "openvino", "pytorch_cuda"],
-    "optional_model_weights": ["wan2.1-vace-1.3b", "demucs-htdemucs", "whisper-base"],
+    "core_required": ["python", "nodejs", "git", "fastapi", "uvicorn", "pydantic", "numpy", "ffmpeg", "ffprobe", "yt-dlp"],
+    "optional_feature": ["opencv-python-headless", "faster-whisper", "edge-tts", "kokoro-onnx", "soundfile", "deno", "bun"],
+    "optional_ai_engine": ["onnxruntime", "demucs", "openvino", "pytorch_cuda"],
+    "optional_model_weights": ["wan2.1-vace-1.3b", "demucs-htdemucs", "whisper-base", "kokoro-v1.0"],
     "external_service": ["ollama", "youtube_oauth", "meta_graph_api"]
   },
   "profiles": {
@@ -82,6 +82,84 @@
           "requires_model_download": false,
           "gpu_acceleration_supported": false,
           "verification_method": "python -c \"import pydantic\""
+        },
+        {
+          "name": "numpy",
+          "version": ">=1.26.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "BSD-3-Clause",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import numpy\""
+        },
+        {
+          "name": "onnxruntime",
+          "version": ">=1.18.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": true,
+          "verification_method": "python -c \"import onnxruntime\""
+        },
+        {
+          "name": "soundfile",
+          "version": ">=0.12.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "BSD-3-Clause",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import soundfile\""
+        },
+        {
+          "name": "edge-tts",
+          "version": ">=7.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "LGPL-3.0",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import edge_tts\""
+        },
+        {
+          "name": "kokoro-onnx",
+          "version": ">=0.4.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "backend/pyproject.toml (auto-bundles espeakng-loader)",
+          "requires_model_download": true,
+          "gpu_acceleration_supported": false,
+          "verification_method": "python -c \"import kokoro_onnx\""
+        },
+        {
+          "name": "git",
+          "version": "optional",
+          "required": false,
+          "target_environment": "system",
+          "supported_python": "N/A",
+          "platform": "win32",
+          "license": "GPL-2.0",
+          "source": "https://git-scm.com/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "git --version"
         }
       ]
     },
@@ -133,6 +211,45 @@
           "requires_model_download": false,
           "gpu_acceleration_supported": false,
           "verification_method": "python -c \"import cv2\""
+        },
+        {
+          "name": "yt-dlp",
+          "version": ">=2024.0.0",
+          "required": true,
+          "target_environment": "backend/.venv",
+          "supported_python": ">=3.11",
+          "platform": "win32",
+          "license": "Unlicense",
+          "source": "backend/pyproject.toml",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "yt-dlp --version"
+        },
+        {
+          "name": "deno",
+          "version": "optional",
+          "required": false,
+          "target_environment": "system",
+          "supported_python": "N/A",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "https://deno.com/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "deno --version"
+        },
+        {
+          "name": "bun",
+          "version": "optional",
+          "required": false,
+          "target_environment": "system",
+          "supported_python": "N/A",
+          "platform": "win32",
+          "license": "MIT",
+          "source": "https://bun.sh/",
+          "requires_model_download": false,
+          "gpu_acceleration_supported": false,
+          "verification_method": "bun --version"
         }
       ]
     },

@@ -21,11 +21,12 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
-from app.core.errors import NotFoundError
+from app.core.errors import NotFoundError, ValidationError
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
 from app.models.timeline import TimelineRenderRequest
 from app.services.creative_style_planner import CoreStylePlannerService, CreativeGenerateRequest
+from app.services.jobs import register_live_worker, unregister_live_worker, wait_if_paused
 from app.services.timeline_renderer import TimelineRenderer
 
 logger = logging.getLogger("zezedit.creative_batch")
@@ -64,6 +65,7 @@ class CreativeBatchStatusResponse(BaseModel):
     queued_render_count: int = 0
     failed_count: int = 0
     items: List[CreativeBatchItemStatus] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
     error_message: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
@@ -94,6 +96,12 @@ class CreativeBatchService:
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with sqlite_session(self.db_path) as conn:
+            cur_row = conn.execute("SELECT status FROM jobs WHERE id = ?", (batch_job_id,)).fetchone()
+            cur_status = str(cur_row[0]) if cur_row else status
+            if cur_status in ("cancelled", "cancelling") and status not in ("cancelled", "cancelling"):
+                return
+            if cur_status == "paused" and status == "running":
+                status = "paused"
             conn.execute(
                 """
                 UPDATE jobs
@@ -120,7 +128,26 @@ class CreativeBatchService:
             )
             conn.commit()
 
+    def _assert_video_source_assets(self, media_asset_ids: List[str]) -> None:
+        if not media_asset_ids:
+            return
+        placeholders = ",".join("?" for _ in media_asset_ids)
+        with sqlite_session(self.db_path) as conn:
+            rows = conn.execute(
+                f"SELECT id, media_type, original_filename FROM media_assets WHERE id IN ({placeholders})",
+                tuple(media_asset_ids),
+            ).fetchall()
+        for row in rows:
+            mtype = str(row["media_type"] or "").strip().lower()
+            if mtype and mtype != "video":
+                fname = row["original_filename"] or row["id"]
+                raise ValidationError(
+                    f"Audio-only or non-video file '{fname}' cannot be used as the source for short video generation. "
+                    "Please select an .mp4 or .mkv video file."
+                )
+
     def submit_batch(self, batch_req: CreativeBatchRequest, *, run_sync: bool = False) -> CreativeBatchStatusResponse:
+        self._assert_video_source_assets(batch_req.request.media_asset_ids)
         batch_job_id = f"job_batch_{uuid.uuid4().hex[:10]}"
         now = datetime.now(timezone.utc).isoformat()
         base = batch_req.request
@@ -169,6 +196,18 @@ class CreativeBatchService:
         ).start()
         return self.get_batch_status(batch_job_id)
 
+    def restart_batch(self, batch_job_id: str) -> CreativeBatchStatusResponse:
+        """Restart an existing Creative Style batch job from saved input_config_json."""
+        with sqlite_session(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT input_config_json FROM jobs WHERE id = ? AND job_type = ?",
+                (batch_job_id, BATCH_JOB_TYPE),
+            ).fetchone()
+        if not row or not row[0]:
+            raise NotFoundError(f"Style batch job '{batch_job_id}' configuration not found for restart.")
+        batch_req = CreativeBatchRequest.model_validate_json(str(row[0]))
+        return self.submit_batch(batch_req)
+
     def _run_batch(self, batch_job_id: str, batch_req: CreativeBatchRequest) -> None:
         planner = CoreStylePlannerService(settings=self.settings, db_path=self.db_path)
         renderer = TimelineRenderer(settings=self.settings, db_path=self.db_path)
@@ -178,21 +217,53 @@ class CreativeBatchService:
         used_combos: List[List[Dict[str, Any]]] = [list(c) for c in (base.exclude_combos or [])]
         used_windows: List[Dict[str, Any]] = list(base.exclude_windows or [])
         used_music_ids: List[str] = list(base.exclude_music_track_ids or [])
+        used_hook_ids: List[str] = list(base.exclude_music_hook_ids or [])
         items: List[Dict[str, Any]] = []
         completed_count = 0
         queued_render_count = 0
         failed_count = 0
+        batch_warnings: List[str] = []
         now_start = datetime.now(timezone.utc).isoformat()
 
+        # ZE-29.6: Honest capacity warning when requested batch duration exceeds unique available footage
+        try:
+            est_pool = planner._load_moment_pool(base.media_asset_ids)
+            uniq_dur = sum(max(0.0, m.end_time - m.start_time) for m in est_pool)
+            req_total_dur = float(base.target_duration_sec or 40.0) * count
+            if uniq_dur > 0 and req_total_dur > uniq_dur:
+                batch_warnings.append(
+                    f"Requested {count} × {base.target_duration_sec:.0f}s ({req_total_dur:.0f}s) exceeds unique footage pool ({uniq_dur:.0f}s across {len(est_pool)} scenes); some clip reuse may occur."
+                )
+        except Exception as exc:
+            logger.debug("Batch capacity check skipped: %s", exc)
+
+        register_live_worker(batch_job_id)
         with sqlite_session(self.db_path) as conn:
             conn.execute(
-                "UPDATE jobs SET status='running', started_at=?, current_stage=?, updated_at=? WHERE id=?",
+                "UPDATE jobs SET status='running', started_at=?, current_stage=?, updated_at=? WHERE id=? AND status IN ('queued', 'running')",
                 (now_start, f"Starting batch 1 of {count}...", now_start, batch_job_id),
             )
             conn.commit()
 
         try:
             for idx in range(count):
+                if wait_if_paused(batch_job_id, self.db_path) != "running":
+                    self._persist_state(
+                        batch_job_id,
+                        status="cancelled",
+                        progress_pct=(idx / float(max(1, count))) * 100.0,
+                        current_stage="Cancelled by user",
+                        metadata={
+                            "output_count": count,
+                            "completed_count": completed_count,
+                            "queued_render_count": queued_render_count,
+                            "failed_count": failed_count,
+                            "items": items,
+                        },
+                        error_message="Cancelled by user",
+                        completed=True,
+                    )
+                    return
                 stage = f"Generating diverse video {idx + 1} of {count}..."
                 self._persist_state(
                     batch_job_id,
@@ -214,6 +285,7 @@ class CreativeBatchService:
                             "exclude_combos": list(used_combos) if used_combos else [],
                             "exclude_windows": list(used_windows) if used_windows else [],
                             "exclude_music_track_ids": list(used_music_ids) if used_music_ids else [],
+                            "exclude_music_hook_ids": list(used_hook_ids) if used_hook_ids else [],
                             "batch_index": idx,
                             "compile_timeline": True if batch_req.auto_render else base.compile_timeline,
                             "save_to_db": True,
@@ -222,6 +294,8 @@ class CreativeBatchService:
                     res = planner.generate(step_req)
                     if res.matched_music and res.matched_music.track_id:
                         used_music_ids.append(res.matched_music.track_id)
+                    if res.matched_music and res.matched_music.hook_id:
+                        used_hook_ids.append(res.matched_music.hook_id)
 
                     this_combo: List[Dict[str, Any]] = []
                     for seg in res.plan.segments or []:
@@ -251,6 +325,7 @@ class CreativeBatchService:
                                 include_audio=True,
                                 target_aspect_ratio=batch_req.target_aspect_ratio,
                             ),
+                            parent_job_id=batch_job_id,
                         )
                         render_job_id = str(r_out.get("job_id") or r_out.get("id") or "") or None
                         queued_render_count += 1
@@ -323,6 +398,7 @@ class CreativeBatchService:
                     "failed_count": failed_count,
                     "partial_failed": bool(completed_count > 0 and failed_count > 0),
                     "items": items,
+                    "warnings": batch_warnings,
                 },
                 error_message=(f"{failed_count} of {count} item(s) failed." if failed_count > 0 else None),
                 completed=True,
@@ -344,6 +420,8 @@ class CreativeBatchService:
                 error_message=str(fatal_exc)[:400],
                 completed=True,
             )
+        finally:
+            unregister_live_worker(batch_job_id)
 
     def _row_to_response(self, row: sqlite3.Row) -> CreativeBatchStatusResponse:
         raw_meta = row["result_metadata_json"]
@@ -363,6 +441,7 @@ class CreativeBatchService:
             queued_render_count=int(meta.get("queued_render_count", 0)),
             failed_count=int(meta.get("failed_count", 0)),
             items=items,
+            warnings=list(meta.get("warnings") or []),
             error_message=row["error_message"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -383,6 +462,13 @@ class CreativeBatchService:
         """Wait for the active FFmpeg render job to finish before spawning the next one on CPU."""
         deadline = time.time() + max_wait_sec
         while time.time() < deadline:
+            t_check_start = time.time()
+            wait_res = wait_if_paused(batch_job_id, self.db_path)
+            paused_elapsed = max(0.0, time.time() - t_check_start)
+            if paused_elapsed > 0.3:
+                deadline += paused_elapsed
+            if wait_res != "running":
+                return
             try:
                 with sqlite_session(self.db_path) as conn:
                     row = conn.execute(
@@ -406,7 +492,7 @@ class CreativeBatchService:
                     "items": items,
                 },
             )
-            time.sleep(1.5)
+            time.sleep(1.0)
 
     def get_batch_status(self, batch_job_id: str) -> CreativeBatchStatusResponse:
         with sqlite_session(self.db_path) as conn:

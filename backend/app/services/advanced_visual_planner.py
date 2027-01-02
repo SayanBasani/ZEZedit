@@ -13,6 +13,7 @@ Implements reusable planning helpers for:
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import wave
 from pathlib import Path
@@ -230,54 +231,248 @@ def ensure_builtin_sfx_assets(
 # Style 6 (ZE-5.1): Velocity Speed-Ramp Planning
 # ---------------------------------------------------------------------------
 
+def _build_eased_velocity_fractions(
+    *,
+    peak_center_frac: float,
+    slow_frac: float,
+    fast_speed: float,
+    mid_speed: float,
+    exit_speed: float,
+) -> List[Tuple[float, float, float]]:
+    """Build 7-segment cosine-eased (start_frac, end_frac, speed) curve centered on impact peak."""
+    half_slow = max(0.04, min(0.24, slow_frac * 0.5))
+    center = max(half_slow + 0.14, min(1.0 - half_slow - 0.14, peak_center_frac))
+    s_start = center - half_slow
+    s_end = center + half_slow
+
+    ramp_in_span = max(0.10, s_start)
+    ramp_out_span = max(0.10, 1.0 - s_end)
+
+    # Split entry into fast_entry (45%) -> ease_in_1 (30%) -> ease_in_2 (25%)
+    e1 = round(ramp_in_span * 0.45, 4)
+    e2 = round(ramp_in_span * 0.75, 4)
+    # Split exit into ease_out_1 (25%) -> ease_out_2 (30%) -> crisp_exit (45%)
+    x1 = round(s_end + ramp_out_span * 0.25, 4)
+    x2 = round(s_end + ramp_out_span * 0.55, 4)
+
+    def _cos_blend(a: float, b: float, u: float) -> float:
+        t = 0.5 * (1.0 - math.cos(math.pi * max(0.0, min(1.0, u))))
+        return round(a + (b - a) * t, 3)
+
+    return [
+        (0.0, e1, round(fast_speed, 3)),
+        (e1, e2, _cos_blend(fast_speed, mid_speed, 0.35)),
+        (e2, round(s_start, 4), _cos_blend(fast_speed, mid_speed, 0.72)),
+        (round(s_start, 4), round(s_end, 4), round(mid_speed, 3)),
+        (round(s_end, 4), x1, _cos_blend(mid_speed, exit_speed, 0.28)),
+        (x1, x2, _cos_blend(mid_speed, exit_speed, 0.65)),
+        (x2, 1.0, round(exit_speed, 3)),
+    ]
+
+
 def apply_velocity_ramps_to_segments(
     segments: List[EditingPlanSegment],
     *,
     music_analysis: Optional[MusicTrackAnalysis] = None,
     slow_mo_intensity: float = 0.7,
     speed_up_intensity: float = 0.7,
+    preserve_beat_duration: bool = True,
+    media_durations: Optional[Dict[str, float]] = None,
+    eased_curve: bool = True,
+    min_slow_valley_sec: float = 0.35,
+    max_slow_valley_sec: float = 0.75,
+    duck_source_audio_volume: Optional[float] = None,
+    apply_impact_vfx: bool = False,
+    enable_smooth_slowmo: bool = False,
 ) -> List[EditingPlanSegment]:
-    """Attach piecewise SpeedSegments (fast entry -> slow-mo peak -> crisp exit) to clips."""
+    """Attach impact-locked eased velocity SpeedSegments (fast entry -> short slow-mo peak -> crisp exit).
+
+    ZE-28.5 / ZE-29.4:
+      - Centers the slow-mo valley directly on ``seg.metadata["peak_offset_sec"]`` when available.
+      - Caps the slow-mo valley output duration to ``[0.35s, 0.75s]`` so ramps stay crisp (no bloated 2.5s stutter).
+      - Uses a 7-step cosine-eased speed curve (no abrupt 3-step jump) with exact harmonic integral scaling
+        so ``cloned.timeline_duration`` remains beat-locked to ``slot_duration_sec``.
+      - Optionally ducks raw clip audio to prevent harsh stretched ``atempo`` distortion under music,
+        and applies subtle beat-drop flash/shake + capped ``smooth_slowmo`` interpolation.
+    """
     slow_speed = round(max(0.35, min(0.85, 0.85 - slow_mo_intensity * 0.45)), 2)
-    fast_speed = round(max(1.15, min(2.40, 1.15 + speed_up_intensity * 0.85)), 2)
+    fast_speed = round(max(1.25, min(2.40, 1.15 + speed_up_intensity * 0.85)), 2)
     drop_times = [d.timestamp for d in (music_analysis.drops if music_analysis else [])]
 
     out: List[EditingPlanSegment] = []
     cursor = 0.0
     for idx, seg in enumerate(segments):
+        orig_tl_dur = float(seg.metadata.get("slot_duration_sec") or seg.timeline_duration)
         src_dur = seg.source_duration
+
+        # ZE-29.5: Respect per-shot suitability gate when attached by planner
+        seg_meta_in = dict(seg.metadata or {})
+        suit_info = seg_meta_in.get("shot_suitability")
+        suit_type = str(suit_info.get("shot_type") or "") if isinstance(suit_info, dict) else ""
+        if suit_type in ("dialogue_static_talking", "establishing_or_pan", "rapid_montage_micro"):
+            seg_meta_in["velocity_profile"] = {
+                "skipped_reason": suit_type,
+                "source_shot_type": str((suit_info or {}).get("source_shot_type") or suit_type),
+            }
+            out.append(seg.model_copy(update={"metadata": seg_meta_in, "speed": 1.0, "speed_segments": []}))
+            cursor += seg.timeline_duration
+            continue
+        if suit_type == "scenic_emotional_mood":
+            g_spd = 0.80
+            new_out = seg.source_out
+            if preserve_beat_duration and seg_meta_in.get("beat_locked"):
+                needed_src = max(0.25, orig_tl_dur * g_spd)
+                max_out = float(media_durations.get(seg.source_media_id, 0.0)) if media_durations else 0.0
+                if max_out > seg.source_in + 0.2:
+                    needed_src = min(needed_src, max_out - seg.source_in)
+                new_out = round(seg.source_in + needed_src, 3)
+            seg_meta_in["velocity_profile"] = {"mode": "gentle_uniform", "speed": g_spd, "shot_type": suit_type}
+            cloned_sc = seg.model_copy(update={"source_out": new_out, "speed": g_spd, "speed_segments": [], "metadata": seg_meta_in})
+            out.append(cloned_sc)
+            cursor += cloned_sc.timeline_duration
+            continue
+
         if src_dur < 0.75:
             out.append(seg)
             cursor += seg.timeline_duration
             continue
 
-        on_drop = seg.metadata.get("on_drop", False) or any(
+        is_reaction = suit_type == "hero_reaction_closeup"
+        eff_min_valley = 0.40 if is_reaction else min_slow_valley_sec
+        eff_max_valley = 0.60 if is_reaction else max_slow_valley_sec
+        seg_apply_vfx = False if is_reaction else apply_impact_vfx
+        seg_duck_vol = (duck_source_audio_volume if music_analysis else None) if is_reaction else duck_source_audio_volume
+
+        on_drop = bool(seg.metadata.get("on_drop", False)) or any(
             abs(cursor - dt) <= 0.4 for dt in drop_times
         )
-        # 3-phase velocity curve over source offsets: whip-in -> hero slow-mo -> crisp exit
-        p1_end = round(src_dur * 0.28, 3)
-        p2_end = round(src_dur * 0.76, 3)
-        curve = [
-            SpeedSegment(
-                start_offset=0.0,
-                end_offset=p1_end,
-                speed=fast_speed,
-                interpolation=SpeedInterpolation.LINEAR,
-            ),
-            SpeedSegment(
-                start_offset=p1_end,
-                end_offset=p2_end,
-                speed=slow_speed if (on_drop or idx % 2 == 0) else min(0.75, slow_speed + 0.15),
-                interpolation=SpeedInterpolation.SMOOTH,
-            ),
-            SpeedSegment(
-                start_offset=p2_end,
-                end_offset=round(src_dur, 3),
-                speed=round(max(1.0, fast_speed * 0.85), 2),
-                interpolation=SpeedInterpolation.LINEAR,
-            ),
-        ]
-        cloned = seg.model_copy(update={"speed_segments": curve})
+        mid_speed = slow_speed if (on_drop or idx % 2 == 0) else min(0.75, slow_speed + 0.14)
+        exit_speed = round(max(1.05, fast_speed * 0.86), 2)
+
+        # Impact peak centering from ZE-25/ZE-26 telemetry (fallback 0.50 center)
+        peak_off = seg.metadata.get("peak_offset_sec")
+        if peak_off is not None and src_dur > 0.2:
+            peak_center_frac = max(0.24, min(0.78, float(peak_off) / max(0.2, src_dur)))
+        else:
+            peak_center_frac = 0.50
+
+        # Cap slow-mo valley output duration tightly to [0.35s, 0.75s] (or [0.40s, 0.60s] on reaction closeups)
+        desired_slow_tl = max(eff_min_valley, min(eff_max_valley, orig_tl_dur * 0.30))
+        if orig_tl_dur < 1.1:
+            desired_slow_tl = max(0.22, min(orig_tl_dur * 0.38, eff_max_valley))
+
+        def _make_curve(s_frac: float) -> List[Tuple[float, float, float]]:
+            if eased_curve:
+                return _build_eased_velocity_fractions(
+                    peak_center_frac=peak_center_frac,
+                    slow_frac=s_frac,
+                    fast_speed=fast_speed,
+                    mid_speed=mid_speed,
+                    exit_speed=exit_speed,
+                )
+            half_s = s_frac * 0.5
+            s0 = max(0.18, min(0.55, peak_center_frac - half_s))
+            s1 = max(s0 + 0.08, min(0.86, s0 + s_frac))
+            return [
+                (0.0, round(s0, 4), fast_speed),
+                (round(s0, 4), round(s1, 4), mid_speed),
+                (round(s1, 4), 1.0, exit_speed),
+            ]
+
+        is_beat_locked = bool(preserve_beat_duration and seg.metadata.get("beat_locked"))
+        slow_src_frac = 0.22
+        frac_curve = _make_curve(slow_src_frac)
+        for _ in range(3):
+            inv_rate_tmp = sum((f1 - f0) / max(0.1, spd) for f0, f1, spd in frac_curve)
+            est_src_tmp = (orig_tl_dur / max(1e-5, inv_rate_tmp)) if is_beat_locked else src_dur
+            slow_src_frac = max(0.08, min(0.42, (desired_slow_tl * mid_speed) / max(0.25, est_src_tmp)))
+            frac_curve = _make_curve(slow_src_frac)
+
+        inv_rate = sum((f1 - f0) / max(0.1, spd) for f0, f1, spd in frac_curve)
+        target_src_dur = src_dur
+        new_src_out = seg.source_out
+        if is_beat_locked:
+            solved_src = orig_tl_dur / max(1e-5, inv_rate)
+            max_out = float(media_durations.get(seg.source_media_id, 0.0)) if media_durations else 0.0
+            if max_out > seg.source_in + 0.2:
+                max_avail = max_out - seg.source_in
+                if solved_src > max_avail:
+                    target_src_dur = max_avail
+                    # Rescale speeds uniformly so clamped source still lands exactly on orig_tl_dur
+                    scale_spd = max(0.35, min(2.2, (target_src_dur * inv_rate) / max(0.05, orig_tl_dur)))
+                    frac_curve = [
+                        (f0, f1, round(max(0.25, min(3.0, spd * scale_spd)), 3))
+                        for f0, f1, spd in frac_curve
+                    ]
+                else:
+                    target_src_dur = solved_src
+            else:
+                target_src_dur = solved_src
+            new_src_out = round(seg.source_in + max(0.25, target_src_dur), 3)
+        elif media_durations and seg.source_media_id in media_durations:
+            max_out = float(media_durations[seg.source_media_id])
+            if max_out > seg.source_in + 0.2 and new_src_out > max_out:
+                new_src_out = round(max_out, 3)
+                target_src_dur = max(0.25, new_src_out - seg.source_in)
+
+        curve: List[SpeedSegment] = []
+        for s_i, (f0, f1, spd) in enumerate(frac_curve):
+            st_off = round(target_src_dur * f0, 3)
+            et_off = round(target_src_dur * f1, 3)
+            if et_off - st_off < 0.015:
+                continue
+            is_valley = abs(spd - min(sp for _, _, sp in frac_curve)) < 0.08
+            curve.append(
+                SpeedSegment(
+                    start_offset=st_off,
+                    end_offset=et_off,
+                    speed=spd,
+                    interpolation=SpeedInterpolation.SMOOTH if is_valley else SpeedInterpolation.LINEAR,
+                )
+            )
+        if not curve:
+            out.append(seg)
+            cursor += seg.timeline_duration
+            continue
+
+        # Ensure exact end offset matches target_src_dur
+        curve[-1] = curve[-1].model_copy(update={"end_offset": round(target_src_dur, 3)})
+
+        updates: Dict[str, Any] = {
+            "source_out": new_src_out,
+            "speed_segments": curve,
+        }
+        if seg_duck_vol is not None:
+            updates["volume"] = round(max(0.0, min(1.0, float(seg_duck_vol))), 3)
+
+        new_meta = dict(seg.metadata or {})
+        slow_valley_tl = max(
+            ((s.end_offset - s.start_offset) / max(0.1, s.speed) for s in curve if s.speed <= mid_speed + 0.05),
+            default=0.0,
+        )
+        new_meta["velocity_profile"] = {
+            "eased_steps": len(curve),
+            "peak_center_frac": round(peak_center_frac, 3),
+            "slow_valley_tl_sec": round(slow_valley_tl, 3),
+            "mid_speed": mid_speed,
+            "fast_speed": fast_speed,
+            "source_audio_ducked_to": updates.get("volume", seg.volume),
+        }
+        updates["metadata"] = new_meta
+
+        # Subtle pro impact polish on drops/peaks without overwriting explicit overrides
+        new_fx = dict(seg.effects_override or {})
+        if seg_apply_vfx and (on_drop or idx == 0):
+            new_fx.setdefault("impact_flash_duration_sec", 0.06)
+            new_fx.setdefault("impact_flash_mode", "white")
+            new_fx.setdefault("shake_intensity", 0.22)
+            new_fx.setdefault("shake_duration_sec", 0.18)
+        if enable_smooth_slowmo and target_src_dur <= 3.2:
+            new_fx.setdefault("smooth_slowmo", True)
+        if new_fx:
+            updates["effects_override"] = new_fx
+
+        cloned = seg.model_copy(update=updates)
         out.append(cloned)
         cursor += cloned.timeline_duration
     return out
@@ -383,6 +578,28 @@ def plan_match_cut_transitions(
 # Style 15 (ZE-5.4): Parallel Cut / Comparison Layout Planner
 # ---------------------------------------------------------------------------
 
+def _expand_window_in_media(
+    start_time: float,
+    end_time: float,
+    desired_dur: float,
+    media_dur: Optional[float],
+) -> Tuple[float, float]:
+    """Expand a scene window symmetrically up to desired_dur within [0, media_dur]."""
+    st = max(0.0, float(start_time))
+    et = max(st + 0.5, float(end_time))
+    cur = et - st
+    if cur >= desired_dur:
+        return round(st, 3), round(st + desired_dur, 3)
+    extra = desired_dur - cur
+    new_st = max(0.0, st - extra * 0.5)
+    new_et = new_st + desired_dur
+    if media_dur is not None and media_dur > 0.5:
+        if new_et > media_dur:
+            new_et = media_dur
+            new_st = max(0.0, new_et - desired_dur)
+    return round(new_st, 3), round(max(new_st + 0.5, new_et), 3)
+
+
 def plan_parallel_comparison_segments(
     pool: List[MomentIndexEntry],
     *,
@@ -390,14 +607,33 @@ def plan_parallel_comparison_segments(
     canvas_width: int = 1080,
     canvas_height: int = 1920,
     target_duration_sec: float = 12.0,
+    media_durations: Optional[Dict[str, float]] = None,
 ) -> List[EditingPlanSegment]:
-    """Select contrasting/matching comparison pairs and compute split/PiP/sequential boxes."""
+    """Select contrasting/matching comparison pairs and compute split/PiP/sequential boxes.
+
+    ZE-30.1: Expands panel windows continuously inside each source video up to
+    ``target_duration_sec`` (avoiding non-overlapping windows on the same source)
+    so short 2s individual scene cuts never collapse a 12s/30s/40s comparison to 2s.
+    """
+    m_durs = media_durations or {}
+    mode = (layout_mode or "split_vertical").strip().lower()
+    want_per_panel = max(0.5, float(target_duration_sec) * (0.5 if mode == "sequential" else 1.0))
+
     if len(pool) >= 2:
         ranked = sorted(pool, key=lambda m: m.motion_score, reverse=True)
         clip_a = ranked[0]
-        # Prefer a clip from a second source or distinct timestamp/emotion
-        others = [m for m in ranked[1:] if m.media_asset_id != clip_a.media_asset_id or abs(m.start_time - clip_a.start_time) > 0.8]
-        clip_b = others[0] if others else ranked[1]
+        # Prefer a clip from a second source, otherwise a well-separated scene so expanded panels don't overlap
+        far_others = [
+            m
+            for m in ranked[1:]
+            if m.media_asset_id != clip_a.media_asset_id or abs(m.start_time - clip_a.start_time) >= want_per_panel
+        ]
+        distinct_others = [
+            m
+            for m in ranked[1:]
+            if m.media_asset_id != clip_a.media_asset_id or abs(m.start_time - clip_a.start_time) > 0.8
+        ]
+        clip_b = far_others[0] if far_others else (distinct_others[0] if distinct_others else ranked[1])
     else:
         clip_a = pool[0]
         half = max(0.4, clip_a.duration * 0.5)
@@ -405,29 +641,52 @@ def plan_parallel_comparison_segments(
             update={"start_time": round(clip_a.start_time + half, 3), "duration": round(clip_a.duration - half, 3)}
         )
 
-    mode = (layout_mode or "split_vertical").strip().lower()
+    dur_lim_a = m_durs.get(clip_a.media_asset_id)
+    dur_lim_b = m_durs.get(clip_b.media_asset_id)
+    # If media_durations wasn't supplied, fall back to the furthest scene end in pool as lower bound
+    if dur_lim_a is None:
+        pool_max_a = max((m.end_time for m in pool if m.media_asset_id == clip_a.media_asset_id), default=clip_a.end_time)
+        dur_lim_a = max(clip_a.end_time, pool_max_a)
+    if dur_lim_b is None:
+        pool_max_b = max((m.end_time for m in pool if m.media_asset_id == clip_b.media_asset_id), default=clip_b.end_time)
+        dur_lim_b = max(clip_b.end_time, pool_max_b)
+
     if mode == "sequential":
-        dur_each = min(target_duration_sec * 0.5, max(0.5, min(clip_a.duration, clip_b.duration)))
+        a_in, a_out = _expand_window_in_media(clip_a.start_time, clip_a.end_time, want_per_panel, dur_lim_a)
+        b_in, b_out = _expand_window_in_media(clip_b.start_time, clip_b.end_time, want_per_panel, dur_lim_b)
+        dur_each = max(0.5, min(a_out - a_in, b_out - b_in))
+        if clip_b.media_asset_id == clip_a.media_asset_id and min(a_in + dur_each, b_in + dur_each) > max(a_in, b_in):
+            if dur_lim_b - (a_in + dur_each) >= dur_each:
+                b_in = round(a_in + dur_each, 3)
+            elif a_in >= dur_each:
+                b_in = round(a_in - dur_each, 3)
         return [
             EditingPlanSegment(
                 source_media_id=clip_a.media_asset_id,
-                source_in=round(clip_a.start_time, 3),
-                source_out=round(clip_a.start_time + dur_each, 3),
+                source_in=round(a_in, 3),
+                source_out=round(a_in + dur_each, 3),
                 label="Compare A",
             ),
             EditingPlanSegment(
                 source_media_id=clip_b.media_asset_id,
-                source_in=round(clip_b.start_time, 3),
-                source_out=round(clip_b.start_time + dur_each, 3),
+                source_in=round(b_in, 3),
+                source_out=round(b_in + dur_each, 3),
                 label="Compare B",
                 transition_in="wipeleft",
                 transition_duration_sec=0.25,
             ),
         ]
 
-    # Synchronized dual-track layout: enforce identical duration on V1 + V1B
-    sync_dur = round(min(target_duration_sec, clip_a.duration, clip_b.duration), 3)
-    sync_dur = max(0.5, sync_dur)
+    # Synchronized dual-track layout: expand both panels continuously & enforce identical duration on V1 + V1B
+    a_in, a_out = _expand_window_in_media(clip_a.start_time, clip_a.end_time, want_per_panel, dur_lim_a)
+    b_in, b_out = _expand_window_in_media(clip_b.start_time, clip_b.end_time, want_per_panel, dur_lim_b)
+    sync_dur = round(max(0.5, min(want_per_panel, a_out - a_in, b_out - b_in)), 3)
+    # Guarantee zero same-source overlap between Panel A and Panel B whenever media has room
+    if clip_b.media_asset_id == clip_a.media_asset_id and min(a_in + sync_dur, b_in + sync_dur) > max(a_in, b_in):
+        if dur_lim_b - (a_in + sync_dur) >= sync_dur:
+            b_in = round(max(b_in, a_in + sync_dur), 3)
+        elif a_in >= sync_dur:
+            b_in = round(min(b_in, a_in - sync_dur), 3)
 
     cw = (canvas_width // 2) * 2
     ch = (canvas_height // 2) * 2
@@ -449,8 +708,8 @@ def plan_parallel_comparison_segments(
     return [
         EditingPlanSegment(
             source_media_id=clip_a.media_asset_id,
-            source_in=round(clip_a.start_time, 3),
-            source_out=round(clip_a.start_time + sync_dur, 3),
+            source_in=round(a_in, 3),
+            source_out=round(a_in + sync_dur, 3),
             label="Panel A (Main)",
             track_slot="main",
             timeline_start_override=0.0,
@@ -458,8 +717,8 @@ def plan_parallel_comparison_segments(
         ),
         EditingPlanSegment(
             source_media_id=clip_b.media_asset_id,
-            source_in=round(clip_b.start_time, 3),
-            source_out=round(clip_b.start_time + sync_dur, 3),
+            source_in=round(b_in, 3),
+            source_out=round(b_in + sync_dur, 3),
             label="Panel B (Comparison)",
             track_slot="secondary",
             timeline_start_override=0.0,

@@ -2,7 +2,7 @@ export interface AnalysisRunItem {
   id: string;
   media_asset_id: string;
   project_id: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
   profile: 'fast' | 'balanced' | 'detailed';
   progress_pct: number;
   current_stage?: string;

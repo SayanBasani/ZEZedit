@@ -26,8 +26,8 @@ import { Card } from '../../components/ui/Card';
 import { Dialog } from '../../components/ui/Dialog';
 import { Input, SearchInput } from '../../components/ui/Input';
 import { EmptyState, Skeleton } from '../../components/ui/States';
-import { PostImportModal } from './PostImportModal';
-import { MediaRelinkModal } from './MediaRelinkModal';
+import { PostImportModal } from '../../features/media/PostImportModal';
+import { MediaRelinkModal } from '../../features/media/MediaRelinkModal';
 import { formatBinaryBytes } from '../../utils/formatters';
 import {
   checkProjectMediaIntegrity,
@@ -41,7 +41,7 @@ import {
   uploadMediaFile,
 } from '../../services/apiClient';
 import { MediaAssetItem, MediaStorageStats, ProjectItem } from '../../types/projects';
-import { UploadProgressPanel, UploadItem } from '../videos/UploadProgressPanel';
+import { UploadProgressPanel, UploadItem } from '../../features/videos/UploadProgressPanel';
 
 export interface MediaLibraryViewProps {
   projects: ProjectItem[];

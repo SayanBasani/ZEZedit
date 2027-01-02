@@ -18,7 +18,7 @@ from app.api.v1 import build_api_v1_router
 from app.api.v1.health import get_health
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
-from app.core.logging import configure_logging
+from app.core.logging import configure_logging, install_exception_hooks
 from app.core.request_telemetry import RequestTelemetryMiddleware
 from app.core.storage import StorageLayout
 from app.db.migrator import run_migrations
@@ -166,6 +166,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
                     pass
 
         configure_logging(log_level=settings.log_level, log_dir=layout.logs)
+        install_exception_hooks()
         logger.info("Starting %s %s (%s)", settings.app_name, settings.app_version, settings.environment)
         logger.info("Validated storage root: %s", layout.root)
 

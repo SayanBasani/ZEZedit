@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { sharedPollingCoordinator } from '../../services/pollingCoordinator';
 import {
   bulkGenerateSocialMetadata,
   bulkValidateSocialMetadata,
@@ -176,20 +177,26 @@ export const BulkArchivePublishModal: React.FC<{
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [ytQuota, setYtQuota] = useState<YouTubeDailyQuotaStatus | null>(null);
 
+  const bulkBatchId = activeBatch?.id ?? null;
+  const hasActiveBulkJobs = Boolean(
+    activeBatch?.jobs.some((j) => ['scheduled', 'publishing', 'queued'].includes(j.status))
+  );
   useEffect(() => {
-    if (!isOpen || !activeBatch) return;
-    const hasActiveJobs = activeBatch.jobs.some((j) =>
-      ['scheduled', 'publishing', 'queued'].includes(j.status)
+    if (!isOpen || !bulkBatchId || !hasActiveBulkJobs) return;
+    const unsub = sharedPollingCoordinator.subscribe(
+      `bulk-batch:${bulkBatchId}`,
+      {
+        intervalMs: 2500,
+        maxBackoffMs: 30000,
+        pauseWhenHidden: true,
+        shouldPoll: () => isOpen && hasActiveBulkJobs,
+        fetcher: () => fetchBulkBatch(bulkBatchId),
+        onData: (b) => setActiveBatch(b),
+      },
+      false,
     );
-    if (!hasActiveJobs) return;
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void fetchBulkBatch(activeBatch.id)
-        .then((b) => setActiveBatch(b))
-        .catch(() => {});
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [isOpen, activeBatch]);
+    return () => unsub();
+  }, [isOpen, bulkBatchId, hasActiveBulkJobs]);
 
   useEffect(() => {
     if (!isOpen) return;

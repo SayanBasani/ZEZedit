@@ -338,6 +338,36 @@ def get_job_checkpoint(
     return {"job_id": job_id, "has_checkpoint": cp is not None, "checkpoint": cp}
 
 
+@router.post("/{job_id}/pause", response_model=JobResponse)
+def pause_job(
+    job_id: str,
+    service: JobOrchestrator = Depends(get_job_orchestrator),
+) -> JobResponse:
+    """Pause an active or queued job cleanly, suspending any running child subprocesses."""
+    rec = service.pause_job(job_id)
+    return _enrich_job_response(rec)
+
+
+@router.post("/{job_id}/resume", response_model=JobResponse)
+def resume_job(
+    job_id: str,
+    service: JobOrchestrator = Depends(get_job_orchestrator),
+) -> JobResponse:
+    """Resume a paused job in-place or re-enqueue it for dispatch."""
+    rec = service.resume_job(job_id)
+    return _enrich_job_response(rec)
+
+
+@router.post("/{job_id}/restart", response_model=JobResponse)
+def restart_job(
+    job_id: str,
+    service: JobOrchestrator = Depends(get_job_orchestrator),
+) -> JobResponse:
+    """Cancel any active work for a job and launch a fresh attempt from 0%."""
+    rec = service.restart_job(job_id)
+    return _enrich_job_response(rec)
+
+
 # Duplicate route handlers onto processes_router for /api/v1/processes parity
 processes_router.add_api_route("/stats", get_queue_stats, methods=["GET"], response_model=QueueStatsResponse)
 processes_router.add_api_route("", create_job, methods=["POST"], response_model=JobResponse, status_code=201)
@@ -348,4 +378,7 @@ processes_router.add_api_route("/{job_id}", delete_job, methods=["DELETE"])
 processes_router.add_api_route("/{job_id}/logs", get_job_logs, methods=["GET"], response_model=JobLogsResponse)
 processes_router.add_api_route("/{job_id}/cancel", cancel_job, methods=["POST"], response_model=JobResponse)
 processes_router.add_api_route("/{job_id}/retry", retry_job, methods=["POST"], response_model=JobResponse)
+processes_router.add_api_route("/{job_id}/pause", pause_job, methods=["POST"], response_model=JobResponse)
+processes_router.add_api_route("/{job_id}/resume", resume_job, methods=["POST"], response_model=JobResponse)
+processes_router.add_api_route("/{job_id}/restart", restart_job, methods=["POST"], response_model=JobResponse)
 processes_router.add_api_route("/{job_id}/checkpoint", get_job_checkpoint, methods=["GET"])

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { notifyToast } from '../../components/system/FeedbackDialog';
 import {
   AlertCircle,
   AlertTriangle,
@@ -614,7 +615,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
       setSelectedAssetForDetail(updated);
       setVideos((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
     } catch (err: any) {
-      alert(`Metadata refresh failed: ${err.message || 'Unknown error'}`);
+      notifyToast(`Metadata refresh failed: ${err.message || 'Unknown error'}`, 'error', 'Refresh Failed');
     } finally {
       setIsRefreshingMetadata(false);
     }
@@ -628,7 +629,7 @@ export const ShortVideoGeneratorLibrary: React.FC<ShortVideoGeneratorLibraryProp
       setSelectedAssetForDetail(updated);
       setVideos((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
     } catch (err: any) {
-      alert(`Thumbnail generation failed: ${err.message || 'Unknown error'}`);
+      notifyToast(`Thumbnail generation failed: ${err.message || 'Unknown error'}`, 'error', 'Thumbnail Error');
     } finally {
       setIsRegeneratingThumb(false);
     }

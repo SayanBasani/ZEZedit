@@ -74,6 +74,7 @@ class FramingEngine:
         source_h: int,
         preferred_strategy: str = "auto",
         pinned_subject_id: Optional[str] = None,
+        active_speaker_id: Optional[str] = None,
     ) -> Tuple[float, float, str, int, List[str]]:
         """Determine target center (x, y), effective strategy, subject count, and warnings
 
@@ -165,8 +166,23 @@ class FramingEngine:
                 target_y = min(d1.center_y, d2.center_y)
                 return target_x, target_y, "two_person", 2, warnings
             else:
-                # Subjects are too far apart for standard portrait crop
-                warnings.append(f"Two subjects spread ({spread_x:.0f}px) exceeds portrait width ({crop_w}px)")
+                # Wide two-person shot: cut over to active speaker or dominant moving subject instead of empty dead space
+                if active_speaker_id:
+                    spk_match = [d for d in (d1, d2) if d.subject_id == active_speaker_id]
+                    if spk_match:
+                        sd = spk_match[0]
+                        warnings.append("two_person_speaker_cutover: active speaker framed cleanly on wide duo shot")
+                        return (
+                            sd.center_x,
+                            max(0.0, sd.box_y - (self.headroom_factor * source_h * 0.5)) + (sd.box_h / 2.0),
+                            "two_person",
+                            2,
+                            warnings,
+                        )
+                warnings.append(
+                    f"Two subjects spread ({spread_x:.0f}px) exceeds portrait width ({crop_w}px); "
+                    "two_person_split_2up or speaker cutover recommended"
+                )
                 target_x = (min_x + max_x) / 2.0
                 target_y = min(d1.center_y, d2.center_y)
                 return target_x, target_y, "two_person", 2, warnings
@@ -275,16 +291,22 @@ class FramingEngine:
                 avg_target_x = sum(k.target_center_x or (k.crop_x + k.crop_w / 2.0) for k in window_slice) / len(window_slice)
                 avg_target_y = sum(k.target_center_y or (k.crop_y + k.crop_h / 2.0) for k in window_slice) / len(window_slice)
 
-                # Clamp previous velocity if available
+                # Clamp previous X AND Y pan velocity so vertical jumps are equally smooth
                 if seg_smoothed:
                     prev_kf = seg_smoothed[-1]
                     dt = max(0.01, cur_kf.timestamp - prev_kf.timestamp)
-                    max_move = self.max_pan_velocity * source_w * dt
+                    max_move_x = self.max_pan_velocity * source_w * dt
+                    max_move_y = self.max_pan_velocity * source_h * dt
 
                     prev_center_x = prev_kf.crop_x + (prev_kf.crop_w / 2.0)
                     delta_x = avg_target_x - prev_center_x
-                    if abs(delta_x) > max_move:
-                        avg_target_x = prev_center_x + (math.copysign(max_move, delta_x))
+                    if abs(delta_x) > max_move_x:
+                        avg_target_x = prev_center_x + math.copysign(max_move_x, delta_x)
+
+                    prev_center_y = prev_kf.crop_y + (prev_kf.crop_h / 2.0)
+                    delta_y = avg_target_y - prev_center_y
+                    if abs(delta_y) > max_move_y:
+                        avg_target_y = prev_center_y + math.copysign(max_move_y, delta_y)
 
                 # Recompute clamped crop rect
                 crop_x, crop_y = self.clamp_crop_rect(
@@ -329,6 +351,7 @@ class FramingEngine:
         manual_overrides: Optional[List[Dict[str, Any]]] = None,
         preferred_strategy: str = "auto",
         pinned_subject_id: Optional[str] = None,
+        active_speaker_id: Optional[str] = None,
     ) -> Tuple[List[CropKeyframe], List[str]]:
         """Generate authoritative time-varying crop keyframe trajectory for clip interval."""
         all_warnings: List[str] = []
@@ -387,6 +410,7 @@ class FramingEngine:
                     source_h=source_h,
                     preferred_strategy=preferred_strategy,
                     pinned_subject_id=pinned_subject_id,
+                    active_speaker_id=active_speaker_id,
                 )
                 all_warnings.extend(warns)
 
@@ -501,3 +525,30 @@ class FramingEngine:
             "zoom": k.zoom,
             "strategy": k.framing_strategy,
         }
+
+    @staticmethod
+    def build_two_person_split_boxes(
+        source_w: int,
+        source_h: int,
+        d1: DetectedSubject,
+        d2: DetectedSubject,
+        *,
+        output_w: int = 1080,
+        output_h: int = 1920,
+    ) -> Dict[str, Dict[str, int]]:
+        """Compute left-to-right top/bottom 2-up vertical split crop rectangles for wide two-person shots."""
+        left_d, right_d = sorted((d1, d2), key=lambda d: d.center_x)
+        half_h = max(2, (output_h // 2 // 2) * 2)
+        pane_aspect = output_w / float(max(1, half_h))
+        ch = max(2, (source_h // 2) * 2)
+        cw = min(source_w, max(2, int(ch * pane_aspect // 2) * 2))
+        if cw >= source_w:
+            cw = max(2, (source_w // 2) * 2)
+            ch = min(source_h, max(2, int(cw / pane_aspect // 2) * 2))
+
+        def _pane(det: DetectedSubject) -> Dict[str, int]:
+            rx = max(0, min(source_w - cw, int(round((det.center_x - cw * 0.5) / 2.0)) * 2))
+            ry = max(0, min(source_h - ch, int(round((det.center_y - ch * 0.45) / 2.0)) * 2))
+            return {"crop_x": rx, "crop_y": ry, "crop_w": cw, "crop_h": ch, "out_w": output_w, "out_h": half_h}
+
+        return {"top": _pane(left_d), "bottom": _pane(right_d)}

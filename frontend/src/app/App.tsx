@@ -364,13 +364,20 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!isPageVisible) return;
-    // Slow 5-minute health refresh only while tab is visible (startup already fetched health)
-    const healthTimer = setInterval(() => {
-      void fetchHealth()
-        .then((h) => setHealth(h))
-        .catch(() => {});
-    }, 300000);
-    return () => clearInterval(healthTimer);
+    // Slow 5-minute health refresh via sharedPollingCoordinator (pauses while tab is hidden)
+    const unsubHealth = sharedPollingCoordinator.subscribe(
+      'global-health',
+      {
+        intervalMs: 300000,
+        maxBackoffMs: 600000,
+        pauseWhenHidden: true,
+        shouldPoll: () => true,
+        fetcher: () => fetchHealth(),
+        onData: (h) => setHealth(h),
+      },
+      false,
+    );
+    return () => unsubHealth();
   }, [isPageVisible]);
 
   const activeJobsCount = jobs.filter((j) => j.status === 'running').length;

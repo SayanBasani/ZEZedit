@@ -47,3 +47,39 @@
 
 12. **High-Precision Anime Action, Lighting & Sakuga Analysis (2026-12-27)**
     - *"Mainly I upload anime — fighting scenes, action scenes with lighting, flashes, visuals, and complex fast animation. I want to analyze those scenes much more precisely so montages and generated shorts come out significantly better."*
+
+13. **Specific People / Character Tracking + Full Pipeline Audit (2026-12-28)**
+    - *"Check the whole video generating/analyzing pipeline (sound + video) — is it efficient and proper? I don't only need action scenes; I also need accurate tracking/focus on specific people/characters."*
+
+14. **Pre-Phase 26 Hotfixes & Action-vs-Dialogue Investigation (2026-12-28)**
+    - *"Fix the 3 failed jobs caused by running Action Compilation Edit on an audio-only MP3 and fix FFmpeg error-tail truncation before starting Phase 26."*
+    - *"Also check why Action & Music Sync / SFX AMV Flash Edit picked talking scenes instead of action scenes."*
+
+15. **Preserve Full Roadmap + Add All Discovered Precision Fixes Before Executing Phase 26 (2026-12-28)**
+    - *"Before starting Phase 26, record all corrections and improvements on the roadmap — don't delete, remove, or skip any earlier items."*
+
+
+### 16. Pause, Play/Resume, Restart & Cancel for Analysis & Short Generation (Phase 27)
+- **Raw Request:**
+  - *"Which is for backup, means let's say I need those options for a particular time for... then I want to use them."*
+  - *"Yes, you have to implement those things and also you have to make sure that everything are properly working. In multiple time I see that pause and play these things are not properly working. multiple time"*
+- **Requirement:** Add **Pause, Play/Resume, Restart, and Cancel** controls across **video analysis**, **short video batch generation**, and **live FFmpeg timeline renders** (Processes view, Video Dashboard analysis progress, Generated Videos live render cards), ensuring repeated pause/play cycles never hang, time out, or fail.
+
+
+### 17. Full-System Deep Audit & Pro Benchmark Cross-Check — Roadmap & Architecture Only (Phase 28)
+- **Raw Request (2026-12-28):**
+  - *"I don't need to execute anything, only I need details for now... If anything we have to implement, please add those things in the roadmap only, don't starting implement anything."*
+  - *"আমাদের এই ফুল প্রজেক্টটাতে কোন কোন সিস্টেমগুলো বেটার করতে হবে আরও? ... সাবটাইটেল জেনারেটর, ভিডিওটাকে আরও বোঝার জন্য যে সিস্টেমটা আছে, গান বোঝার জন্য যে সিস্টেমটা আছে, ভিডিও থেকে সং এক্সট্রাক্ট করে সেটাকে বোঝার জন্য যে সিস্টেম আছে ... এবং যে সিন সিলেকশনটা ... আর্টিস্টিক স্টাইলগুলো আমরা সিলেক্ট করছি সেই সিনগুলো আরও প্রিসাইজলি কোনটা কোনটা বেটার সিন, কোন সিনটা স্পেসিফিকলি কাটা উচিত, কোন গান থেকে কোন ডিউরেশনটা একচুয়ালি আমাদের প্রপার ভালো সিন ... কোনো কিছু ইমপ্লিমেন্টেশন ছাড়া এবং যে কটা জিনিস তুমি পাবে যেগুলো এই বেটার করা উচিত সেগুলোকে তুমি নোটিফাই করবে এবং প্রপারলি রোডম্যাপে অ্যাড করবে..."*
+- **Requirement:** Perform a thorough, non-invasive read-only audit of every backend & frontend subsystem against pro open-source pipelines (**TransNetV2, Demucs, WhisperX, ByteTrack, -14 LUFS mastering, safe-zone captions**), record all verified faults and target architectures in `docs/SYSTEM_AUDIT_AND_ARCHITECTURE_UPGRADE.md`, and add `Phase 28 (ZE-28.1–ZE-28.9)` to `docs/RELEASES_AND_ROADMAP.md` without modifying any application code yet.
+
+
+
+### 18. Collapsible Fixed-Height Video Analysis Logs Panel (Added to `ZE-28.8`)
+- **Raw Request (2026-12-28):**
+  - *"One more thing, can we add multiple more things for logs, like let's say any video is analyzing? ... Okay, so it has to be collapsible so that it won't take up too much space, and whenever I need, I only check; otherwise, I don't have to see anything. And a particular size has to be placed."*
+- **Requirement:** Add a structured, **collapsible-by-default** video analysis logs drawer/accordion with a **fixed maximum height** (scrollable) inside the Video Dashboard / Processes view so users only expand and inspect per-stage timings/events when needed without cluttering the UI.
+
+
+### #19 — Single-Shot Setup File + Future Dependency Manager UI Page (2026-12-28)
+- **Immediate requirement (before `ZE-28.5`):** Update `backend/pyproject.toml`, `manifests/setup_profiles.json`, `setup.ps1`, and `setup.bat` so a single setup run installs/verifies **all** internal Python packages and external tools (`ffmpeg`, `ffprobe`, `node`, `npm`, `git`, `ollama`, `deno`, `bun`, `yt-dlp`, `edge-tts`, `kokoro-onnx` w/ bundled `espeakng-loader`, `onnxruntime`, `soundfile`, `numpy`, optional `demucs`), handles errors gracefully with retries and clear recovery guidance, and passes all setup/readiness tests.
+- **Future roadmap addition (appended at end — `ZE-29.2`):** Dedicated **Dependency & External Tool Manager** page with Install, Upgrade, Reinstall, and Delete controls plus real-time download/install percentage progress bars.

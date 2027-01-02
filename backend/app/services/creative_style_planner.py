@@ -33,6 +33,16 @@ from app.services.advanced_visual_planner import (
     plan_match_cut_transitions,
     plan_parallel_comparison_segments,
 )
+from app.services.director_selection_engine import (
+    assign_jl_cut_metadata,
+    select_with_mmr_and_director_laws,
+)
+from app.services.shot_suitability_engine import (
+    annotate_segments_with_suitability,
+    classify_shot_and_effect_suitability,
+    enforce_effect_suitability_gate,
+    load_speech_intervals_for_assets,
+)
 from app.services.beat_sync_planner import (
     BeatSyncClipInput,
     match_clips_to_music_sections,
@@ -68,6 +78,9 @@ from app.services.universal_moment_index import (
     MomentIndexEntry,
     MomentSearchRequest,
     UniversalMomentIndexService,
+    enrich_moment_with_telemetry,
+    find_telemetry_impact_peak,
+    load_anime_action_telemetry,
 )
 from app.services.viral_style_planner import VIRAL_STYLE_IDS, plan_viral_style
 from app.services.viral_assets_service import (
@@ -149,7 +162,9 @@ class CreativeGenerateRequest(BaseModel):
     # Creative options
     theme: Optional[str] = None  # Story theme (Style 1), Character theme (Style 5), or Emotion theme (Style 10)
     highlight_category: Optional[str] = None  # Style 2
-    character_key: Optional[str] = None  # Style 5 (or anime character focus)
+    character_key: Optional[str] = None  # Style 5 / Target-Person Lock
+    character_keys: List[str] = Field(default_factory=list)  # ZE-26.4 multi-character lock across all styles
+    focus_person_crop: bool = True  # ZE-26.4 auto smart-crop onto locked target person
     opponent_character_key: Optional[str] = None  # Style 5 vs_opponent
     include_context_padding_sec: float = Field(default=0.75, ge=0.0, le=5.0)
     mood_preset: Optional[str] = None  # Style 7: dark_cinematic, warm_cinematic, vintage, etc.
@@ -175,6 +190,7 @@ class CreativeGenerateRequest(BaseModel):
     # Style 13 / 14 (AI Voice & Optional Synthetic Presenter)
     script_text: Optional[str] = None
     topic: Optional[str] = None
+    language: Optional[str] = None  # "en" | "hi" | etc. for script generation & TTS
     delivery_style: str = "storytelling"
     voice_provider_id: Optional[str] = None
     voice_id: Optional[str] = None
@@ -202,6 +218,7 @@ class CreativeGenerateRequest(BaseModel):
     music_end_time: Optional[float] = Field(default=None, gt=0.0)
     music_volume: float = Field(default=0.45, ge=0.0, le=2.0)
     exclude_music_track_ids: List[str] = Field(default_factory=list)
+    exclude_music_hook_ids: List[str] = Field(default_factory=list)
     beat_sensitivity: float = Field(default=0.75, ge=0.0, le=1.0)
     cut_density: str = "medium"  # "low" | "medium" | "high"
 
@@ -516,7 +533,9 @@ def score_moment_peak_quality(m: MomentIndexEntry) -> float:
         framing_bonus = 0.02
     char_bonus = 0.08 if (m.character_ids or (m.character_count or 0) >= 1) else 0.0
     punch_bonus = 0.06 if 0.5 <= float(m.duration or 0.0) <= 6.5 else 0.0
-    raw = motion * 0.34 + act_peak * 0.24 + emo_peak * 0.22 + framing_bonus + char_bonus + punch_bonus
+    anime_bonus = (float(m.anime_action_score) * 0.24) if m.anime_action_score is not None else 0.0
+    pan_penalty = 0.22 if m.camera_pan_suspect else 0.0
+    raw = motion * 0.30 + act_peak * 0.22 + emo_peak * 0.20 + framing_bonus + char_bonus + punch_bonus + anime_bonus - pan_penalty
     return round(min(1.0, max(0.0, raw)), 4)
 
 
@@ -677,21 +696,143 @@ class CoreStylePlannerService:
     # Shared Pool Loading & Scoring Helpers
     # ------------------------------------------------------------------
 
+    def _balance_moment_pool(
+        self,
+        moments: List[MomentIndexEntry],
+        *,
+        max_pool: int = 240,
+    ) -> List[MomentIndexEntry]:
+        """ZE-28.5: Stratify >240-scene episodes across action, dialogue, and emotional/scenic buckets."""
+        if len(moments) <= max_pool:
+            ordered = list(moments)
+            ordered.sort(key=lambda m: (m.media_asset_id, m.start_time))
+            return ordered
+
+        ranked = sorted(
+            moments,
+            key=lambda m: (float(m.relevance_score or 0.0), float(m.anime_action_score or 0.0), float(m.motion_score or 0.0)),
+            reverse=True,
+        )
+        action_bucket: List[MomentIndexEntry] = []
+        dialogue_bucket: List[MomentIndexEntry] = []
+        emo_scenic_bucket: List[MomentIndexEntry] = []
+
+        emo_keys = (
+            "sadness", "joy", "romance", "love", "fear_tension", "hope",
+            "nostalgia", "triumph", "surprise", "loneliness", "compassion", "determination",
+        )
+        act_keys = ("physical_action_combat", "explosion_impact", "chase_motion", "sports_play", "gameplay_event", "action")
+
+        for m in ranked:
+            is_action = (
+                float(m.anime_action_score or 0.0) >= 0.42
+                or float(m.motion_score or 0.0) >= 0.55
+                or any(float((m.actions or {}).get(k, 0.0)) >= 0.35 for k in act_keys)
+            )
+            is_dialogue = (
+                m.interaction_mode in ("dialogue", "conversation", "monologue")
+                or (
+                    m.character_count >= 1
+                    and float(m.motion_score or 0.0) < 0.55
+                    and m.interaction_mode != "scenery"
+                    and not any(float((m.emotions or {}).get(k, 0.0)) >= 0.50 for k in emo_keys)
+                )
+            )
+            is_emo_scenic = (
+                m.interaction_mode == "scenery"
+                or any(float((m.emotions or {}).get(k, 0.0)) >= 0.25 for k in emo_keys)
+            )
+            if is_action:
+                action_bucket.append(m)
+            elif is_dialogue:
+                dialogue_bucket.append(m)
+            elif is_emo_scenic:
+                emo_scenic_bucket.append(m)
+            else:
+                emo_scenic_bucket.append(m)
+
+        quota = max(1, max_pool // 3)
+        selected: List[MomentIndexEntry] = []
+        seen_ids: set[str] = set()
+        for bucket in (action_bucket, dialogue_bucket, emo_scenic_bucket):
+            taken = 0
+            for m in bucket:
+                if m.id in seen_ids:
+                    continue
+                selected.append(m)
+                seen_ids.add(m.id)
+                taken += 1
+                if taken >= quota or len(selected) >= max_pool:
+                    break
+
+        if len(selected) < max_pool:
+            for m in ranked:
+                if m.id in seen_ids:
+                    continue
+                selected.append(m)
+                seen_ids.add(m.id)
+                if len(selected) >= max_pool:
+                    break
+
+        selected.sort(key=lambda m: (m.media_asset_id, m.start_time))
+        return selected
+
+    def _synthesize_fallback_signals(
+        self,
+        *,
+        change_score: float,
+        entry: MomentIndexEntry,
+        speech_texts: List[str],
+        prosody_energy: float,
+    ) -> None:
+        """ZE-28.5: Populate clean baseline emotion/action/genre signals for raw video_scenes fallback."""
+        eff_action = max(float(entry.anime_action_score or 0.0), float(change_score))
+        has_hits = bool(entry.flash_timestamps or entry.audio_impact_timestamps or entry.lighting_burst_timestamps)
+        if speech_texts:
+            joined = " ".join(speech_texts).lower()
+            entry.interaction_mode = "dialogue"
+            entry.character_count = max(1, entry.character_count)
+            snippet = speech_texts[0].strip()[:80]
+            if snippet:
+                entry.summary_text = snippet
+            cue_map = (
+                ("sadness", ("sad", "cry", "sorry", "lost", "dead", "miss", "alone", "pain")),
+                ("joy", ("haha", "laugh", "funny", "happy", "awesome", "great", "joke", "smile")),
+                ("anger", ("angry", "hate", "shut up", "bastard", "kill", "revenge", "damn")),
+                ("fear_tension", ("scared", "afraid", "run", "trap", "wait", "no way", "danger")),
+                ("romance", ("love", "heart", "kiss", "miss you", "marry")),
+                ("determination", ("must", "promise", "never give up", "protect", "win", "fight")),
+            )
+            for emo_key, kws in cue_map:
+                if any(kw in joined for kw in kws):
+                    entry.emotions[emo_key] = max(entry.emotions.get(emo_key, 0.0), 0.55)
+            if prosody_energy >= 0.65:
+                entry.emotions["fear_tension"] = max(entry.emotions.get("fear_tension", 0.0), 0.45)
+
+        if eff_action >= 0.48 or has_hits:
+            entry.actions["physical_action_combat"] = max(entry.actions.get("physical_action_combat", 0.0), round(min(1.0, eff_action), 3))
+            if has_hits:
+                entry.actions["explosion_impact"] = max(entry.actions.get("explosion_impact", 0.0), round(min(1.0, max(0.45, eff_action)), 3))
+            entry.genres["action"] = max(entry.genres.get("action", 0.0), round(min(1.0, eff_action), 3))
+            if not speech_texts:
+                entry.interaction_mode = "action"
+        elif not speech_texts:
+            entry.emotions["quiet_contemplation"] = max(entry.emotions.get("quiet_contemplation", 0.0), 0.35)
+            entry.genres["ambient"] = max(entry.genres.get("ambient", 0.0), 0.40)
+
     def _load_moment_pool(self, media_asset_ids: List[str]) -> List[MomentIndexEntry]:
-        """Load cached scene moments across 1+ videos, falling back cleanly to video_scenes if needed."""
+        """Load cached scene moments across 1+ videos balanced across action/dialogue/emotion."""
         ids = [m.strip() for m in media_asset_ids if m and m.strip()]
         if not ids:
             raise ValidationError("At least one media_asset_id is required.")
 
         moments = self.moment_index.search_moments(
-            MomentSearchRequest(media_asset_ids=ids, limit=200)
+            MomentSearchRequest(media_asset_ids=ids, limit=1000)
         )
         if moments:
-            # Sort chronologically per asset for consistent base ordering
-            moments.sort(key=lambda m: (m.media_asset_id, m.start_time))
-            return moments
+            return self._balance_moment_pool(moments, max_pool=240)
 
-        # Fallback: construct MomentIndexEntry objects from basic video_scenes rows
+        # Fallback: construct MomentIndexEntry objects from basic video_scenes + telemetry + speech/prosody cues
         placeholders = ",".join("?" for _ in ids)
         fallback: List[MomentIndexEntry] = []
         with sqlite_session(self.db_path) as conn:
@@ -704,32 +845,95 @@ class CoreStylePlannerService:
                 """,
                 ids,
             ).fetchall()
+            telemetry_by_asset = load_anime_action_telemetry(conn, ids)
+            # Optional dialogue + prosody enrichment for richer fallback mood/action/trailer signals
+            speech_by_asset: Dict[str, List[Tuple[float, float, str]]] = {}
+            try:
+                t_rows = conn.execute(
+                    f"""
+                    SELECT media_asset_id, start_time, end_time, text
+                    FROM transcript_segments
+                    WHERE media_asset_id IN ({placeholders})
+                    ORDER BY media_asset_id, start_time ASC
+                    """,
+                    ids,
+                ).fetchall()
+                for tr in t_rows:
+                    txt = str(tr["text"] or "").strip()
+                    if txt:
+                        speech_by_asset.setdefault(str(tr["media_asset_id"]), []).append(
+                            (float(tr["start_time"]), float(tr["end_time"]), txt)
+                        )
+            except Exception:
+                pass
+            prosody_by_asset: Dict[str, List[Dict[str, Any]]] = {}
+            try:
+                ar_rows = conn.execute(
+                    f"""
+                    SELECT media_asset_id, stage_details_json FROM analysis_runs
+                    WHERE media_asset_id IN ({placeholders}) AND status = 'completed'
+                    ORDER BY created_at DESC
+                    """,
+                    ids,
+                ).fetchall()
+                for ar in ar_rows:
+                    mid_ar = str(ar["media_asset_id"])
+                    if mid_ar in prosody_by_asset:
+                        continue
+                    details = json.loads(ar["stage_details_json"] or "{}")
+                    pros = details.get("audio_prosody")
+                    if isinstance(pros, list):
+                        prosody_by_asset[mid_ar] = pros
+                    elif isinstance(pros, dict) and isinstance(pros.get("windows"), list):
+                        prosody_by_asset[mid_ar] = pros["windows"]
+            except Exception:
+                pass
+
             for r in rows:
                 s_t, e_t = float(r["start_time"]), float(r["end_time"])
                 if e_t <= s_t + 0.2:
                     continue
-                fallback.append(
-                    MomentIndexEntry(
-                        id=str(r["id"]),
-                        media_asset_id=str(r["media_asset_id"]),
-                        analysis_run_id=str(r["analysis_run_id"]),
-                        scene_index=int(r["scene_index"]),
-                        start_time=round(s_t, 3),
-                        end_time=round(e_t, 3),
-                        duration=round(e_t - s_t, 3),
-                        motion_score=round(float(r["change_score"] or 0.3), 4),
-                        camera_shot="medium",
-                        character_count=0,
-                        interaction_mode="scenery",
-                        summary_text=f"Scene {int(r['scene_index']) + 1}",
-                    )
+                mid = str(r["media_asset_id"])
+                chg = round(float(r["change_score"] or 0.3), 4)
+                entry = MomentIndexEntry(
+                    id=str(r["id"]),
+                    media_asset_id=mid,
+                    analysis_run_id=str(r["analysis_run_id"]),
+                    scene_index=int(r["scene_index"]),
+                    start_time=round(s_t, 3),
+                    end_time=round(e_t, 3),
+                    duration=round(e_t - s_t, 3),
+                    motion_score=chg,
+                    camera_shot="medium",
+                    character_count=0,
+                    interaction_mode="scenery",
+                    summary_text=f"Scene {int(r['scene_index']) + 1}",
                 )
+                entry = enrich_moment_with_telemetry(entry, telemetry_by_asset.get(mid))
+                ov_speech = [
+                    txt for ts0, ts1, txt in speech_by_asset.get(mid, [])
+                    if min(e_t, ts1) - max(s_t, ts0) > 0.1
+                ]
+                pros_wins = [
+                    float(w.get("energy", w.get("rms_norm", 0.0)) or 0.0)
+                    for w in prosody_by_asset.get(mid, [])
+                    if isinstance(w, dict)
+                    and min(e_t, float(w.get("end_time", w.get("end", 0.0)) or 0.0))
+                    - max(s_t, float(w.get("start_time", w.get("start", 0.0)) or 0.0)) > 0.05
+                ]
+                self._synthesize_fallback_signals(
+                    change_score=chg,
+                    entry=entry,
+                    speech_texts=ov_speech,
+                    prosody_energy=max(pros_wins) if pros_wins else 0.0,
+                )
+                fallback.append(entry)
         if not fallback:
             raise NotFoundError(
                 "No analyzed scenes found for the selected media. Run video analysis first.",
                 details={"media_asset_ids": ids},
             )
-        return fallback
+        return self._balance_moment_pool(fallback, max_pool=240)
 
     def _affinity_score(
         self,
@@ -904,17 +1108,24 @@ class CoreStylePlannerService:
 
         # Tier 2: Combinatorial diversity pool selection across ALL moments (scales 1-100 videos)
         combos = prior_combos if prior_combos is not None else self._collect_prior_combos(req)
+        # ZE-29.6: Adaptively tighten overlap ceiling to <= 0.25 when pool is large enough
+        est_clips_per_video = max(3, int(round(max(1.0, req.target_duration_sec) / 3.5)))
+        effective_max_jaccard = (
+            min(float(req.diversity_max_jaccard), 0.25)
+            if len(pool) >= est_clips_per_video * 3
+            else float(req.diversity_max_jaccard)
+        )
         diverse_pick, ok, worst_j, min_diff = select_diverse_clip_combination(
             pool,
             req.target_duration_sec,
             combos,
-            max_jaccard=req.diversity_max_jaccard,
+            max_jaccard=effective_max_jaccard,
             min_clip_diff=req.diversity_min_clip_diff,
             seed=(req.batch_index if req.batch_index is not None else len(combos)),
         )
         if ok:
             warnings.append(
-                f"Using diverse re-combination (max overlap {worst_j:.2f} ≤ {req.diversity_max_jaccard:.2f}, min diff {min_diff} clips)."
+                f"Using diverse re-combination (max overlap {worst_j:.2f} ≤ {effective_max_jaccard:.2f}, min diff {min_diff} clips)."
             )
             return diverse_pick, "combinatorial_diverse"
 
@@ -924,6 +1135,187 @@ class CoreStylePlannerService:
         )
         return diverse_pick, "best_effort_limit"
 
+    @staticmethod
+    def _resolve_locked_character_keys(req: CreativeGenerateRequest) -> List[str]:
+        raw: List[str] = []
+        if req.character_key and str(req.character_key).strip():
+            raw.append(str(req.character_key).strip())
+        for k in (req.character_keys or []):
+            ks = str(k or "").strip()
+            if ks and ks not in raw:
+                raw.append(ks)
+        return raw
+
+    def _apply_target_person_lock(
+        self,
+        pool: List[MomentIndexEntry],
+        req: CreativeGenerateRequest,
+        warnings: List[str],
+    ) -> Tuple[List[MomentIndexEntry], List[str]]:
+        """ZE-26.4: Filter moment pool to scenes containing the locked character(s) across ALL styles."""
+        locked = self._resolve_locked_character_keys(req)
+        if not locked:
+            return pool, []
+        locked_set = set(locked)
+        matched = [
+            m
+            for m in pool
+            if any(cid in locked_set for cid in (m.character_ids or []))
+        ]
+        if matched:
+            return matched, locked
+        warnings.append(
+            f"No analyzed scenes matched locked character(s) {', '.join(locked)}; using full pool."
+        )
+        return pool, locked
+
+    def _apply_target_person_focus_crops(
+        self,
+        segments: List[EditingPlanSegment],
+        media_asset_ids: List[str],
+        locked_keys: List[str],
+    ) -> None:
+        """ZE-26.4: Set `focus:fx:fy` crop_reference per segment onto the locked person's detected face."""
+        if not locked_keys or not segments:
+            return
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+            import subprocess
+            from app.services.character_reid import _cosine_similarity
+            from app.services.neural_person_detector import (
+                detect_faces_neural,
+                extract_neural_person_descriptor,
+            )
+        except Exception:
+            return
+
+        centroids: List[List[float]] = []
+        media_paths: Dict[str, Path] = {}
+        try:
+            with sqlite_session(self.db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                c_ph = ",".join("?" for _ in locked_keys)
+                m_ph = ",".join("?" for _ in media_asset_ids)
+                c_rows = conn.execute(
+                    f"""
+                    SELECT descriptor_json FROM narrative_characters
+                    WHERE character_key IN ({c_ph}) AND media_asset_id IN ({m_ph})
+                    """,
+                    (*locked_keys, *media_asset_ids),
+                ).fetchall()
+                for r in c_rows:
+                    try:
+                        desc_obj = json.loads(r["descriptor_json"] or "{}")
+                        c_vec = desc_obj.get("centroid") if isinstance(desc_obj, dict) else desc_obj
+                        if isinstance(c_vec, list) and c_vec:
+                            centroids.append([float(x) for x in c_vec])
+                    except Exception:
+                        pass
+                m_rows = conn.execute(
+                    f"SELECT id, storage_path FROM media_assets WHERE id IN ({m_ph})",
+                    tuple(media_asset_ids),
+                ).fetchall()
+                for r in m_rows:
+                    raw_p = str(r["storage_path"])
+                    p = Path(raw_p)
+                    if not p.is_absolute():
+                        from app.core.storage import StorageLayout
+
+                        p = StorageLayout.from_root(self.settings.storage_root).media / raw_p
+                    if p.is_file():
+                        media_paths[str(r["id"])] = p
+        except Exception:
+            return
+
+        if not media_paths:
+            return
+
+        ffmpeg_bin = self.settings.ffmpeg_path or "ffmpeg"
+        for seg in segments:
+            if seg.track_slot == "secondary" or seg.layout_box is not None:
+                continue
+            vid_p = media_paths.get(seg.source_media_id)
+            if vid_p is None:
+                continue
+            s_in = float(seg.source_in)
+            s_out = float(seg.source_out)
+            seg_dur = max(0.1, s_out - s_in)
+            sample_times = (
+                [s_in + seg_dur * 0.20, s_in + seg_dur * 0.50, s_in + seg_dur * 0.80]
+                if seg_dur >= 2.0
+                else [max(0.0, (s_in + s_out) * 0.5)]
+            )
+            pts: List[Tuple[float, float, float]] = []
+            for st_t in sample_times:
+                try:
+                    res = subprocess.run(
+                        [
+                            ffmpeg_bin,
+                            "-v", "error",
+                            "-ss", f"{max(0.0, st_t):.3f}",
+                            "-i", str(vid_p),
+                            "-frames:v", "1",
+                            "-f", "image2pipe",
+                            "-vcodec", "png",
+                            "-",
+                        ],
+                        capture_output=True,
+                        timeout=8,
+                    )
+                    if res.returncode != 0 or not res.stdout:
+                        continue
+                    img = cv2.imdecode(np.frombuffer(res.stdout, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if img is None or img.size == 0:
+                        continue
+                    fh, fw = img.shape[:2]
+                    faces = detect_faces_neural(
+                        img, allow_structural_fallback=False, storage_root=self.layout.root
+                    )
+                    if not faces:
+                        continue
+                    chosen = faces[0]
+                    if len(faces) > 1 and centroids:
+                        best_sim = -2.0
+                        for fdet in faces:
+                            vec = extract_neural_person_descriptor(
+                                img, fdet.bbox, face_det=fdet, storage_root=self.layout.root
+                            )
+                            if not vec:
+                                continue
+                            sim = max(
+                                _cosine_similarity(vec, c_vec)
+                                for c_vec in centroids
+                                if len(c_vec) == len(vec)
+                            ) if any(len(c_vec) == len(vec) for c_vec in centroids) else -1.0
+                            if sim > best_sim:
+                                best_sim = sim
+                                chosen = fdet
+                    bx, by, bw, bh = chosen.bbox
+                    fx = max(0.05, min(0.95, (bx + bw * 0.5) / float(max(1, fw))))
+                    fy = max(0.05, min(0.95, (by + bh * 0.5) / float(max(1, fh))))
+                    pts.append((round(max(0.0, st_t - s_in), 2), round(fx, 3), round(fy, 3)))
+                except Exception:
+                    continue
+
+            if not pts:
+                continue
+            mid_pt = pts[len(pts) // 2]
+            fx0, fy0 = mid_pt[1], mid_pt[2]
+            dx_span = max(p[1] for p in pts) - min(p[1] for p in pts)
+            dy_span = max(p[2] for p in pts) - min(p[2] for p in pts)
+            if len(pts) >= 2 and (dx_span >= 0.04 or dy_span >= 0.04):
+                path_str = "|".join(f"{pt[0]:.2f},{pt[1]:.3f},{pt[2]:.3f}" for pt in pts)
+                seg.layout_box = f"focus:{fx0:.3f}:{fy0:.3f}:path={path_str}"
+                seg.metadata["target_person_focus"] = {
+                    "fx": fx0,
+                    "fy": fy0,
+                    "trajectory": [{"t": p[0], "fx": p[1], "fy": p[2]} for p in pts],
+                }
+            else:
+                seg.layout_box = f"focus:{fx0:.3f}:{fy0:.3f}"
+                seg.metadata["target_person_focus"] = {"fx": fx0, "fy": fy0}
+
     def _dedup_and_trim_clips(
         self,
         ranked_moments: List[Tuple[MomentIndexEntry, float]],
@@ -932,13 +1324,44 @@ class CoreStylePlannerService:
         min_gap_same_asset: float = 0.5,
         clip_cap_sec: float = 6.5,
         min_clip_sec: float = 1.2,
+        style_id: Optional[str] = None,
+        category: Optional[str] = None,
+        use_mmr: bool = False,
+        preserve_chronological: bool = False,
     ) -> List[MomentIndexEntry]:
-        """Select high-scoring, non-overlapping clips up to target_dur."""
+        """Select high-scoring, non-overlapping clips up to target_dur (optional ZE-29.7 MMR + Murch laws)."""
+        eligible = [(m, sc) for m, sc in ranked_moments if m.duration >= 0.4]
+        if use_mmr and eligible:
+            picked = select_with_mmr_and_director_laws(
+                eligible,
+                target_dur,
+                style_id=style_id,
+                category=category,
+                clip_cap_sec=clip_cap_sec,
+                preserve_chronological=preserve_chronological,
+            )
+            trimmed_out: List[MomentIndexEntry] = []
+            acc = 0.0
+            for m in picked:
+                take = min(m.duration, clip_cap_sec)
+                if acc + take > target_dur and acc >= max(3.0, target_dur * 0.65):
+                    rem = target_dur - acc
+                    if rem >= min_clip_sec:
+                        trimmed_out.append(
+                            m.model_copy(update={"end_time": round(m.start_time + rem, 3), "duration": round(rem, 3)})
+                        )
+                    break
+                if take < m.duration:
+                    m = m.model_copy(update={"end_time": round(m.start_time + take, 3), "duration": round(take, 3)})
+                trimmed_out.append(m)
+                acc += m.duration
+                if acc >= target_dur - 0.3:
+                    break
+            return trimmed_out
+
         selected: List[MomentIndexEntry] = []
         acc = 0.0
-        for m, _sc in ranked_moments:
-            if m.duration < 0.4:
-                continue
+        for m, _sc in eligible:
             overlaps = any(
                 sel.media_asset_id == m.media_asset_id
                 and not (m.end_time + min_gap_same_asset <= sel.start_time or m.start_time - min_gap_same_asset >= sel.end_time)
@@ -964,6 +1387,20 @@ class CoreStylePlannerService:
                 break
         return selected or [ranked_moments[0][0]]
 
+    @staticmethod
+    def _clean_clip_label(m: MomentIndexEntry) -> str:
+        """ZE-29.6: Strip raw debug telemetry labels ('Multi-frame strip ... KB') into clean UI labels."""
+        raw = str(m.summary_text or "").strip()
+        low = raw.lower()
+        if (
+            not raw
+            or low.startswith("multi-frame strip")
+            or low.startswith("visual keyframe at")
+            or ("motion=" in low and "kb" in low)
+        ):
+            return f"Scene {m.scene_index + 1} · {m.start_time:.1f}s"
+        return raw[:48]
+
     def _to_segments(
         self,
         moments: List[MomentIndexEntry],
@@ -978,37 +1415,72 @@ class CoreStylePlannerService:
                 and style_cfg.transition_type != "none"
                 and (idx % max(1, apply_transitions_every) == 1 or style_cfg.transition_type == "dissolve")
             )
+            tel_peak = find_telemetry_impact_peak(m, m.duration)
+            pk_off = tel_peak[2] if tel_peak is not None else None
+            meta_dict: Dict[str, Any] = {"scene_index": m.scene_index, "motion_score": m.motion_score}
+            if pk_off is not None:
+                meta_dict["peak_offset_sec"] = round(float(pk_off), 3)
             segs.append(
                 EditingPlanSegment(
                     source_media_id=m.media_asset_id,
                     source_in=round(m.start_time, 3),
                     source_out=round(m.end_time, 3),
-                    label=m.summary_text[:48] or f"Scene {m.scene_index + 1}",
+                    label=self._clean_clip_label(m),
                     transition_in=style_cfg.transition_type if use_trans else None,
                     transition_duration_sec=(style_cfg.transition_duration_sec or 0.2) if use_trans else 0.0,
-                    metadata={"scene_index": m.scene_index, "motion_score": m.motion_score},
+                    metadata=meta_dict,
                 )
             )
         return segs
 
     def _to_beat_clips(self, moments: List[MomentIndexEntry]) -> List[BeatSyncClipInput]:
-        return [
-            BeatSyncClipInput(
-                source_media_id=m.media_asset_id,
-                source_in=m.start_time,
-                source_out=m.end_time,
-                label=m.summary_text[:48] or f"Scene {m.scene_index + 1}",
-                motion_score=max(0.05, min(1.0, m.motion_score)),
-                emotional_score=max(
-                    [0.2, *m.emotions.values()]
-                ),
+        clips: List[BeatSyncClipInput] = []
+        for m in moments:
+            tel_peak = find_telemetry_impact_peak(m, m.duration)
+            pk_off = tel_peak[2] if tel_peak is not None else None
+            rel_peaks = sorted(
+                set(
+                    round(float(ts) - float(m.start_time), 3)
+                    for ts in (*(m.flash_timestamps or []), *(m.lighting_burst_timestamps or []), *(m.audio_impact_timestamps or []))
+                    if float(m.start_time) <= float(ts) <= float(m.end_time)
+                )
             )
-            for m in moments
-        ]
+            eff_motion = float(m.anime_action_score) if m.anime_action_score is not None else float(m.motion_score)
+            clips.append(
+                BeatSyncClipInput(
+                    source_media_id=m.media_asset_id,
+                    source_in=m.start_time,
+                    source_out=m.end_time,
+                    label=self._clean_clip_label(m),
+                    motion_score=max(0.05, min(1.0, eff_motion)),
+                    emotional_score=max([0.2, *m.emotions.values()]),
+                    peak_offset_sec=pk_off,
+                    peak_offsets_sec=rel_peaks,
+                )
+            )
+        return clips
 
     # ------------------------------------------------------------------
     # Style Family Planners (ZE-4.1 .. ZE-4.4)
     # ------------------------------------------------------------------
+
+    def _lookup_media_durations(self, asset_ids: List[str]) -> Dict[str, float]:
+        durs: Dict[str, float] = {}
+        uniq = [str(a) for a in set(asset_ids) if a]
+        if not uniq:
+            return durs
+        try:
+            ph = ",".join("?" for _ in uniq)
+            with sqlite_session(self.db_path) as conn_d:
+                for row in conn_d.execute(
+                    f"SELECT id, duration_seconds FROM media_assets WHERE id IN ({ph})",
+                    uniq,
+                ).fetchall():
+                    if float(row[1] or 0.0) > 0.1:
+                        durs[str(row[0])] = float(row[1])
+        except Exception:
+            pass
+        return durs
 
     def _plan_moment_highlight(
         self,
@@ -1016,7 +1488,7 @@ class CoreStylePlannerService:
         req: CreativeGenerateRequest,
         style_cfg: ResolvedStyleConfig,
     ) -> List[EditingPlanSegment]:
-        """ZE-4.1 Style 2: Single strongest contiguous highlight for chosen subcategory."""
+        """ZE-4.1 / ZE-30.1 Style 2: Single strongest contiguous highlight expanded to target_duration_sec."""
         cat = (req.highlight_category or "best_overall").strip().lower()
         keys = HIGHLIGHT_CATEGORY_AFFINITIES.get(cat, HIGHLIGHT_CATEGORY_AFFINITIES["best_overall"])
 
@@ -1030,15 +1502,32 @@ class CoreStylePlannerService:
         scored.sort(key=lambda x: x[1], reverse=True)
         best = scored[0][0]
 
-        pad = req.include_context_padding_sec
+        pad = max(0.0, float(req.include_context_padding_sec or 0.0))
+        target_dur = max(0.5, float(req.target_duration_sec))
+        media_durs = self._lookup_media_durations([best.media_asset_id])
+        media_lim = media_durs.get(best.media_asset_id)
+        if media_lim is None:
+            media_lim = max((m.end_time for m in pool if m.media_asset_id == best.media_asset_id), default=best.end_time)
+
         s_in = max(0.0, best.start_time - pad)
-        s_out = min(best.end_time + pad, s_in + req.target_duration_sec)
+        s_out = min(media_lim, best.end_time + pad) if media_lim > 0.5 else (best.end_time + pad)
+        # ZE-30.1: Expand symmetrically around the peak scene so 30s/40s requests never return a 13s fragment
+        if (s_out - s_in) < target_dur:
+            extra = target_dur - (s_out - s_in)
+            s_in = max(0.0, s_in - extra * 0.5)
+            s_out = s_in + target_dur
+            if media_lim > 0.5 and s_out > media_lim:
+                s_out = media_lim
+                s_in = max(0.0, s_out - target_dur)
+        else:
+            s_out = min(s_out, s_in + target_dur)
+
         return [
             EditingPlanSegment(
                 source_media_id=best.media_asset_id,
                 source_in=round(s_in, 3),
                 source_out=round(max(s_in + 0.5, s_out), 3),
-                label=f"Highlight ({cat}): {best.summary_text[:36]}",
+                label=f"Highlight ({cat}): {self._clean_clip_label(best)[:36]}",
                 metadata={"highlight_category": cat},
             )
         ]
@@ -1078,6 +1567,8 @@ class CoreStylePlannerService:
         style_cfg: ResolvedStyleConfig,
         music_analysis: Optional[MusicTrackAnalysis],
         warnings: List[str],
+        music_start_time: Optional[float] = None,
+        music_end_time: Optional[float] = None,
     ) -> Tuple[Optional[float], Optional[float], List[EditingPlanSegment]]:
         """ZE-4.2 Styles 3, 4, 8: Action Compilation, Action+Music Sync, Series-Agnostic Anime Action."""
         filtered = pool
@@ -1097,19 +1588,117 @@ class CoreStylePlannerService:
             "gameplay_event",
             "action",
         )
+        # ZE-29.3: Load real transcript speech intervals & OP/ED windows for strict action-vs-dialogue gating
+        speech_by_asset: Dict[str, List[Tuple[float, float]]] = {}
+        op_ed_by_asset: Dict[str, List[Tuple[float, float]]] = {}
+        try:
+            asset_ids_u = list({m.media_asset_id for m in filtered})
+            if asset_ids_u:
+                ph_u = ",".join("?" for _ in asset_ids_u)
+                with sqlite_session(self.db_path) as conn_u:
+                    for rv in conn_u.execute(
+                        f"SELECT media_asset_id, start_time, end_time FROM transcript_segments WHERE media_asset_id IN ({ph_u})",
+                        asset_ids_u,
+                    ).fetchall():
+                        speech_by_asset.setdefault(str(rv[0]), []).append((float(rv[1] or 0.0), float(rv[2] or 0.0)))
+                    for rv in conn_u.execute(
+                        f"SELECT media_asset_id, stage_details_json FROM analysis_runs WHERE media_asset_id IN ({ph_u}) AND status='completed' ORDER BY created_at DESC",
+                        asset_ids_u,
+                    ).fetchall():
+                        aid = str(rv[0])
+                        if aid in op_ed_by_asset:
+                            continue
+                        try:
+                            sd = json.loads(rv[1] or "{}")
+                            wins = (sd.get("anime_action_telemetry") or {}).get("op_ed_windows") or []
+                            op_ed_by_asset[aid] = [
+                                (float(w.get("start_time", 0.0)), float(w.get("end_time", 0.0)))
+                                for w in wins
+                                if isinstance(w, dict) and float(w.get("end_time", 0.0)) > float(w.get("start_time", 0.0))
+                            ]
+                        except Exception:
+                            op_ed_by_asset[aid] = []
+        except Exception:
+            pass
+
+        def _speech_ratio(m: MomentIndexEntry) -> float:
+            segs_t = speech_by_asset.get(m.media_asset_id) or []
+            if not segs_t:
+                return 0.0
+            dur = max(0.01, m.end_time - m.start_time)
+            ov = sum(max(0.0, min(m.end_time, se) - max(m.start_time, ss)) for ss, se in segs_t)
+            return min(1.0, ov / dur)
+
+        def _in_op_ed(m: MomentIndexEntry) -> bool:
+            wins = op_ed_by_asset.get(m.media_asset_id) or []
+            if not wins:
+                return False
+            dur = max(0.01, m.end_time - m.start_time)
+            return any(max(0.0, min(m.end_time, oe) - max(m.start_time, os_)) >= 0.25 * dur for os_, oe in wins)
+
+        # ZE-29.6 / ZE-29.3 / ZE-29.5: Hard intro/OP/ED, frozen-frame, pan & talking-scene suitability gates
+        def _is_intro_logo(m: MomentIndexEntry) -> bool:
+            return (m.start_time < 5.0 and m.end_time <= 15.0) or _in_op_ed(m)
+
+        def _has_hits(m: MomentIndexEntry) -> bool:
+            return bool(m.flash_timestamps or m.audio_impact_timestamps or m.lighting_burst_timestamps)
+
+        def _has_flash(m: MomentIndexEntry) -> bool:
+            return bool(m.flash_timestamps)
+
+        def _has_visual_hit(m: MomentIndexEntry) -> bool:
+            return bool(m.flash_timestamps or m.lighting_burst_timestamps)
+
+        non_intro = [m for m in filtered if not _is_intro_logo(m)]
+        if len(non_intro) >= 3:
+            filtered = non_intro
+
+        dynamic_only = [
+            m for m in filtered
+            if not classify_shot_and_effect_suitability(m, _speech_ratio(m)).exclude_from_action
+            and (m.motion_score >= 0.35 or (m.anime_action_score or 0.0) >= 0.42 or _has_hits(m))
+            and not (m.camera_pan_suspect and not _has_visual_hit(m))
+            and not (_speech_ratio(m) >= 0.55 and not _has_flash(m) and (m.anime_action_score or 0.0) < 0.78)
+        ]
+        dyn_dur = sum(max(0.0, m.end_time - m.start_time) for m in dynamic_only)
+        if len(dynamic_only) >= 3 and dyn_dur >= min(req.target_duration_sec * 0.6, 12.0):
+            filtered = dynamic_only
+        elif dynamic_only and len(dynamic_only) < len(filtered):
+            warnings.append(
+                f"Only {len(dynamic_only)} non-talking high-motion scene(s) ({dyn_dur:.1f}s) met the ZE-29.3 action gate; relaxing filter to avoid truncation."
+            )
+
         scored: List[Tuple[MomentIndexEntry, float]] = []
         for m in filtered:
             act_aff = self._affinity_score(m, action_keys)
+            sp_r = _speech_ratio(m)
+            has_hits = _has_hits(m)
             # Short, crisp dynamic scenes rank strongly for action edits
             punch_bonus = 0.2 if m.duration <= 6.0 else 0.05
-            score = m.motion_score * 0.50 + act_aff * 0.40 + punch_bonus
-            scored.append((m, score))
+            hit_bonus = 0.14 if (has_hits and not m.camera_pan_suspect) else 0.0
+            if m.anime_action_score is not None:
+                score = float(m.anime_action_score) * 0.65 + m.motion_score * 0.15 + act_aff * 0.20 + punch_bonus + hit_bonus
+            else:
+                score = m.motion_score * 0.50 + act_aff * 0.40 + punch_bonus + hit_bonus
+            if m.camera_pan_suspect and not has_hits:
+                score -= 0.45
+            elif m.camera_pan_suspect:
+                score -= 0.25
+            if not has_hits and (m.anime_action_score or 0.0) < 0.45:
+                if sp_r >= 0.55:
+                    score -= 0.38
+                elif m.interaction_mode in ("dialogue", "conversation", "monologue"):
+                    score -= 0.25
+            scored.append((m, max(0.0, score)))
         scored.sort(key=lambda x: x[1], reverse=True)
 
         chosen = self._dedup_and_trim_clips(
             scored,
             req.target_duration_sec * 1.25,  # small surplus pool for beat slots
             clip_cap_sec=style_cfg.beat_max_sec or 4.5,
+            style_id=style_cfg.primary_style_id,
+            category="action",
+            use_mmr=True,
         )
 
         # If music is analyzed (required or optional for action_music_sync / anime_cartoon_action / action_compilation):
@@ -1117,8 +1706,8 @@ class CoreStylePlannerService:
             m_start, m_end, segs = match_clips_to_music_sections(
                 self._to_beat_clips(chosen),
                 music_analysis,
-                music_start_time=req.music_start_time,
-                music_end_time=req.music_end_time,
+                music_start_time=music_start_time if music_start_time is not None else req.music_start_time,
+                music_end_time=music_end_time if music_end_time is not None else req.music_end_time,
                 target_duration_sec=req.target_duration_sec,
                 style_energy=style_cfg.energy,
                 beat_sensitivity=req.beat_sensitivity,
@@ -1136,15 +1725,8 @@ class CoreStylePlannerService:
                 f"Style '{style_cfg.primary_style_name}' recommends a music track; falling back to intensity-paced action compilation."
             )
 
-        # Action compilation pacing: ramp intensity -> peak impact at end
-        chosen = chosen[: max(1, len(chosen))]
-        chosen_by_motion = sorted(chosen, key=lambda m: m.motion_score)
-        if len(chosen_by_motion) >= 3:
-            # Strong hook first, then escalating buildup to peak climax
-            ordered = [chosen_by_motion[-2]] + chosen_by_motion[:-2] + [chosen_by_motion[-1]]
-        else:
-            ordered = sorted(chosen, key=lambda m: m.motion_score, reverse=True)
-        return None, None, self._to_segments(ordered, style_cfg, apply_transitions_every=2)
+        # ZE-29.7: Preserves MMR retention arc (Hook -> Breathe -> Buildup -> Climax)
+        return None, None, self._to_segments(chosen, style_cfg, apply_transitions_every=2)
 
     def _plan_character_edit(
         self,
@@ -1153,6 +1735,8 @@ class CoreStylePlannerService:
         style_cfg: ResolvedStyleConfig,
         music_analysis: Optional[MusicTrackAnalysis],
         warnings: List[str],
+        music_start_time: Optional[float] = None,
+        music_end_time: Optional[float] = None,
     ) -> Tuple[Optional[str], Optional[float], Optional[float], List[EditingPlanSegment]]:
         """ZE-4.3 Style 5: Character Edit reusing entity timeline & manual overrides."""
         # Collect entity timelines across selected videos (respects excluded / merged overrides!)
@@ -1205,8 +1789,8 @@ class CoreStylePlannerService:
             m_start, m_end, segs = match_clips_to_music_sections(
                 self._to_beat_clips(chosen),
                 music_analysis,
-                music_start_time=req.music_start_time,
-                music_end_time=req.music_end_time,
+                music_start_time=music_start_time if music_start_time is not None else req.music_start_time,
+                music_end_time=music_end_time if music_end_time is not None else req.music_end_time,
                 target_duration_sec=req.target_duration_sec,
                 style_energy=style_cfg.energy,
                 beat_sensitivity=req.beat_sensitivity,
@@ -1225,6 +1809,8 @@ class CoreStylePlannerService:
         style_cfg: ResolvedStyleConfig,
         music_analysis: Optional[MusicTrackAnalysis],
         warnings: List[str],
+        music_start_time: Optional[float] = None,
+        music_end_time: Optional[float] = None,
     ) -> Tuple[Optional[float], Optional[float], List[EditingPlanSegment]]:
         """ZE-4.4 Styles 9 & 18: Beat-Sync Edit & Music-Driven Visual Montage."""
         # Diversity across visual shots + motion mix so intro gets calmer shots & drop gets dynamic shots
@@ -1256,8 +1842,8 @@ class CoreStylePlannerService:
         m_start, m_end, segs = match_clips_to_music_sections(
             self._to_beat_clips(chosen),
             music_analysis,
-            music_start_time=req.music_start_time,
-            music_end_time=req.music_end_time,
+            music_start_time=music_start_time if music_start_time is not None else req.music_start_time,
+            music_end_time=music_end_time if music_end_time is not None else req.music_end_time,
             target_duration_sec=req.target_duration_sec,
             style_energy=style_energy,
             beat_sensitivity=req.beat_sensitivity,
@@ -1387,7 +1973,112 @@ class CoreStylePlannerService:
     # Unified Entry Point
     # ------------------------------------------------------------------
 
+    def _assert_video_source_assets(self, media_asset_ids: List[str]) -> None:
+        if not media_asset_ids:
+            return
+        placeholders = ",".join("?" for _ in media_asset_ids)
+        with sqlite_session(self.db_path) as conn:
+            rows = conn.execute(
+                f"SELECT id, media_type, original_filename FROM media_assets WHERE id IN ({placeholders})",
+                tuple(media_asset_ids),
+            ).fetchall()
+        for row in rows:
+            mtype = str(row["media_type"] or "").strip().lower()
+            if mtype and mtype != "video":
+                fname = row["original_filename"] or row["id"]
+                raise ValidationError(
+                    f"Audio-only or non-video file '{fname}' cannot be used as the source for short video generation. "
+                    "Please select an .mp4 or .mkv video file."
+                )
+
+    def _filter_pool_for_style_mood(
+        self,
+        pool: List[MomentIndexEntry],
+        style_cfg: ResolvedStyleConfig,
+    ) -> List[MomentIndexEntry]:
+        """Select style-relevant moments before inferring target music mood (ZE-28.4)."""
+        if not pool:
+            return pool
+        pid = style_cfg.primary_style_id
+        action_styles = {
+            "action_music_sync",
+            "anime_cartoon_action",
+            "action_compilation",
+            "sports_highlight",
+            "gaming_montage",
+            "aura_sigma_freeze",
+            "sfx_amv_flash",
+            "vs_crossover_blur",
+            "velocity_edit",
+            "season_round_progression",
+        }
+        comedy_styles = {"comedy_meme", "meme_card_comedy"}
+        scenic_styles = {"emotional_montage", "twixtor_scenic_aesthetic", "travel_aesthetic"}
+        dramatic_styles = {"trailer_teaser", "cinematic_mood", "two_phase_narrative_drop", "multi_clip_storytelling"}
+
+        if pid in action_styles:
+            filtered = [
+                m
+                for m in pool
+                if (
+                    float(m.motion_score or 0.0) >= 0.45
+                    or float(m.anime_action_score or 0.0) >= 0.45
+                    or any(
+                        float(v or 0.0) >= 0.35
+                        for k, v in (m.actions or {}).items()
+                        if any(tok in k.lower() for tok in ("action", "combat", "fight", "explosion", "impact", "chase", "sport", "gameplay"))
+                    )
+                )
+            ]
+        elif pid in comedy_styles:
+            filtered = [
+                m
+                for m in pool
+                if any(
+                    float(v or 0.0) >= 0.30
+                    for k, v in (m.emotions or {}).items()
+                    if any(tok in k.lower() for tok in ("humor", "comedy", "joy", "funny"))
+                )
+            ]
+        elif pid in scenic_styles:
+            if pid == "emotional_montage":
+                filtered = [
+                    m
+                    for m in pool
+                    if any(
+                        float(v or 0.0) >= 0.25
+                        for k, v in (m.emotions or {}).items()
+                        if any(tok in k.lower() for tok in ("sad", "grief", "lonel", "romance", "love", "compassion", "nostalg", "hope"))
+                    )
+                ]
+            else:
+                filtered = [
+                    m
+                    for m in pool
+                    if float(m.motion_score or 0.0) < 0.55
+                    or any(
+                        float(v or 0.0) >= 0.25
+                        for k, v in {**(m.emotions or {}), **(m.genres or {})}.items()
+                        if any(tok in k.lower() for tok in ("scenic", "travel", "nature", "quiet", "calm", "ambient"))
+                    )
+                ]
+        elif pid in dramatic_styles:
+            filtered = [
+                m
+                for m in pool
+                if any(
+                    float(v or 0.0) >= 0.30
+                    for k, v in {**(m.emotions or {}), **(m.actions or {})}.items()
+                    if any(tok in k.lower() for tok in ("dramat", "fear", "tension", "suspense", "triumph", "determin", "confront", "reveal"))
+                )
+                or float(m.anime_action_score or 0.0) >= 0.55
+            ]
+        else:
+            return pool
+        return filtered if filtered else pool
+
     def generate(self, req: CreativeGenerateRequest) -> CreativeGenerateResponse:
+        self._assert_video_source_assets(req.media_asset_ids)
         style_cfg = self.registry.resolve(
             StyleResolutionRequest(
                 primary_style_id=req.primary_style_id,
@@ -1398,6 +2089,10 @@ class CoreStylePlannerService:
         warnings: List[str] = list(style_cfg.warnings)
         if style_cfg.primary_style_id == "custom_prompt_edit":
             return self._generate_custom_prompt_edit(req, warnings)
+        # ZE-28.5: Honor StyleDefaults.recommended_duration_sec when target_duration_sec was not explicitly supplied
+        if "target_duration_sec" not in req.model_fields_set and style_cfg.recommended_duration_sec:
+            rec_dur = max(3.0, min(90.0, float(style_cfg.recommended_duration_sec)))
+            req = req.model_copy(update={"target_duration_sec": rec_dur})
         full_pool = self._load_moment_pool(req.media_asset_ids)
         prior_combos: List[List[Tuple[str, float, float]]] = []
         diversity_strategy = "none"
@@ -1407,6 +2102,7 @@ class CoreStylePlannerService:
             pool, diversity_strategy = self._filter_novel_pool(
                 full_pool, req, warnings, prior_combos=prior_combos
             )
+        pool, locked_character_keys = self._apply_target_person_lock(pool, req, warnings)
 
         # ZE-16.5: Resolve generation-time 3-mode music ("none" | "auto" | "specific")
         raw_mode = (req.music_mode or "").strip().lower()
@@ -1416,10 +2112,12 @@ class CoreStylePlannerService:
         if eff_music_mode == "specific" and not req.music_track_id:
             raise ValidationError("music_mode='specific' requires music_track_id.")
 
-        # Aggregate dominant emotion/action/genre signals across the novel pool so batch auto-match adapts per video
+        # ZE-28.4: Infer target mood AFTER style-relevant pool filtering so dialogue noise in
+        # unrelated scenes doesn't override the style's dominant mood signals.
+        mood_pool = self._filter_pool_for_style_mood(pool, style_cfg)
         moment_signals: Dict[str, float] = {}
         pool_summaries: List[str] = []
-        for _m in pool[:18]:
+        for _m in mood_pool[:18]:
             for _d in (_m.emotions, _m.actions, _m.genres):
                 for _k, _v in (_d or {}).items():
                     moment_signals[_k] = moment_signals.get(_k, 0.0) + float(_v or 0.0)
@@ -1449,6 +2147,38 @@ class CoreStylePlannerService:
         m_end: Optional[float] = req.music_end_time
 
         if eff_music_mode == "auto":
+            eff_excl_tracks = list(req.exclude_music_track_ids or [])
+            eff_excl_hooks = list(req.exclude_music_hook_ids or [])
+            if not eff_excl_tracks and not eff_excl_hooks and req.avoid_prior_segments:
+                # ZE-30.5: Rotate away from recently used auto-picked tracks/hooks on repeat runs
+                try:
+                    with sqlite_session(self.db_path) as conn:
+                        recent_rows = conn.execute(
+                            """
+                            SELECT p.music_media_id, p.plan_json, t.id AS track_id
+                            FROM creative_editing_plans p
+                            LEFT JOIN music_tracks t ON t.media_asset_id = p.music_media_id
+                            WHERE p.project_id = ? AND p.music_media_id IS NOT NULL
+                            ORDER BY p.created_at DESC
+                            LIMIT 6
+                            """,
+                            (req.project_id,),
+                        ).fetchall()
+                    for r in recent_rows:
+                        tid = r["track_id"]
+                        if tid:
+                            eff_excl_tracks.append(str(tid))
+                        raw_pj = r["plan_json"]
+                        if raw_pj:
+                            try:
+                                pj = json.loads(raw_pj)
+                                hid = pj.get("music_hook_id")
+                                if hid:
+                                    eff_excl_hooks.append(str(hid))
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
             matches = match_songs_for_style(
                 self.settings,
                 self.db_path,
@@ -1458,7 +2188,8 @@ class CoreStylePlannerService:
                 preferred_mood=inferred_mood,
                 context_text=context_text,
                 include_global=True,
-                exclude_track_ids=req.exclude_music_track_ids,
+                exclude_track_ids=eff_excl_tracks,
+                exclude_hook_ids=eff_excl_hooks,
             )
             if matches:
                 top = matches[0]
@@ -1514,7 +2245,16 @@ class CoreStylePlannerService:
                     m_start = float(chosen_hk.start_time)
                     if m_end is None:
                         dur_lim = float(music_analysis.duration_seconds or 0.0)
-                        cand_end = max(float(chosen_hk.end_time), m_start + req.target_duration_sec)
+                        raw_end = float(chosen_hk.end_time)
+                        target_dur = max(0.5, float(req.target_duration_sec or 20.0))
+                        # Play continuously from the best hook across target_duration_sec (no 3s repetitive loop)
+                        if raw_end - m_start >= target_dur - 0.25:
+                            cand_end = m_start + target_dur
+                        else:
+                            cand_end = m_start + target_dur
+                            if dur_lim > 0.5 and cand_end > dur_lim:
+                                cand_end = dur_lim
+                                m_start = max(0.0, cand_end - target_dur)
                         m_end = min(dur_lim, cand_end) if dur_lim > 0.5 else cand_end
         selected_character: Optional[str] = None
         generated_script: Optional[str] = None
@@ -1526,6 +2266,7 @@ class CoreStylePlannerService:
         plan_layout_template: Optional[str] = req.layout_template or style_cfg.layout_template
 
         pid = style_cfg.primary_style_id
+        speech_by_asset = load_speech_intervals_for_assets(self.db_path, req.media_asset_ids)
         if pid == "moment_highlight":
             segments = self._plan_moment_highlight(pool, req, style_cfg)
         elif pid == "multi_clip_storytelling":
@@ -1535,21 +2276,58 @@ class CoreStylePlannerService:
                 if rec:
                     m_start, m_end = rec.start_time, rec.end_time
         elif pid in {"action_compilation", "action_music_sync", "anime_cartoon_action"}:
-            m_start, m_end, segments = self._plan_action_family(pool, req, style_cfg, music_analysis, warnings)
+            m_start, m_end, segments = self._plan_action_family(
+                pool, req, style_cfg, music_analysis, warnings, music_start_time=m_start, music_end_time=m_end
+            )
         elif pid == "character_edit":
             selected_character, m_start, m_end, segments = self._plan_character_edit(
-                pool, req, style_cfg, music_analysis, warnings
+                pool, req, style_cfg, music_analysis, warnings, music_start_time=m_start, music_end_time=m_end
             )
         elif pid in {"beat_sync", "music_driven_montage"}:
-            m_start, m_end, segments = self._plan_music_driven_family(pool, req, style_cfg, music_analysis, warnings)
+            m_start, m_end, segments = self._plan_music_driven_family(
+                pool, req, style_cfg, music_analysis, warnings, music_start_time=m_start, music_end_time=m_end
+            )
         elif pid == "velocity_edit":
-            m_start, m_end, segments = self._plan_action_family(pool, req, style_cfg, music_analysis, warnings)
+            m_start, m_end, segments = self._plan_action_family(
+                pool, req, style_cfg, music_analysis, warnings, music_start_time=m_start, music_end_time=m_end
+            )
+            annotate_segments_with_suitability(segments, full_pool, speech_by_asset, respect_slot_micro=True)
+            vel_media_durs: Dict[str, float] = {}
+            try:
+                ph_v = ",".join("?" for _ in req.media_asset_ids)
+                with sqlite_session(self.db_path) as conn_v:
+                    for rv in conn_v.execute(
+                        f"SELECT id, duration_seconds FROM media_assets WHERE id IN ({ph_v})",
+                        list(set(req.media_asset_ids)),
+                    ).fetchall():
+                        if float(rv[1] or 0.0) > 0.1:
+                            vel_media_durs[str(rv[0])] = float(rv[1])
+            except Exception:
+                pass
             segments = apply_velocity_ramps_to_segments(
                 segments,
                 music_analysis=music_analysis,
                 slow_mo_intensity=req.slow_mo_intensity,
                 speed_up_intensity=req.speed_up_intensity,
+                preserve_beat_duration=True,
+                media_durations=vel_media_durs or None,
+                eased_curve=True,
+                duck_source_audio_volume=0.08 if music_analysis else 0.18,
+                apply_impact_vfx=True,
+                enable_smooth_slowmo=True,
             )
+            # ZE-29.4: Layer subtle beat-synced whoosh/impact SFX on ramp drops
+            if req.sfx_intensity > 0.05 and not sfx_events:
+                try:
+                    sfx_map = ensure_builtin_sfx_assets(self.settings, self.db_path, req.project_id)
+                    sfx_events, _ = build_sfx_events_for_segments(
+                        segments,
+                        sfx_map,
+                        sfx_intensity=min(0.85, max(0.35, req.sfx_intensity)),
+                        include_riser=False,
+                    )
+                except Exception as exc:
+                    warnings.append(f"Velocity SFX layering skipped: {exc}")
         elif pid == "cinematic_mood":
             mood_key = (req.mood_preset or "dark_cinematic").strip().lower()
             if mood_key in CINEMATIC_MOOD_PRESETS:
@@ -1604,12 +2382,14 @@ class CoreStylePlannerService:
                 include_riser=True,
             )
         elif pid == "parallel_comparison":
+            par_media_durs = self._lookup_media_durations([m.media_asset_id for m in pool])
             segments = plan_parallel_comparison_segments(
                 pool,
                 layout_mode=req.layout_mode,
                 canvas_width=req.canvas_width,
                 canvas_height=req.canvas_height,
                 target_duration_sec=req.target_duration_sec,
+                media_durations=par_media_durs or None,
             )
         elif pid == "trailer_teaser":
             scored = [
@@ -1671,10 +2451,11 @@ class CoreStylePlannerService:
                 is_gaming=(pid == "gaming_montage"),
                 slow_mo_on_peak=req.slow_mo_on_peak,
                 target_duration_sec=req.target_duration_sec,
-                music_start_time=req.music_start_time,
-                music_end_time=req.music_end_time,
+                music_start_time=m_start,
+                music_end_time=m_end,
                 beat_sensitivity=req.beat_sensitivity,
                 cut_density=req.cut_density,
+                db_path=self.db_path,
             )
         elif pid == "travel_aesthetic":
             if req.mood_preset and req.mood_preset in CINEMATIC_MOOD_PRESETS:
@@ -1687,8 +2468,8 @@ class CoreStylePlannerService:
                 style_cfg,
                 music_analysis,
                 target_duration_sec=req.target_duration_sec,
-                music_start_time=req.music_start_time,
-                music_end_time=req.music_end_time,
+                music_start_time=m_start,
+                music_end_time=m_end,
             )
         elif pid in VIRAL_STYLE_IDS and pid != "split_commentary_presenter":
             (
@@ -1706,8 +2487,8 @@ class CoreStylePlannerService:
                 project_id=req.project_id,
                 media_asset_ids=req.media_asset_ids,
                 music_analysis=music_analysis,
-                music_start_time=req.music_start_time,
-                music_end_time=req.music_end_time,
+                music_start_time=m_start,
+                music_end_time=m_end,
                 target_duration_sec=req.target_duration_sec,
                 beat_sensitivity=req.beat_sensitivity,
                 sfx_intensity=req.sfx_intensity,
@@ -1795,6 +2576,13 @@ class CoreStylePlannerService:
                     except Exception:
                         topic_hint = None
 
+                eff_script_lang = (req.language or "").strip().lower()
+                if not eff_script_lang:
+                    v_low = (eff_voice_id or "").lower()
+                    if v_low.startswith(("hi-", "hf_", "hm_")):
+                        eff_script_lang = "hi"
+                    else:
+                        eff_script_lang = "en"
                 scr_res = self.tts_service.generate_script(
                     ScriptGenerateRequest(
                         project_id=req.project_id,
@@ -1803,6 +2591,7 @@ class CoreStylePlannerService:
                         scene_summaries=clean_summaries,
                         segment_windows=seg_windows,
                         delivery_style=eff_delivery,
+                        language=eff_script_lang,
                         target_duration_sec=max(5.0, req.target_duration_sec),
                     )
                 )
@@ -2085,13 +2874,21 @@ class CoreStylePlannerService:
             else:
                 segments = self._plan_storytelling(pool, req, style_cfg)
 
+        if locked_character_keys and not selected_character:
+            selected_character = ", ".join(locked_character_keys)
+
         # Apply stackable modifier augmentations when stacked on any style
         if "velocity_edit" in style_cfg.modifier_ids and pid != "velocity_edit":
+            annotate_segments_with_suitability(segments, full_pool, speech_by_asset, respect_slot_micro=True)
             segments = apply_velocity_ramps_to_segments(
                 segments,
                 music_analysis=music_analysis,
                 slow_mo_intensity=req.slow_mo_intensity,
                 speed_up_intensity=req.speed_up_intensity,
+                eased_curve=True,
+                duck_source_audio_volume=0.10 if music_analysis else 0.18,
+                apply_impact_vfx=True,
+                enable_smooth_slowmo=True,
             )
         if "sound_design" in style_cfg.modifier_ids and not sfx_events and pid != "sound_design":
             sfx_map = ensure_builtin_sfx_assets(self.settings, self.db_path, req.project_id)
@@ -2106,6 +2903,14 @@ class CoreStylePlannerService:
                 segments,
                 hook_text=req.hook_text,
                 closing_text=req.closing_text,
+            )
+
+        # ZE-26.4: Smart focus crop onto locked target character(s) when aspect differs
+        if req.focus_person_crop and locked_character_keys and not plan_layout_template:
+            self._apply_target_person_focus_crops(
+                segments,
+                req.media_asset_ids,
+                locked_character_keys,
             )
 
         total_dur_est = round(sum(s.timeline_duration for s in segments), 3)
@@ -2178,7 +2983,27 @@ class CoreStylePlannerService:
                     seed=(req.batch_index if req.batch_index is not None else len(prior_combos)) + 17,
                 )
                 if alt_pick and (alt_ok or alt_j < d_jaccard):
+                    orig_main = [s for s in segments if s.track_slot != "secondary"]
                     rebuilt = self._to_segments(alt_pick, style_cfg, apply_transitions_every=2)
+                    # ZE-28.1: Preserve style-specific VFX, speed ramps, layouts, transitions & metadata from original plan
+                    if orig_main:
+                        for idx_r, r_seg in enumerate(rebuilt):
+                            tmpl = orig_main[min(idx_r, len(orig_main) - 1)]
+                            if tmpl.effects_override and not r_seg.effects_override:
+                                r_seg.effects_override = dict(tmpl.effects_override)
+                            if tmpl.color_override and not r_seg.color_override:
+                                r_seg.color_override = dict(tmpl.color_override)
+                            if tmpl.layout_box and not r_seg.layout_box:
+                                r_seg.layout_box = tmpl.layout_box
+                            if tmpl.speed_segments and not r_seg.speed_segments:
+                                r_seg.speed_segments = [sp.model_copy() for sp in tmpl.speed_segments]
+                            if tmpl.transition_in and idx_r > 0:
+                                r_seg.transition_in = tmpl.transition_in
+                                r_seg.transition_duration_sec = tmpl.transition_duration_sec
+                            if tmpl.metadata:
+                                merged_meta = dict(tmpl.metadata)
+                                merged_meta.update(r_seg.metadata or {})
+                                r_seg.metadata = merged_meta
                     if style_cfg.preserve_original_audio and pid in {
                         "ai_voice_commentary",
                         "ai_avatar_presenter",
@@ -2207,6 +3032,17 @@ class CoreStylePlannerService:
                 "pool_size": len(full_pool),
             }
 
+        # ZE-29.5: Universal per-shot suitability annotation & effect gate across all 33 styles
+        annotate_segments_with_suitability(segments, full_pool, speech_by_asset, respect_slot_micro=True)
+        enforce_effect_suitability_gate(segments, style_id=pid)
+
+        # ZE-29.7: Annotate dialogue/story styles with J-Cut / L-Cut split-audio edge hints
+        assign_jl_cut_metadata(
+            segments,
+            style_id=style_cfg.primary_style_id,
+            category=getattr(style_cfg, "category", None),
+        )
+
         primary_asset_id = req.media_asset_ids[0]
         plan = CreativeEditingPlan(
             project_id=req.project_id,
@@ -2233,7 +3069,10 @@ class CoreStylePlannerService:
             canvas_height=req.canvas_height,
             layout_template=plan_layout_template,
             fps=req.fps,
-            total_duration_seconds=round(sum(s.timeline_duration for s in segments), 3),
+            total_duration_seconds=round(
+                sum(s.timeline_duration for s in ([sg for sg in segments if sg.track_slot != "secondary"] or segments)),
+                3,
+            ),
         )
 
         timeline: Optional[TimelineRecord] = None

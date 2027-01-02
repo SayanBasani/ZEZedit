@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { confirmDialog } from '../../components/system/FeedbackDialog';
 import {
   AlertCircle,
   AlertTriangle,
@@ -237,7 +238,13 @@ export const SocialMetadataAssistant: React.FC<SocialMetadataAssistantProps> = (
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Regeneration failed.';
       if (msg.includes('manual user edits') && !forceOverwrite) {
-        if (window.confirm('This platform has manual edits. Replace them with a newly generated draft?')) {
+        const confirmed = await confirmDialog({
+          title: 'Overwrite Manual Edits',
+          message: 'This platform has manual edits. Replace them with a newly generated draft?',
+          confirmLabel: 'Replace',
+          destructive: true,
+        });
+        if (confirmed) {
           await handleRegeneratePlatform(platform, true);
           return;
         }

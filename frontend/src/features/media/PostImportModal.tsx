@@ -18,6 +18,7 @@ import {
   getThumbnailUrl,
   startMediaAnalysis,
 } from '../../services/apiClient';
+import { sharedPollingCoordinator } from '../../services/pollingCoordinator';
 import { JobItem, MediaAssetItem } from '../../types/projects';
 
 export interface PostImportModalProps {
@@ -53,30 +54,40 @@ export const PostImportModal: React.FC<PostImportModalProps> = ({
     }
   }, [isOpen, asset?.id]);
 
-  // Poll running job
+  // Poll running job via sharedPollingCoordinator (pauses while tab is hidden)
+  const activePollJobId =
+    activeJob &&
+    activeJob.status !== 'completed' &&
+    activeJob.status !== 'failed' &&
+    activeJob.status !== 'cancelled'
+      ? activeJob.id
+      : null;
+
   useEffect(() => {
-    if (!activeJob || activeJob.status === 'completed' || activeJob.status === 'failed' || activeJob.status === 'cancelled') {
-      return;
-    }
-
-    const interval = setInterval(async () => {
-      try {
-        const updated = await fetchJob(activeJob.id);
-        setActiveJob(updated);
-        if (updated.status === 'completed') {
-          setAnalysisCompleted(true);
-          setAnalyzing(false);
-        } else if (updated.status === 'failed') {
-          setAnalysisError(updated.error_message || 'Video analysis failed');
-          setAnalyzing(false);
-        }
-      } catch {
-        // network retry
-      }
-    }, 1500);
-
-    return () => clearInterval(interval);
-  }, [activeJob]);
+    if (!activePollJobId) return;
+    const unsub = sharedPollingCoordinator.subscribe(
+      `post-import-job:${activePollJobId}`,
+      {
+        intervalMs: 1500,
+        maxBackoffMs: 15000,
+        pauseWhenHidden: true,
+        shouldPoll: () => Boolean(activePollJobId),
+        fetcher: () => fetchJob(activePollJobId),
+        onData: (updated) => {
+          setActiveJob(updated);
+          if (updated.status === 'completed') {
+            setAnalysisCompleted(true);
+            setAnalyzing(false);
+          } else if (updated.status === 'failed') {
+            setAnalysisError(updated.error_message || 'Video analysis failed');
+            setAnalyzing(false);
+          }
+        },
+      },
+      false,
+    );
+    return () => unsub();
+  }, [activePollJobId]);
 
   if (!isOpen || !asset) return null;
 

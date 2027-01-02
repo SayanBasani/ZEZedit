@@ -616,54 +616,117 @@ class EdgeTtsSlotProvider(BaseTtsProvider):
             raise ValidationError("Optional 'edge-tts' package is not installed; use 'kokoro_onnx' or 'windows_sapi'.")
         import asyncio
         import edge_tts
+        import numpy as np
 
-        text = _strip_ssml_for_plain(_apply_pronunciation(kwargs["text"], kwargs.get("pronunciation_map") or {}))
+        raw_text = _apply_pronunciation(str(kwargs["text"]), kwargs.get("pronunciation_map") or {})
+        plain_full = _strip_ssml_for_plain(raw_text)
         pref_gender = str(kwargs.get("preferred_gender") or "").strip().lower()
         req_voice = (kwargs.get("voice_id") or "").strip()
         if req_voice in _EDGE_VOICE_IDS:
             voice = req_voice
-        elif re.search(r"[\u0900-\u097F]", text):
+        elif re.search(r"[\u0900-\u097F]", plain_full):
             voice = "hi-IN-MadhurNeural" if pref_gender == "male" else "hi-IN-SwaraNeural"
         else:
             voice = "en-US-AndrewMultilingualNeural" if pref_gender == "male" else "en-US-AvaMultilingualNeural"
 
         delivery = str(kwargs.get("delivery_style") or "storytelling").lower()
-        base_pct, pitch_hz = EDGE_DELIVERY_PROSODY.get(delivery, (0, 0))
+        base_pct, base_pitch_hz = EDGE_DELIVERY_PROSODY.get(delivery, (0, 0))
         user_pct = int(round((float(kwargs.get("speaking_rate", 1.0)) - 1.0) * 100.0))
-        rate_pct = max(-35, min(55, base_pct + user_pct))
-        rate_str = f"{rate_pct:+d}%"
-        pitch_str = f"{max(-20, min(20, pitch_hz)):+d}Hz"
-        tmp_mp3 = Path(kwargs["output_wav"]).with_suffix(".edge.mp3")
 
-        async def _run_once(v_name: str):
-            comm = edge_tts.Communicate(text, v_name, rate=rate_str, pitch=pitch_str)
-            await comm.save(str(tmp_mp3))
-
-        last_err: Optional[Exception] = None
-        for attempt in range(2):
-            try:
-                asyncio.run(_run_once(voice))
-                if tmp_mp3.exists() and tmp_mp3.stat().st_size > 200:
-                    last_err = None
-                    break
-            except Exception as exc:
-                last_err = exc
-                logger.warning("edge-tts attempt %d failed for %s: %s", attempt + 1, voice, exc)
-                tmp_mp3.unlink(missing_ok=True)
-        if last_err is not None or not tmp_mp3.exists() or tmp_mp3.stat().st_size <= 200:
-            raise ProcessingError(f"Edge Neural TTS failed for '{voice}': {last_err or 'empty audio'}")
+        # ZE-28.6: Per-sentence emotion prosody + real [pause X.Xs] silence gaps for edge-tts
+        raw_chunks = _split_kokoro_pause_chunks(raw_text)
+        if not raw_chunks:
+            raw_chunks = [(plain_full, 0.0)]
+        sent_items: List[Tuple[str, float, bool]] = []
+        for chunk_text, pause_sec in raw_chunks:
+            sents = [s.strip() for s in re.split(r"(?<=[.!?।॥])\s+", chunk_text) if s.strip()]
+            if not sents:
+                continue
+            for si, sent in enumerate(sents):
+                is_last = si == len(sents) - 1
+                sent_items.append((sent, pause_sec if is_last else 0.0, is_last and pause_sec > 0.0))
+        if not sent_items:
+            sent_items = [(plain_full, 0.0, False)]
 
         ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-        proc = subprocess.run(
-            [ffmpeg, "-y", "-i", str(tmp_mp3), "-ar", "24000", "-ac", "1", str(kwargs["output_wav"])],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        tmp_mp3.unlink(missing_ok=True)
-        if proc.returncode != 0:
-            raise ProcessingError(f"Failed converting edge-tts output: {proc.stderr[:200]}")
-        return voice, 24000
+        out_wav = Path(kwargs["output_wav"])
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        emo_delta_map: Dict[str, Tuple[int, int]] = {
+            "dramatic": (-6, -3),
+            "hype": (10, 5),
+            "excited": (8, 4),
+            "sad": (-12, -5),
+            "emotional": (-10, -4),
+            "suspense": (-8, -3),
+            "humorous": (6, 4),
+            "serious": (-5, -2),
+        }
+
+        pcm_parts: List[np.ndarray] = []
+        sample_rate = 24000
+        for s_idx, (sent, explicit_pause, has_explicit) in enumerate(sent_items):
+            emo = detect_sentence_emotion(sent, delivery)
+            e_rate, e_pitch = emo_delta_map.get(emo, (0, 0))
+            rate_pct = max(-35, min(55, base_pct + user_pct + e_rate))
+            pitch_val = max(-20, min(20, base_pitch_hz + e_pitch))
+            rate_str = f"{rate_pct:+d}%"
+            pitch_str = f"{pitch_val:+d}Hz"
+            tmp_mp3 = out_wav.with_name(f"{out_wav.stem}.edge_{s_idx}.mp3")
+            tmp_wav = out_wav.with_name(f"{out_wav.stem}.edge_{s_idx}.wav")
+
+            async def _run_once(v_name: str, txt: str = sent, r_s: str = rate_str, p_s: str = pitch_str, dest: Path = tmp_mp3):
+                comm = edge_tts.Communicate(txt, v_name, rate=r_s, pitch=p_s)
+                await comm.save(str(dest))
+
+            last_err: Optional[Exception] = None
+            for attempt in range(2):
+                try:
+                    asyncio.run(_run_once(voice))
+                    if tmp_mp3.exists() and tmp_mp3.stat().st_size > 200:
+                        last_err = None
+                        break
+                except Exception as exc:
+                    last_err = exc
+                    logger.warning("edge-tts attempt %d failed for %s: %s", attempt + 1, voice, exc)
+                    tmp_mp3.unlink(missing_ok=True)
+            if last_err is not None or not tmp_mp3.exists() or tmp_mp3.stat().st_size <= 200:
+                tmp_mp3.unlink(missing_ok=True)
+                tmp_wav.unlink(missing_ok=True)
+                raise ProcessingError(f"Edge Neural TTS failed for '{voice}': {last_err or 'empty audio'}")
+
+            proc = subprocess.run(
+                [ffmpeg, "-y", "-i", str(tmp_mp3), "-ar", str(sample_rate), "-ac", "1", str(tmp_wav)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            tmp_mp3.unlink(missing_ok=True)
+            if proc.returncode != 0 or not tmp_wav.exists():
+                tmp_wav.unlink(missing_ok=True)
+                raise ProcessingError(f"Failed converting edge-tts output: {proc.stderr[:200]}")
+
+            with wave.open(str(tmp_wav), "rb") as wf:
+                raw_frames = wf.readframes(wf.getnframes())
+            tmp_wav.unlink(missing_ok=True)
+            seg_arr = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float32) / 32768.0
+            if seg_arr.size > 0:
+                pcm_parts.append(seg_arr)
+            if s_idx < len(sent_items) - 1:
+                prof = EMOTION_KOKORO_PROFILES.get(emo, EMOTION_KOKORO_PROFILES["storytelling"])
+                gap_sec = explicit_pause if has_explicit else float(prof.get("post_pause_sec", 0.22))
+                if gap_sec > 0.01:
+                    pcm_parts.append(np.zeros(int(round(sample_rate * gap_sec)), dtype=np.float32))
+
+        if not pcm_parts:
+            raise ProcessingError(f"Edge Neural TTS returned empty audio for '{voice}'.")
+        merged = np.concatenate(pcm_parts) if len(pcm_parts) > 1 else pcm_parts[0]
+        pcm16 = (np.clip(merged, -0.98, 0.98) * 32767.0).astype(np.int16)
+        with wave.open(str(out_wav), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(pcm16.tobytes())
+        return voice, sample_rate
 
 
 KOKORO_VOICE_CATALOG: List[Tuple[str, str, str, str]] = [
@@ -768,11 +831,37 @@ EMOTION_KOKORO_PROFILES: Dict[str, Dict[str, object]] = {
     },
 }
 
-_SAD_CUES = re.compile(r"\b(lost|alone|tears|goodbye|sacrifice|sorry|heartbreak|crying|died|pain|grief|miss you|never again)\b", re.IGNORECASE)
-_HYPE_CUES = re.compile(r"\b(insane|unbelievable|incredible|crazy|exploded|boom|epic|legendary|wild|no way|watch this|monster)\b", re.IGNORECASE)
-_SUSPENSE_CUES = re.compile(r"\b(wait|shadow|shadows|secret|hidden|behind|whisper|silence|suddenly|before you know|what happens next|mystery)\b", re.IGNORECASE)
-_DRAMATIC_CUES = re.compile(r"\b(blade|clash|strike|final|battle|fight|power|flame|vengeance|betray|destroy|destiny|shocking|truth)\b", re.IGNORECASE)
-_HUMOR_CUES = re.compile(r"\b(funny|hilarious|ridiculous|laugh|joke|awkward|oops|meme|goofy|absurd)\b", re.IGNORECASE)
+# ZE-28.6: Unicode-safe multilingual emotion cues (English + Devanagari Hindi + Romanized Hinglish)
+_SAD_CUES = re.compile(
+    r"(?<!\w)(lost|alone|tears|goodbye|sacrifice|sorry|heartbreak|crying|died|pain|grief|miss you|never again|"
+    r"dard|alvida|akela|akele|aansu|bichhad|dukh|rona|khoya|kho diya|yaad|toot|"
+    r"दुख|दर्द|अलविदा|बलिदान|अकेला|अकेले|आंसू|रो|रोया|माफ़|खोया|टूट|मौत)(?!\w)",
+    re.IGNORECASE,
+)
+_HYPE_CUES = re.compile(
+    r"(?<!\w)(insane|unbelievable|incredible|crazy|exploded|boom|epic|legendary|wild|no way|watch this|monster|"
+    r"kamaal|dhamaka|zabardast|bawal|khatarnak|gajab|gazab|tabahi|fire|op|"
+    r"धमाका|कमाल|जबरदस्त|खतरनाक|गजब|तबाही|बवाल|अविश्वसनीय)(?!\w)",
+    re.IGNORECASE,
+)
+_SUSPENSE_CUES = re.compile(
+    r"(?<!\w)(wait|shadow|shadows|secret|hidden|behind|whisper|silence|suddenly|before you know|what happens next|mystery|"
+    r"raaz|chhupa|achanak|ruko|suno|peeche|khamoshi|sannata|shaque|kya hoga|"
+    r"राज|राज़|रहस्य|अचानक|रुको|रुक|पीछे|खामोशी|चुप|साया|आगे क्या)(?!\w)",
+    re.IGNORECASE,
+)
+_DRAMATIC_CUES = re.compile(
+    r"(?<!\w)(blade|clash|strike|final|battle|fight|power|flame|vengeance|betray|destroy|destiny|shocking|truth|"
+    r"badla|dhokha|jung|ladai|talwar|takat|taqat|aag|sach|khatam|antim|"
+    r"बदला|धोखा|जंग|लड़ाई|तलवार|ताकत|शक्ति|आग|सच|अंतिम|युद्ध|प्रहार)(?!\w)",
+    re.IGNORECASE,
+)
+_HUMOR_CUES = re.compile(
+    r"(?<!\w)(funny|hilarious|ridiculous|laugh|joke|awkward|oops|meme|goofy|absurd|"
+    r"maza|mazak|hasi|hasna|pagal|bakwas|funny|haha|"
+    r"मजाक|मज़ाक|हंसी|हँसी|मजेदार|मज़ेदार|हाहा|कमेडी)(?!\w)",
+    re.IGNORECASE,
+)
 
 
 def detect_sentence_emotion(sentence: str, fallback_delivery: str = "storytelling") -> str:
@@ -840,8 +929,27 @@ def _resolve_kokoro_voice_embedding(
         return vec
 
     base_vec = np.asarray(kokoro.get_voice_style(base_voice), dtype=np.float32)
-    if not enable_blending or base_voice.startswith(("hf_", "hm_")):
+    if not enable_blending:
         return base_vec
+
+    # ZE-28.6: Enable Hindi emotion blending exclusively with same-gender Hindi peers (preserves hi-IN accent)
+    if base_voice.startswith(("hf_", "hm_")):
+        hindi_peer_map: Dict[str, List[Tuple[str, float]]] = {
+            "hf_alpha": [("hf_beta", 0.35 if emotion in ("dramatic", "sad", "emotional", "suspense") else 0.20)],
+            "hf_beta": [("hf_alpha", 0.38 if emotion in ("hype", "excited", "humorous") else 0.22)],
+            "hm_omega": [("hm_psi", 0.36 if emotion in ("dramatic", "sad", "emotional", "suspense") else 0.20)],
+            "hm_psi": [("hm_omega", 0.38 if emotion in ("hype", "excited", "humorous") else 0.22)],
+        }
+        hi_extras = [
+            (ev, ew) for ev, ew in hindi_peer_map.get(base_voice, []) if ev in valid_ids and ev != base_voice
+        ]
+        if not hi_extras:
+            return base_vec
+        w_tot = min(0.45, sum(w for _, w in hi_extras))
+        blended_hi = base_vec * (1.0 - w_tot)
+        for ev, ew in hi_extras:
+            blended_hi = blended_hi + np.asarray(kokoro.get_voice_style(ev), dtype=np.float32) * (ew * (w_tot / sum(w for _, w in hi_extras)))
+        return blended_hi.astype(np.float32)
 
     prof = EMOTION_KOKORO_PROFILES.get(emotion, EMOTION_KOKORO_PROFILES["storytelling"])
     blend_key = "male_blend" if gender == "male" else "female_blend"
@@ -1068,7 +1176,7 @@ class KokoroOnnxSlotProvider(BaseTtsProvider):
         # Expand each pause-delimited chunk into individual sentences so each gets its own emotion blend & pace
         sent_items: List[Tuple[str, float, bool]] = []  # (sentence, pause_after_sec, is_explicit_pause)
         for chunk_text, pause_sec in raw_chunks:
-            sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", chunk_text) if s.strip()]
+            sents = [s.strip() for s in re.split(r"(?<=[.!?।॥])\s+", chunk_text) if s.strip()]
             if not sents:
                 continue
             for si, sent in enumerate(sents):

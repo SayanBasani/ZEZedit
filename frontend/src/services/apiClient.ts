@@ -136,16 +136,68 @@ export class ApiClientError extends Error {
   }
 }
 
+export const DEFAULT_UPLOAD_TIMEOUT_MS = 300_000; // 5 min baseline for uploads
+const MIN_UPLOAD_TIMEOUT_MS = 120_000; // 2 min floor
+const MAX_UPLOAD_TIMEOUT_MS = 1_800_000; // 30 min ceiling for huge 4K/MKV sources
+
+/**
+ * Compute a bounded upload timeout proportional to payload size (assuming >= 128 KB/s floor).
+ */
+export function computeUploadTimeoutMs(totalBytes: number, overrideMs?: number): number {
+  if (typeof overrideMs === 'number' && Number.isFinite(overrideMs) && overrideMs > 0) {
+    return overrideMs;
+  }
+  if (!totalBytes || totalBytes <= 0) return DEFAULT_UPLOAD_TIMEOUT_MS;
+  const scaled = Math.ceil(totalBytes / (128 * 1024)) * 1000;
+  return Math.min(MAX_UPLOAD_TIMEOUT_MS, Math.max(MIN_UPLOAD_TIMEOUT_MS, scaled));
+}
+
+async function fetchWithUploadTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError' && timedOut) {
+      throw new ApiClientError(`Upload timed out after ${Math.round(timeoutMs / 1000)}s`, 'TIMEOUT');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 async function request<T>(endpoint: string, options?: RequestInit, timeoutMs = 10000): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
 
   try {
     const response = await fetch(`${API_BASE}${endpoint}`, {
       ...options,
       headers: {
         Accept: 'application/json',
-        'Content-Type': 'application/json',
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
         ...(options?.headers || {}),
       },
       signal: controller.signal,
@@ -387,12 +439,17 @@ export async function uploadMediaFile(
     : `${API_BASE}/projects/${projectId}/media/upload?${queryParams.toString()}`;
 
   // Fallback to fetch if XMLHttpRequest is unavailable in test environment
+  const uploadTimeoutMs = computeUploadTimeoutMs(file.size, (options as { timeoutMs?: number } | undefined)?.timeoutMs);
   if (typeof XMLHttpRequest === 'undefined') {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      body: formData,
-      signal: options?.signal,
-    });
+    const res = await fetchWithUploadTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        body: formData,
+      },
+      uploadTimeoutMs,
+      options?.signal
+    );
     if (!res.ok) {
       let msg = `Upload failed with status ${res.status}`;
       let code = `HTTP_${res.status}`;
@@ -579,6 +636,7 @@ export async function uploadMediaFile(
     };
 
     xhr.open('POST', endpoint);
+    xhr.timeout = uploadTimeoutMs;
     if (attemptId) {
       try { xhr.setRequestHeader('X-Upload-Attempt-Id', attemptId); } catch {}
     }
@@ -640,12 +698,17 @@ export async function uploadMediaBatch(
     : `${API_BASE}/projects/${projectId}/media/batch-upload?${queryParams.toString()}`;
 
   // Fallback to fetch if XMLHttpRequest is unavailable
+  const batchTimeoutMs = computeUploadTimeoutMs(totalBytes, (options as { timeoutMs?: number } | undefined)?.timeoutMs);
   if (typeof XMLHttpRequest === 'undefined') {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      body: formData,
-      signal: options?.signal,
-    });
+    const res = await fetchWithUploadTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        body: formData,
+      },
+      batchTimeoutMs,
+      options?.signal
+    );
     if (!res.ok) {
       let msg = `Batch upload failed with status ${res.status}`;
       try {
@@ -800,6 +863,7 @@ export async function uploadMediaBatch(
     };
 
     xhr.open('POST', endpoint);
+    xhr.timeout = batchTimeoutMs;
     if (attemptId) {
       try { xhr.setRequestHeader('X-Upload-Attempt-Id', attemptId); } catch {}
     }
@@ -885,12 +949,17 @@ export async function relinkMediaWithUpload(
     ? `${API_BASE}/media/${assetId}/relink/upload`
     : `${API_BASE}/projects/${projectId}/media/${assetId}/relink/upload`;
 
+  const relinkTimeoutMs = computeUploadTimeoutMs(file.size, (options as { timeoutMs?: number } | undefined)?.timeoutMs);
   if (typeof XMLHttpRequest === 'undefined') {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      body: formData,
-      signal: options?.signal,
-    });
+    const res = await fetchWithUploadTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        body: formData,
+      },
+      relinkTimeoutMs,
+      options?.signal
+    );
     if (!res.ok) {
       let msg = `Relink upload failed with status ${res.status}`;
       try {
@@ -906,6 +975,7 @@ export async function relinkMediaWithUpload(
   return new Promise<MediaRelinkResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', endpoint);
+    xhr.timeout = relinkTimeoutMs;
     xhr.responseType = 'json';
 
     if (options?.signal) {
@@ -941,6 +1011,7 @@ export async function relinkMediaWithUpload(
     };
 
     xhr.onerror = () => reject(new Error('Network error during relink upload'));
+    xhr.ontimeout = () => reject(new ApiClientError(`Relink upload timed out after ${Math.round(relinkTimeoutMs / 1000)}s`, 'TIMEOUT'));
     xhr.onabort = () => reject(new Error('Relink upload cancelled'));
     xhr.send(formData);
   });
@@ -1072,6 +1143,18 @@ export function fetchJob(jobId: string): Promise<JobItem> {
 
 export function cancelJob(jobId: string): Promise<JobItem> {
   return request<JobItem>(`/jobs/${jobId}/cancel`, { method: 'POST' });
+}
+
+export function pauseJob(jobId: string): Promise<JobItem> {
+  return request<JobItem>(`/jobs/${jobId}/pause`, { method: 'POST' });
+}
+
+export function resumeJob(jobId: string): Promise<JobItem> {
+  return request<JobItem>(`/jobs/${jobId}/resume`, { method: 'POST' });
+}
+
+export function restartJob(jobId: string): Promise<JobItem> {
+  return request<JobItem>(`/jobs/${jobId}/restart`, { method: 'POST' });
 }
 
 export function retryJob(jobId: string, newAttempt = false): Promise<JobItem> {
@@ -2035,7 +2118,7 @@ export function fetchProjectExports(
   if (opts.status) params.set('status', opts.status);
   if (opts.aspectRatio) params.set('aspect_ratio', opts.aspectRatio);
   if (opts.sortBy) params.set('sort_by', opts.sortBy);
-  if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+  params.set('limit', String(opts.limit !== undefined ? opts.limit : 200));
   if (opts.offset !== undefined) params.set('offset', String(opts.offset));
 
   const qs = params.toString() ? `?${params.toString()}` : '';
@@ -4028,6 +4111,65 @@ export function updateResourceProfile(payload: {
   });
 }
 
+// --- Phase 29 (ZE-29.2): Dependency & External Tool Manager ---
+
+export type ManagedToolCategory = 'python_package' | 'external_cli' | 'model_weight';
+export type ManagedToolAction = 'install' | 'upgrade' | 'reinstall' | 'delete';
+
+export interface ManagedToolItem {
+  id: string;
+  name: string;
+  category: ManagedToolCategory;
+  description: string;
+  installed: boolean;
+  status: 'installed' | 'missing' | 'optional_missing' | 'protected';
+  version?: string | null;
+  path?: string | null;
+  size_bytes: number;
+  required: boolean;
+  protected_from_delete: boolean;
+  allowed_actions: ManagedToolAction[];
+}
+
+export interface ToolJobStatusResponse {
+  job_id: string;
+  tool_id: string;
+  action: ManagedToolAction;
+  status: string;
+  progress_pct: number;
+  stage_label: string;
+  downloaded_mb: number;
+  total_mb: number;
+  speed_mbps: number;
+  eta_seconds?: number | null;
+  error_message?: string | null;
+  logs: string[];
+}
+
+export function fetchManagedTools(): Promise<ManagedToolItem[]> {
+  return request<ManagedToolItem[]>('/setup/tools');
+}
+
+export function triggerManagedToolAction(
+  toolId: string,
+  action: ManagedToolAction
+): Promise<ToolJobStatusResponse> {
+  return request<ToolJobStatusResponse>(`/setup/tools/${encodeURIComponent(toolId)}/action`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  });
+}
+
+export function fetchManagedToolJob(jobId: string): Promise<ToolJobStatusResponse> {
+  return request<ToolJobStatusResponse>(`/setup/tools/jobs/${encodeURIComponent(jobId)}`);
+}
+
+export function cancelManagedToolJob(jobId: string): Promise<ToolJobStatusResponse> {
+  return request<ToolJobStatusResponse>(`/setup/tools/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+  });
+}
+
 // --- Phase 16: Independent Per-Field Metadata Generation ---
 
 export function generateIndependentMetadataFields(payload: {
@@ -4162,6 +4304,21 @@ export function overrideMediaEntity(
   );
 }
 
+export function matchTargetFaceInMedia(
+  mediaAssetId: string,
+  file: File
+): Promise<import('../types/creativeStudio').TargetFaceMatchResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  return request<import('../types/creativeStudio').TargetFaceMatchResponse>(
+    `/styles/media/${mediaAssetId}/match-face`,
+    {
+      method: 'POST',
+      body: form,
+    }
+  );
+}
+
 export function previewCustomPrompt(payload: {
   prompt_text: string;
   project_id?: string;
@@ -4278,10 +4435,14 @@ export async function uploadStyleSticker(
   form.append('project_id', projectId);
   if (label) form.append('label', label);
   form.append('file', file);
-  const res = await fetch(`${API_BASE}/styles/stickers/upload`, {
-    method: 'POST',
-    body: form,
-  });
+  const res = await fetchWithUploadTimeout(
+    `${API_BASE}/styles/stickers/upload`,
+    {
+      method: 'POST',
+      body: form,
+    },
+    computeUploadTimeoutMs(file.size)
+  );
   if (!res.ok) {
     throw new ApiClientError(`Sticker upload failed (${res.status})`, `HTTP_${res.status}`);
   }
@@ -4297,10 +4458,14 @@ export async function cloneReferenceStyle(
   if (options.projectId) form.append('project_id', options.projectId);
   if (options.presetName) form.append('preset_name', options.presetName);
   form.append('save_preset', options.savePreset ? 'true' : 'false');
-  const res = await fetch(`${API_BASE}/styles/clone-reference`, {
-    method: 'POST',
-    body: form,
-  });
+  const res = await fetchWithUploadTimeout(
+    `${API_BASE}/styles/clone-reference`,
+    {
+      method: 'POST',
+      body: form,
+    },
+    computeUploadTimeoutMs(file.size)
+  );
   if (!res.ok) {
     throw new ApiClientError(`Reference analysis failed (${res.status})`, `HTTP_${res.status}`);
   }
@@ -4329,10 +4494,14 @@ export async function uploadProjectMusic(
   if (extras?.moodTags) form.append('mood_tags', extras.moodTags);
   if (extras?.userNotes) form.append('user_notes', extras.userNotes);
   if (extras?.isGlobal !== undefined) form.append('is_global', extras.isGlobal ? 'true' : 'false');
-  const res = await fetch(`${API_BASE}/projects/${projectId}/music/upload`, {
-    method: 'POST',
-    body: form,
-  });
+  const res = await fetchWithUploadTimeout(
+    `${API_BASE}/projects/${projectId}/music/upload`,
+    {
+      method: 'POST',
+      body: form,
+    },
+    computeUploadTimeoutMs(file.size)
+  );
   if (!res.ok) {
     throw new ApiClientError(`Music upload failed (${res.status})`, `HTTP_${res.status}`);
   }
@@ -4604,10 +4773,14 @@ export async function uploadPresenterReferenceImage(
   const form = new FormData();
   form.append('file', file);
   form.append('consent_confirmed', consentConfirmed ? 'true' : 'false');
-  const res = await fetch(`${API_BASE}/voice-studio/presenters/${profileId}/reference-image`, {
-    method: 'POST',
-    body: form,
-  });
+  const res = await fetchWithUploadTimeout(
+    `${API_BASE}/voice-studio/presenters/${profileId}/reference-image`,
+    {
+      method: 'POST',
+      body: form,
+    },
+    computeUploadTimeoutMs(file.size)
+  );
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new ApiClientError(errText || `Reference photo upload failed (${res.status})`, `HTTP_${res.status}`);
@@ -4643,10 +4816,14 @@ export async function analyzeReferenceVoice(payload: {
   if (payload.name) form.append('name', payload.name);
   form.append('owner_authorized', payload.ownerAuthorized ? 'true' : 'false');
   form.append('authorization_note', payload.authorizationNote);
-  const res = await fetch(`${API_BASE}/voice-studio/profiles/analyze-reference`, {
-    method: 'POST',
-    body: form,
-  });
+  const res = await fetchWithUploadTimeout(
+    `${API_BASE}/voice-studio/profiles/analyze-reference`,
+    {
+      method: 'POST',
+      body: form,
+    },
+    computeUploadTimeoutMs(payload.file.size)
+  );
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new ApiClientError(errText || `Reference voice analysis failed (${res.status})`, `HTTP_${res.status}`);
@@ -4666,6 +4843,117 @@ export function autoMatchTtsVoice(payload: {
       body: JSON.stringify(payload),
     }
   );
+}
+
+// ==================== SYSTEM OBSERVABILITY LOGS (ZE-29.8) ====================
+
+export interface LogRetentionConfig {
+  max_total_mb: number;
+  max_age_days: number;
+}
+
+export interface SystemLogRecord {
+  ts: string;
+  level: string;
+  module: string;
+  message: string;
+  job_id?: string;
+  plan_id?: string;
+  media_asset_id?: string;
+  stage?: string;
+  duration_ms?: number;
+  anomaly?: string;
+  exc_type?: string;
+  exc_text?: string;
+}
+
+export interface SystemLogsResponse {
+  items: SystemLogRecord[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  total_bytes: number;
+  archive_count: number;
+  retention: LogRetentionConfig;
+}
+
+export interface LogStatsResponse {
+  log_dir: string;
+  total_bytes: number;
+  archive_count: number;
+  file_count: number;
+  files: Array<{
+    name: string;
+    size_bytes: number;
+    is_archive: boolean;
+    modified_at: string;
+  }>;
+  retention: LogRetentionConfig;
+}
+
+export function fetchSystemLogs(params?: {
+  level?: string;
+  job_id?: string;
+  module?: string;
+  search?: string;
+  anomalies_only?: boolean;
+  include_archives?: boolean;
+  page?: number;
+  page_size?: number;
+}): Promise<SystemLogsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.level && params.level !== 'ALL') qs.set('level', params.level);
+  if (params?.job_id) qs.set('job_id', params.job_id);
+  if (params?.module) qs.set('module', params.module);
+  if (params?.search) qs.set('search', params.search);
+  if (params?.anomalies_only) qs.set('anomalies_only', 'true');
+  if (params?.include_archives) qs.set('include_archives', 'true');
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.page_size) qs.set('page_size', String(params.page_size));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return request<SystemLogsResponse>(`/logs${suffix}`);
+}
+
+export function fetchLogStats(): Promise<LogStatsResponse> {
+  return request<LogStatsResponse>('/logs/stats');
+}
+
+export function updateLogRetention(payload: {
+  max_total_mb?: number;
+  max_age_days?: number;
+}): Promise<{ retention: LogRetentionConfig; pruned_files: number; reclaimed_bytes: number }> {
+  return request('/logs/retention', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function clearSystemLogs(confirm = true): Promise<{ cleared_files: number; reclaimed_bytes: number }> {
+  return request('/logs/clear', {
+    method: 'POST',
+    body: JSON.stringify({ confirm }),
+  });
+}
+
+export async function downloadDiagnosticBundle(): Promise<string> {
+  const res = await fetch(`${API_BASE}/logs/export-bundle`);
+  if (!res.ok) {
+    throw new ApiClientError(`Failed to export diagnostics (${res.status})`, `HTTP_${res.status}`);
+  }
+  const cd = res.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename="([^"]+)"/);
+  const filename = match ? match[1] : `zezedit-diagnostics-${Date.now()}.zip`;
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return filename;
 }
 
 

@@ -378,17 +378,17 @@ class ExportSongSwapService:
                     music_in_idx = 2
                     fgraph_parts = [
                         f"[1:a:0]apad=whole_dur={dur:.3f},atrim=duration={dur:.3f},asetpts=PTS-STARTPTS,volume={req.base_audio_volume:.3f},aresample=48000,aformat=channel_layouts=stereo[a_base]",
-                        f"[{music_in_idx}:a:0]{loop_prefix}{fade_str},volume={req.music_volume:.3f},aresample=48000,aformat=channel_layouts=stereo[a_mus]",
+                        f"[{music_in_idx}:a:0]{loop_prefix}{fade_str},aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11,volume={req.music_volume:.3f}[a_mus]",
                     ]
                     if req.ducking_enabled:
                         fgraph_parts.extend([
                             "[a_base]asplit=2[a_b_main][a_b_sc]",
                             "[a_mus][a_b_sc]sidechaincompress=threshold=0.08:ratio=4:attack=50:release=300[a_m_duck]",
-                            "[a_m_duck][a_b_main]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a_out]",
+                            "[a_m_duck][a_b_main]amix=inputs=2:normalize=0,alimiter=limit=0.84:level=disabled[a_out]",
                         ])
                     else:
                         fgraph_parts.append(
-                            "[a_base][a_mus]amix=inputs=2:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a_out]"
+                            "[a_base][a_mus]amix=inputs=2:normalize=0,alimiter=limit=0.84:level=disabled[a_out]"
                         )
                     cmd = [
                         self.ffmpeg_path, "-y",

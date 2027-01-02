@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { ReframingWorkspace } from '../features/reframing/ReframingWorkspace';
+import { ReframingWorkspace } from '../legacy_archive/reframing/ReframingWorkspace';
 import * as apiClient from '../services/apiClient';
 import { MediaAssetItem } from '../types/projects';
 import { ReframingPlanItem, ReframingRevisionItem } from '../types/reframing';

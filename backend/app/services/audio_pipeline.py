@@ -50,9 +50,9 @@ class AudioPipeline:
             st = max(0.0, duration - d)
             filters.append(f"afade=t=out:st={st:.2f}:d={d:.2f}")
 
-        # 4. Loudness normalization (EBU R128)
+        # 4. Loudness normalization (EBU R128 broadcast / Shorts standard -14 LUFS)
         if self.config.normalize_loudness:
-            filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+            filters.append("loudnorm=I=-14:TP=-1.5:LRA=11")
 
         # 5. Resample to standard rate
         filters.append(f"aresample={self.config.sample_rate}")

@@ -105,6 +105,75 @@ def _detect_cuda_gpu() -> Tuple[bool, str]:
         return False, "Unable to probe CUDA GPU on this host."
 
 
+def _apply_photo_lip_rig(
+    img_bgr: np.ndarray,
+    face_box: Optional[Dict[str, int]],
+    energy: float,
+) -> np.ndarray:
+    """ZE-28.6: Subtle feathered-mask jaw/lower-lip articulation for cpu_photo_rig.
+
+    Keeps eyes, nose, hair, skin identity, and background 100% pixel-exact; animates only
+    a localized lower-lip/jaw warp proportional to speaking RMS energy.
+    """
+    e = max(0.0, min(1.0, float(energy)))
+    if not face_box or e <= 0.08:
+        return img_bgr
+
+    h_img, w_img = img_bgr.shape[:2]
+    fx = float(face_box.get("x", 0))
+    fy = float(face_box.get("y", 0))
+    fw = float(face_box.get("w", 0))
+    fh = float(face_box.get("h", 0))
+    if fw < 24 or fh < 24:
+        return img_bgr
+
+    # Mouth center heuristic anchored inside OpenCV face box (lower third)
+    mx = fx + fw * 0.50
+    my = fy + fh * 0.74
+    rx = max(8.0, fw * 0.24)
+    ry = max(6.0, fh * 0.14)
+
+    x0 = max(0, int(round(mx - rx * 1.4)))
+    x1 = min(w_img, int(round(mx + rx * 1.4)))
+    y0 = max(0, int(round(my - ry * 0.8)))
+    y1 = min(h_img, int(round(my + ry * 2.1)))
+    if (x1 - x0) < 12 or (y1 - y0) < 12:
+        return img_bgr
+
+    out = img_bgr.copy()
+    roi = out[y0:y1, x0:x1]
+    rh, rw = roi.shape[:2]
+    yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
+    abs_x = xx + x0
+    abs_y = yy + y0
+
+    # Feathered elliptic weight concentrated on lower lip & jaw below mouth line
+    dx = (abs_x - mx) / rx
+    dy = (abs_y - (my + ry * 0.45)) / (ry * 1.15)
+    mask = np.exp(-0.5 * (dx * dx + dy * dy))
+    mask = np.where(abs_y >= my - ry * 0.15, mask, 0.0).astype(np.float32)
+    # Softly fade outer ROI boundary to zero so no seam ever appears
+    fade_y = np.minimum(yy / max(1.0, rh * 0.18), (rh - 1 - yy) / max(1.0, rh * 0.18))
+    fade_x = np.minimum(xx / max(1.0, rw * 0.18), (rw - 1 - xx) / max(1.0, rw * 0.18))
+    border = np.clip(np.minimum(fade_x, fade_y), 0.0, 1.0)
+    mask *= border
+
+    jaw_drop_px = min(fh * 0.055, max(0.0, (e - 0.08) * fh * 0.058))
+    # Pull pixels slightly upward from mouth line so lower lip/chin smoothly travels downward
+    map_x = xx
+    map_y = np.clip(yy - mask * jaw_drop_px, 0.0, float(rh - 1))
+    warped = cv2.remap(roi, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    # Subtle dark inner-mouth gap shading along the parting line proportional to speaking energy
+    mouth_dy = (abs_y - (my + jaw_drop_px * 0.35)) / max(1.5, ry * (0.16 + 0.24 * e))
+    mouth_dx = (abs_x - mx) / max(4.0, rx * 0.72)
+    cavity = np.clip(1.0 - (mouth_dx * mouth_dx + mouth_dy * mouth_dy), 0.0, 1.0)
+    shade = (1.0 - 0.62 * e * cavity)[:, :, None].astype(np.float32)
+    warped_shaded = np.clip(warped.astype(np.float32) * shade, 0, 255).astype(np.uint8)
+    out[y0:y1, x0:x1] = warped_shaded
+    return out
+
+
 def _frame_exact_photo(
     img_bgr: np.ndarray,
     face_box: Optional[Dict[str, int]],
@@ -113,13 +182,16 @@ def _frame_exact_photo(
     accent_bgr: Tuple[int, int, int],
     ring_energy: float = 0.25,
     scale_factor: float = 1.0,
+    animate_lips: bool = False,
 ) -> np.ndarray:
     """Place the user's exact unmodified photo inside a studio portrait card.
 
-    Uses aspect-preserving crop centered on the OpenCV face anchor — never alters
-    or regenerates facial features.
+    Uses aspect-preserving crop centered on the OpenCV face anchor — preserves upper face,
+    eyes, hair, and background pixels exactly; when ``animate_lips=True``, adds subtle
+    localized jaw/mouth lip-rig motion synced to speech RMS energy.
     """
-    src_h, src_w = img_bgr.shape[:2]
+    src_img = _apply_photo_lip_rig(img_bgr, face_box, ring_energy) if animate_lips else img_bgr
+    src_h, src_w = src_img.shape[:2]
     target_aspect = float(target_w) / float(max(1, target_h))
 
     if face_box:
@@ -142,7 +214,7 @@ def _frame_exact_photo(
     x1 = int(min(src_w, x0 + max(1, round(crop_w))))
     y1 = int(min(src_h, y0 + max(1, round(crop_h))))
 
-    cropped = img_bgr[y0:y1, x0:x1]
+    cropped = src_img[y0:y1, x0:x1]
     resized = cv2.resize(cropped, (target_w, target_h), interpolation=cv2.INTER_AREA)
 
     # Studio circular vignette frame / audio-reactive outer border only (face untouched)
@@ -454,6 +526,7 @@ class AvatarGeneratorService:
                     accent_bgr=accent_bgr,
                     ring_energy=energy,
                     scale_factor=breath,
+                    animate_lips=True,
                 )
                 writer.write(frame)
         finally:

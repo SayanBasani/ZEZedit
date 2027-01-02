@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import math
 import sqlite3
 import subprocess
 import threading
@@ -15,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.config import Settings, get_settings
 from app.core.errors import MediaFileMissingError, NotFoundError, ProcessingError, StorageQuotaExceededError, ValidationError
+from app.core.logging import log_context, record_anomaly
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
 from app.models.export import STANDARD_EXPORT_PRESETS, ExportPreset
@@ -29,10 +31,23 @@ from app.models.timeline import (
 )
 from app.services.hardware_acceleration import (
     ResolvedEncoder,
+    build_color_metadata_args,
+    build_hdr_to_bt709_filter,
+    detect_filter_complex_script_flag,
+    extract_video_color_meta,
     get_hardware_acceleration_service,
+    master_audio_two_pass_lufs,
+    render_worker_slot,
     sanitize_diagnostic_message,
 )
-from app.services.jobs import JobOrchestrator
+from app.services.jobs import (
+    JobOrchestrator,
+    register_active_subprocess,
+    register_live_worker,
+    unregister_active_subprocess,
+    unregister_live_worker,
+    wait_if_paused,
+)
 from app.services.output_validator import OutputValidator
 from app.services.timeline_service import TimelineService
 
@@ -60,12 +75,12 @@ def _build_atempo_filter(speed: float) -> str:
 
 
 def _build_piecewise_speed_expr(segs: List[SpeedSegment]) -> str:
-    """Generate recursive FFmpeg if expression mapping source PTS to continuous output PTS."""
+    """Generate recursive FFmpeg if expression mapping clip-relative source seconds (T-STARTT) to output seconds."""
     if not segs:
-        return "T"
+        return "(T-STARTT)"
     if len(segs) == 1:
         v = max(0.1, min(10.0, segs[0].speed))
-        return f"T/{v:.4f}"
+        return f"(T-STARTT)/{v:.4f}"
 
     sorted_segs = sorted(segs, key=lambda s: s.start_offset)
     curr_out = 0.0
@@ -73,16 +88,105 @@ def _build_piecewise_speed_expr(segs: List[SpeedSegment]) -> str:
     for i, s in enumerate(sorted_segs):
         s_len = max(0.01, s.end_offset - s.start_offset)
         v = max(0.1, min(10.0, s.speed))
+        t_rel = f"((T-STARTT)-{s.start_offset:.3f})"
         if i == len(sorted_segs) - 1:
-            term = f"{curr_out:.3f}+(T-{s.start_offset:.3f})/{v:.4f}"
+            term = f"{curr_out:.3f}+{t_rel}/{v:.4f}"
             for _ in range(len(sorted_segs) - 1):
                 term += ")"
             expr_terms.append(term)
         else:
             next_out = curr_out + s_len / v
-            expr_terms.append(f"if(lt(T,{s.end_offset:.3f}),{curr_out:.3f}+(T-{s.start_offset:.3f})/{v:.4f},")
+            expr_terms.append(f"if(lt((T-STARTT),{s.end_offset:.3f}),{curr_out:.3f}+{t_rel}/{v:.4f},")
             curr_out = next_out
     return "".join(expr_terms)
+
+
+def _compile_piecewise_audio_speed(
+    in_label: str,
+    out_label: str,
+    source_in: float,
+    src_dur: float,
+    segs: List[SpeedSegment],
+    max_out_dur: float,
+    tag_prefix: str,
+    post_filters: str = "",
+    *,
+    smooth_crossfade: bool = False,
+    soften_slowmo_lowpass: bool = False,
+    crossfade_sec: float = 0.020,
+) -> List[str]:
+    """Compile matching piecewise atempo filtergraph segments synchronized to video speed_segments.
+
+    ZE-29.4: When ``smooth_crossfade=True``, overlaps adjacent segments using triangular
+    ``acrossfade`` (padded slightly in source time so duration stays exact) to eliminate clicks,
+    and when ``soften_slowmo_lowpass=True``, gently filters shrill ``atempo`` ringing on slow-mo
+    segments (``speed < 0.72``).
+    """
+    sorted_segs = sorted(segs, key=lambda s: s.start_offset)
+    valid_segs = [
+        (max(0.0, float(s.start_offset)), min(src_dur, float(s.end_offset)), max(0.1, min(10.0, float(s.speed))))
+        for s in sorted_segs
+        if min(src_dur, float(s.end_offset)) - max(0.0, float(s.start_offset)) >= 0.02
+    ]
+    if not valid_segs:
+        return [
+            f"{in_label}atrim=start={source_in:.3f}:duration={src_dur:.3f},"
+            f"asetpts=PTS-STARTPTS,atrim=duration={max_out_dur:.3f},asetpts=PTS-STARTPTS"
+            f"{post_filters}{out_label}"
+        ]
+    if len(valid_segs) == 1:
+        st, et, spd = valid_segs[0]
+        at_f = _build_atempo_filter(spd)
+        at_str = ("," + at_f) if at_f else ""
+        lp_str = ",lowpass=f=4600" if (soften_slowmo_lowpass and spd < 0.72) else ""
+        return [
+            f"{in_label}atrim=start={source_in + st:.3f}:duration={max(0.02, et - st):.3f},"
+            f"asetpts=PTS-STARTPTS{at_str}{lp_str},aresample=48000,aformat=channel_layouts=stereo,"
+            f"atrim=duration={max_out_dur:.3f},asetpts=PTS-STARTPTS{post_filters}{out_label}"
+        ]
+
+    k = len(valid_segs)
+    split_labels = [f"[{tag_prefix}_sp{i}]" for i in range(k)]
+    seg_out_labels = [f"[{tag_prefix}_sq{i}]" for i in range(k)]
+    chains: List[str] = [
+        f"{in_label}atrim=start={source_in:.3f}:duration={src_dur:.3f},"
+        f"asetpts=PTS-STARTPTS,asplit={k}{''.join(split_labels)}"
+    ]
+    cf = max(0.008, min(0.035, float(crossfade_sec)))
+    seg_out_durs: List[float] = []
+    for i, (st, et, spd) in enumerate(valid_segs):
+        pad_tail = (cf * spd) if (smooth_crossfade and i < k - 1) else 0.0
+        et_padded = min(src_dur, et + pad_tail)
+        at_f = _build_atempo_filter(spd)
+        at_str = ("," + at_f) if at_f else ""
+        lp_str = ",lowpass=f=4600,acompressor=threshold=0.25:ratio=2.5:attack=10:release=120" if (soften_slowmo_lowpass and spd < 0.72) else ""
+        chains.append(
+            f"{split_labels[i]}atrim=start={st:.3f}:end={et_padded:.3f},asetpts=PTS-STARTPTS"
+            f"{at_str}{lp_str},aresample=48000,aformat=channel_layouts=stereo{seg_out_labels[i]}"
+        )
+        seg_out_durs.append(max(0.02, (et_padded - st) / max(0.1, spd)))
+
+    if not smooth_crossfade or min(seg_out_durs) <= cf * 1.5:
+        chains.append(
+            f"{''.join(seg_out_labels)}concat=n={k}:v=0:a=1,"
+            f"atrim=duration={max_out_dur:.3f},asetpts=PTS-STARTPTS{post_filters}{out_label}"
+        )
+        return chains
+
+    # Pairwise triangular acrossfade chaining for click-free velocity ramps
+    prev_lbl = seg_out_labels[0]
+    for i in range(1, k):
+        is_last = i == k - 1
+        out_xf = f"[{tag_prefix}_xf{i}]" if not is_last else f"[{tag_prefix}_xf_final]"
+        eff_cf = min(cf, seg_out_durs[i - 1] * 0.35, seg_out_durs[i] * 0.35)
+        chains.append(
+            f"{prev_lbl}{seg_out_labels[i]}acrossfade=d={eff_cf:.3f}:c1=tri:c2=tri{out_xf}"
+        )
+        prev_lbl = out_xf
+    chains.append(
+        f"{prev_lbl}afade=t=in:st=0:d=0.012,atrim=duration={max_out_dur:.3f},asetpts=PTS-STARTPTS{post_filters}{out_label}"
+    )
+    return chains
 
 
 def _build_keyframe_expr(kfs: List[TransformKeyframe], prop: str, base_expr: str = "(W-w)/2", t_var: str = "t") -> str:
@@ -170,6 +274,7 @@ class TimelineRenderer:
         project_id: str,
         timeline_id: str,
         request: TimelineRenderRequest,
+        parent_job_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Validate timeline and enqueue an asynchronous rendering job."""
         timeline = self.timeline_service.get_timeline(timeline_id)
@@ -194,7 +299,8 @@ class TimelineRenderer:
                         f"Media asset '{m_id}' is marked missing. Relink the physical file before exporting.",
                         details={"media_asset_id": m_id},
                     )
-                p = Path(row["storage_path"])
+                raw_p = row["storage_path"]
+                p = Path(raw_p) if Path(raw_p).is_absolute() else (self.layout.media / raw_p)
                 if not p.exists():
                     raise MediaFileMissingError(
                         f"Source media file for asset '{m_id}' not found on disk: {p}",
@@ -221,6 +327,7 @@ class TimelineRenderer:
             job_type="timeline_render",
             project_id=project_id,
             media_asset_id=primary_media_id,
+            parent_job_id=parent_job_id,
             input_config={
                 "timeline_id": timeline_id,
                 "preset_id": preset.preset_id,
@@ -256,12 +363,26 @@ class TimelineRenderer:
         request: TimelineRenderRequest,
     ) -> None:
         """Background thread executing filtergraph compilation and FFmpeg render."""
+        with log_context(job_id=job_id, stage="timeline_render"):
+            self._execute_timeline_render_inner(job_id, project_id, timeline_id, preset, request)
+
+    def _execute_timeline_render_inner(
+        self,
+        job_id: str,
+        project_id: str,
+        timeline_id: str,
+        preset: ExportPreset,
+        request: TimelineRenderRequest,
+    ) -> None:
         logger.info("Starting timeline render job %s for timeline %s", job_id, timeline_id)
         job_temp_dir = self.layout.temp / f"tl_render_{job_id}"
         job_temp_dir.mkdir(parents=True, exist_ok=True)
         temp_out = job_temp_dir / "timeline_scratch.mp4"
 
         try:
+            register_live_worker(job_id)
+            if wait_if_paused(job_id, self.db_path) != "running":
+                return
             self.jobs.transition_job_state(job_id, "running", progress_pct=5.0, stage="inspecting_timeline")
             timeline = self.timeline_service.get_timeline(timeline_id)
 
@@ -284,17 +405,18 @@ class TimelineRenderer:
                         if p.exists():
                             media_paths[m_id] = p
                             meta = json.loads(row["metadata_json"] or "{}")
+                            color_meta = extract_video_color_meta(meta)
                             media_info[m_id] = {
                                 "path": p,
                                 "width": int(row["width"] or 1920),
                                 "height": int(row["height"] or 1080),
                                 "audio_codec": row["audio_codec"],
-                                "pix_fmt": meta.get("pix_fmt", ""),
+                                **color_meta,
                             }
 
             # Resolve encoder selection via centralized service
             hw_svc = get_hardware_acceleration_service(self.db_path)
-            is_10bit = any("10" in str(info.get("pix_fmt", "")) or "p010" in str(info.get("pix_fmt", "")) for info in media_info.values())
+            is_10bit = any(bool(info.get("is_10bit")) or bool(info.get("is_hdr")) for info in media_info.values())
             target_codec = getattr(preset, "video_codec", "libx264")
             req_crf = request.crf or preset.crf
             requested_mode = getattr(request, "acceleration_mode", None)
@@ -306,7 +428,7 @@ class TimelineRenderer:
                 is_10bit=is_10bit,
             )
 
-            # Build multi-input FFmpeg command with retry & fallback
+            # Build multi-input FFmpeg command with retry & fallback (bounded global render worker slot)
             attempt_enc = resolved_enc
             max_attempts = 2 if resolved_enc.family != "cpu" else 1
             render_success = False
@@ -315,108 +437,191 @@ class TimelineRenderer:
             t_render_end = None
             cancelled_early = False
 
-            for attempt in range(max_attempts):
-                if attempt > 0:
-                    logger.warning("Hardware render failed with encoder '%s'. Initiating whole-export CPU fallback...", resolved_enc.encoder_name)
-                    self.jobs.transition_job_state(job_id, "running", progress_pct=25.0, stage="hardware_fallback_cpu")
-                    if temp_out.exists():
+            with render_worker_slot():
+                for attempt in range(max_attempts):
+                    if attempt > 0:
+                        logger.warning("Hardware render failed with encoder '%s'. Initiating whole-export CPU fallback...", resolved_enc.encoder_name)
+                        self.jobs.transition_job_state(job_id, "running", progress_pct=25.0, stage="hardware_fallback_cpu")
+                        if temp_out.exists():
+                            try:
+                                temp_out.unlink()
+                            except Exception:
+                                pass
+                        attempt_enc = hw_svc.resolve_cpu_fallback(
+                            resolved_enc,
+                            quality_crf=req_crf,
+                            fallback_reason=last_error,
+                        )
+
+                    self.jobs.transition_job_state(job_id, "running", progress_pct=15.0 if attempt == 0 else 28.0, stage="compiling_filtergraph")
+                    temp_stem = job_temp_dir / "base_no_music.m4a"
+                    if temp_stem.exists():
                         try:
-                            temp_out.unlink()
+                            temp_stem.unlink()
                         except Exception:
                             pass
-                    attempt_enc = hw_svc.resolve_cpu_fallback(
-                        resolved_enc,
-                        quality_crf=req_crf,
-                        fallback_reason=last_error,
+
+                    cmd, total_duration = self._compile_ffmpeg_command(
+                        timeline=timeline,
+                        media_paths=media_paths,
+                        media_info=media_info,
+                        preset=preset,
+                        output_path=temp_out,
+                        job_temp_dir=job_temp_dir,
+                        include_audio=request.include_audio,
+                        resolved_encoder=attempt_enc,
+                        base_stem_output_path=temp_stem,
                     )
 
-                self.jobs.transition_job_state(job_id, "running", progress_pct=15.0 if attempt == 0 else 28.0, stage="compiling_filtergraph")
-                temp_stem = job_temp_dir / "base_no_music.m4a"
-                if temp_stem.exists():
+                    self.jobs.transition_job_state(job_id, "running", progress_pct=30.0, stage="rendering_timeline")
+                    logger.info("Executing timeline render (attempt %d, encoder %s): %s", attempt, attempt_enc.encoder_name, " ".join(cmd[:15]))
+
+                    t_render_start = time.perf_counter()
+                    proc = subprocess.Popen(
+                        cmd,
+                        cwd=str(job_temp_dir),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        bufsize=1,
+                    )
+
+                    with _TL_LOCK:
+                        _ACTIVE_TIMELINE_RENDERS[job_id] = proc
+                    register_active_subprocess(job_id, proc)
+
+                    err_lines: List[str] = []
+                    total_us = max(1.0, total_duration) * 1_000_000.0
+                    cancelled_early = False
+                    last_progress_push_mono = 0.0
+                    last_pushed_pct = 30.0
                     try:
-                        temp_stem.unlink()
-                    except Exception:
-                        pass
+                        for line in iter(proc.stdout.readline, ""):
+                            line_str = line.strip()
+                            err_lines.append(line_str)
+                            if len(err_lines) > 50:
+                                err_lines.pop(0)
 
-                cmd, total_duration = self._compile_ffmpeg_command(
-                    timeline=timeline,
-                    media_paths=media_paths,
-                    media_info=media_info,
-                    preset=preset,
-                    output_path=temp_out,
-                    job_temp_dir=job_temp_dir,
-                    include_audio=request.include_audio,
-                    resolved_encoder=attempt_enc,
-                    base_stem_output_path=temp_stem,
-                )
+                            # Periodic cancellation check
+                            if "out_time_us=" in line_str or len(err_lines) % 15 == 0:
+                                try:
+                                    job_cur = self.jobs.get_job(job_id)
+                                    if job_cur and job_cur.status in ("cancelling", "cancelled"):
+                                        cancelled_early = True
+                                        proc.kill()
+                                        break
+                                except Exception as exc:
+                                    logger.debug("Cancellation poll check failed for %s: %s", job_id, exc)
 
-                self.jobs.transition_job_state(job_id, "running", progress_pct=30.0, stage="rendering_timeline")
-                logger.info("Executing timeline render (attempt %d, encoder %s): %s", attempt, attempt_enc.encoder_name, " ".join(cmd[:15]))
+                            now_mono_hb = time.monotonic()
+                            if "out_time_us=" in line_str:
+                                try:
+                                    us_val = float(line_str.split("out_time_us=")[1])
+                                    pct = round(min(92.0, max(30.0, 30.0 + (us_val / total_us) * 62.0)), 1)
+                                    if (now_mono_hb - last_progress_push_mono) >= 2.0 or (pct - last_pushed_pct) >= 2.0:
+                                        cur_j = self.jobs.get_job(job_id)
+                                        if cur_j and cur_j.status in ("failed", "cancelled", "cancelling"):
+                                            cancelled_early = True
+                                            proc.kill()
+                                            break
+                                        self.jobs.transition_job_state(
+                                            job_id,
+                                            "running",
+                                            progress_pct=pct,
+                                            stage="rendering_timeline",
+                                        )
+                                        last_progress_push_mono = now_mono_hb
+                                        last_pushed_pct = pct
+                                except Exception as exc:
+                                    logger.warning("Failed to update render heartbeat for %s: %s", job_id, exc)
+                                    record_anomaly(
+                                        "render_heartbeat_error",
+                                        f"Failed to update render heartbeat for {job_id}: {exc}",
+                                        job_id=job_id,
+                                        stage="rendering_timeline",
+                                    )
+                            elif (now_mono_hb - last_progress_push_mono) >= 10.0 and proc.poll() is None:
+                                # Keepalive heartbeat during heavy CPU filtergraph initialization/interpolation
+                                try:
+                                    cur_j = self.jobs.get_job(job_id)
+                                    if cur_j and cur_j.status in ("failed", "cancelled", "cancelling"):
+                                        cancelled_early = True
+                                        proc.kill()
+                                        break
+                                    self.jobs.transition_job_state(
+                                        job_id,
+                                        "running",
+                                        progress_pct=last_pushed_pct,
+                                        stage="rendering_timeline",
+                                    )
+                                    last_progress_push_mono = now_mono_hb
+                                except Exception as exc:
+                                    logger.debug("Keepalive heartbeat skipped for %s: %s", job_id, exc)
 
-                t_render_start = time.perf_counter()
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(job_temp_dir),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                )
+                        proc.wait()
+                        t_render_end = time.perf_counter()
+                    finally:
+                        unregister_active_subprocess(job_id, proc)
+                        with _TL_LOCK:
+                            _ACTIVE_TIMELINE_RENDERS.pop(job_id, None)
 
-                with _TL_LOCK:
-                    _ACTIVE_TIMELINE_RENDERS[job_id] = proc
+                    if cancelled_early:
+                        if temp_out.exists():
+                            try:
+                                temp_out.unlink()
+                            except Exception:
+                                pass
+                        return {"status": "cancelled"}
 
-                err_lines: List[str] = []
-                total_us = max(1.0, total_duration) * 1_000_000.0
-                cancelled_early = False
-                for line in iter(proc.stdout.readline, ""):
-                    line_str = line.strip()
-                    err_lines.append(line_str)
-                    if len(err_lines) > 50:
-                        err_lines.pop(0)
-
-                    # Periodic cancellation check
-                    if "out_time_us=" in line_str or len(err_lines) % 15 == 0:
-                        try:
-                            job_cur = self.jobs.get_job(job_id)
-                            if job_cur and job_cur.status in ("cancelling", "cancelled"):
-                                cancelled_early = True
-                                proc.kill()
-                                break
-                        except Exception:
-                            pass
-
-                    if "out_time_us=" in line_str:
-                        try:
-                            us_val = float(line_str.split("out_time_us=")[1])
-                            pct = min(92.0, max(30.0, 30.0 + (us_val / total_us) * 62.0))
-                            self.jobs.update_job_progress(job_id, round(pct, 1), stage="rendering_timeline")
-                        except Exception:
-                            pass
-
-                proc.wait()
-                t_render_end = time.perf_counter()
-
-                with _TL_LOCK:
-                    _ACTIVE_TIMELINE_RENDERS.pop(job_id, None)
-
-                if cancelled_early:
-                    if temp_out.exists():
-                        try:
-                            temp_out.unlink()
-                        except Exception:
-                            pass
-                    return {"status": "cancelled"}
-
-                if proc.returncode == 0 and temp_out.exists() and temp_out.stat().st_size >= 100:
-                    render_success = True
-                    break
-                else:
-                    tail = "\n".join(err_lines[-15:])
-                    sanitized_tail = sanitize_diagnostic_message(tail)
-                    last_error = f"FFmpeg timeline render exited with code {proc.returncode}: {sanitized_tail}"
-                    if attempt_enc.family == "cpu":
+                    if proc.returncode == 0 and temp_out.exists() and temp_out.stat().st_size >= 100:
+                        render_success = True
                         break
+                    else:
+                        # Prefer actual FFmpeg error lines over input stream metadata dumps
+                        _err_tokens = (
+                            "matches no streams",
+                            "invalid argument",
+                            "error binding",
+                            "option not found",
+                            "unrecognized option",
+                            "no such file",
+                            "conversion failed",
+                            "error initializing",
+                            "error opening",
+                            "failed to",
+                            "error:",
+                        )
+                        focused_err = [ln for ln in err_lines[-30:] if any(tok in ln.lower() for tok in _err_tokens)]
+                        tail_lines = focused_err[-6:] if focused_err else err_lines[-10:]
+                        tail = "\n".join(tail_lines)
+                        sanitized_tail = sanitize_diagnostic_message(tail, max_len=360, keep_tail=True)
+                        last_error = f"FFmpeg timeline render exited with code {proc.returncode}: {sanitized_tail}"
+                        record_anomaly(
+                            "ffmpeg_render_error",
+                            last_error,
+                            level="ERROR",
+                            job_id=job_id,
+                            stage="rendering_timeline",
+                            duration_ms=(time.perf_counter() - t_render_start) * 1000.0,
+                        )
+                        if attempt_enc.family == "cpu":
+                            break
+
+            if render_success and request.include_audio:
+                # ZE-28.7: Lossless-video 2-pass linear -14 LUFS audio mastering pass
+                self.jobs.transition_job_state(job_id, "running", progress_pct=93.0, stage="mastering_audio_lufs")
+                lufs_info = master_audio_two_pass_lufs(
+                    temp_out,
+                    ffmpeg_bin=self.settings.ffmpeg_path or "ffmpeg",
+                    target_i=-14.0,
+                    target_tp=-1.5,
+                    target_lra=11.0,
+                    audio_codec=preset.audio_codec,
+                    audio_bitrate=preset.audio_bitrate,
+                    sample_rate=48000,
+                    channels=2,
+                )
+                logger.info("Timeline render %s 2-pass LUFS mastering: %s", job_id, lufs_info)
 
             if not render_success:
                 if temp_out.exists():
@@ -450,6 +655,37 @@ class TimelineRenderer:
             cfg = getattr(job_rec, "input_config", {}) or {}
             export_id = cfg.get("export_id") or f"exp_{uuid.uuid4().hex[:12]}"
             batch_id = cfg.get("batch_id")
+
+            # ZE-28.7: Strictly gate completion and publishing on OutputValidator.is_valid
+            if not val_result.is_valid:
+                err_summary = "; ".join(val_result.errors) or "Output validation failed"
+                logger.error("Timeline output validation FAILED for job %s (%s): %s", job_id, export_id, err_summary)
+                if temp_out.exists():
+                    try:
+                        temp_out.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                val_dict_fail = val_result.model_dump()
+                with sqlite_session(self.db_path) as conn_fail:
+                    conn_fail.execute(
+                        """
+                        UPDATE exports
+                        SET status = 'failed',
+                            validation_status = 'invalid',
+                            validation_details_json = ?,
+                            error_message = ?,
+                            completed_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            json.dumps(val_dict_fail),
+                            f"Timeline export validation failed: {err_summary}",
+                            datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                            export_id,
+                        ),
+                    )
+                    conn_fail.commit()
+                raise ProcessingError(f"Timeline export validation failed: {err_summary}")
 
             # Publish to storage/exports/{project_id}/
             export_dir = self.layout.exports / project_id
@@ -706,7 +942,7 @@ class TimelineRenderer:
             logger.error("Timeline render job %s failed: %s", job_id, exc)
             try:
                 cur_job = self.jobs.get_job(job_id)
-                if cur_job.status not in ("failed", "cancelled", "completed"):
+                if cur_job.status not in ("failed", "cancelled", "completed", "paused"):
                     self.jobs.transition_job_state(job_id, "failed", error_message=str(exc))
             except Exception as inner_exc:
                 logger.warning(
@@ -715,6 +951,7 @@ class TimelineRenderer:
                     inner_exc,
                 )
         finally:
+            unregister_live_worker(job_id)
             import shutil
             if job_temp_dir.exists():
                 shutil.rmtree(str(job_temp_dir), ignore_errors=True)
@@ -976,7 +1213,28 @@ class TimelineRenderer:
                 chain_start = first_clip.timeline_start
 
                 # Prepare each clip stream: trim, crop, scale, fps, format, FX
+                # Compute uniform chain pixel format so xfade never hits mixed 8-bit/10-bit inputs
+                enc_is_10bit = bool(resolved_encoder and ("10" in resolved_encoder.pixel_fmt or "p010" in resolved_encoder.pixel_fmt))
+                chain_has_10bit_or_hdr = any(
+                    bool(extract_video_color_meta(media_info.get(ce.source_media_id, {})).get("is_10bit"))
+                    or bool(extract_video_color_meta(media_info.get(ce.source_media_id, {})).get("is_hdr"))
+                    for _, ce in chain
+                )
+                chain_pix_fmt = (
+                    resolved_encoder.pixel_fmt
+                    if (enc_is_10bit and resolved_encoder)
+                    else ("yuv420p10le" if chain_has_10bit_or_hdr else "yuv420p")
+                )
                 prepared_clip_tags: List[str] = []
+                # ZE-30.2: Count slow-mo clips across the full timeline to choose CPU-safe interpolation
+                # Multi-cut montages (e.g. Twixtor 21 micro-cuts) use fast frame-blending instead of
+                # running 21 parallel full-HD mci optical-flow graphs that stall CPU past watchdog limits.
+                total_slowmo_clips = sum(
+                    1
+                    for _vc in video_clips
+                    if getattr(getattr(getattr(_vc, "video_props", None), "effects", None), "smooth_slowmo", False)
+                )
+                prefer_fast_blend_interp = total_slowmo_clips > 4
                 for _, clip_elem in chain:
                     in_idx = input_index_map[clip_elem.source_media_id]
                     c_dur = clip_elem.duration
@@ -998,6 +1256,8 @@ class TimelineRenderer:
 
                     layout_mode_ref = crop_ref if crop_ref in ("blur_stack", "white_banner", "meme_card") else None
                     box_spec: Optional[Tuple[int, int, int, int]] = None
+                    focus_spec: Optional[Tuple[float, float]] = None
+                    focus_path: Optional[List[Tuple[float, float, float]]] = None
                     if isinstance(crop_ref, str) and crop_ref.startswith("box:"):
                         try:
                             parts = [int(p) for p in crop_ref[4:].split(":")]
@@ -1005,6 +1265,29 @@ class TimelineRenderer:
                                 box_spec = (parts[0], parts[1], parts[2], parts[3])
                         except ValueError:
                             box_spec = None
+                    elif isinstance(crop_ref, str) and crop_ref.startswith("focus:"):
+                        try:
+                            raw_focus = crop_ref[6:]
+                            path_part = None
+                            if ":path=" in raw_focus:
+                                raw_focus, path_part = raw_focus.split(":path=", 1)
+                            fparts = [float(p) for p in raw_focus.split(":")]
+                            if len(fparts) == 2:
+                                focus_spec = (
+                                    max(0.0, min(1.0, fparts[0])),
+                                    max(0.0, min(1.0, fparts[1])),
+                                )
+                            if path_part:
+                                parsed_pts: List[Tuple[float, float, float]] = []
+                                for chunk in path_part.split("|"):
+                                    vals = [float(v) for v in chunk.split(",")]
+                                    if len(vals) == 3:
+                                        parsed_pts.append((max(0.0, vals[0]), max(0.0, min(1.0, vals[1])), max(0.0, min(1.0, vals[2]))))
+                                if len(parsed_pts) >= 2:
+                                    focus_path = sorted(parsed_pts, key=lambda p: p[0])
+                        except ValueError:
+                            focus_spec = None
+                            focus_path = None
 
                     target_box_w = box_spec[0] if box_spec else canvas_w
                     target_box_h = box_spec[1] if box_spec else canvas_h
@@ -1013,9 +1296,39 @@ class TimelineRenderer:
                     if layout_mode_ref is not None or abs(src_ratio - tgt_ratio) < 0.01:
                         crop_str = ""
                     elif src_ratio > tgt_ratio:
-                        crop_str = f"crop=min(iw\\,max(2\\,trunc(ih*{tgt_ratio:.6f}/2)*2)):ih:(iw-ow)/2:0,"
+                        if focus_path:
+                            fx_expr = f"{focus_path[-1][1]:.4f}"
+                            for pi in range(len(focus_path) - 2, -1, -1):
+                                t0_p, x0_p, _ = focus_path[pi]
+                                t1_p, x1_p, _ = focus_path[pi + 1]
+                                dt_p = max(0.01, t1_p - t0_p)
+                                seg_e = f"({x0_p:.4f}+({x1_p - x0_p:.4f})*(t-{t0_p:.2f})/{dt_p:.2f})"
+                                fx_expr = f"if(lt(t\\,{t1_p:.2f})\\,{seg_e}\\,{fx_expr})"
+                            x_expr = f"max(0\\,min(iw-ow\\,iw*({fx_expr})-ow/2))"
+                        else:
+                            x_expr = (
+                                f"max(0\\,min(iw-ow\\,iw*{focus_spec[0]:.4f}-ow/2))"
+                                if focus_spec
+                                else "(iw-ow)/2"
+                            )
+                        crop_str = f"crop=min(iw\\,max(2\\,trunc(ih*{tgt_ratio:.6f}/2)*2)):ih:{x_expr}:0,"
                     else:
-                        crop_str = f"crop=iw:min(ih\\,max(2\\,trunc(iw/{tgt_ratio:.6f}/2)*2)):0:(ih-oh)/2,"
+                        if focus_path:
+                            fy_expr = f"{focus_path[-1][2]:.4f}"
+                            for pi in range(len(focus_path) - 2, -1, -1):
+                                t0_p, _, y0_p = focus_path[pi]
+                                t1_p, _, y1_p = focus_path[pi + 1]
+                                dt_p = max(0.01, t1_p - t0_p)
+                                seg_e = f"({y0_p:.4f}+({y1_p - y0_p:.4f})*(t-{t0_p:.2f})/{dt_p:.2f})"
+                                fy_expr = f"if(lt(t\\,{t1_p:.2f})\\,{seg_e}\\,{fy_expr})"
+                            y_expr = f"max(0\\,min(ih-oh\\,ih*({fy_expr})-oh/2))"
+                        else:
+                            y_expr = (
+                                f"max(0\\,min(ih-oh\\,ih*{focus_spec[1]:.4f}-oh/2))"
+                                if focus_spec
+                                else "(ih-oh)/2"
+                            )
+                        crop_str = f"crop=iw:min(ih\\,max(2\\,trunc(iw/{tgt_ratio:.6f}/2)*2)):0:{y_expr},"
 
                     # Speed retiming & source duration
                     c_dur = clip_elem.duration
@@ -1025,29 +1338,59 @@ class TimelineRenderer:
                     mp = getattr(clip_elem, "motion_props", None)
                     vp_el = getattr(clip_elem, "video_props", None)
                     eff_el = getattr(vp_el, "effects", None) if vp_el else None
+                    has_slow_ramp = bool(
+                        mp and mp.speed_segments and any(float(sp.speed) < 0.80 for sp in mp.speed_segments)
+                    )
                     use_smooth_slowmo = bool(
                         eff_el
                         and getattr(eff_el, "smooth_slowmo", False)
-                        and clip_elem.speed < 0.85
-                        and src_dur <= 2.0
+                        and (clip_elem.speed < 0.85 or has_slow_ramp)
+                        and src_dur <= 1.5
+                        and not prefer_fast_blend_interp
                     )
-                    if eff_el and getattr(eff_el, "smooth_slowmo", False) and not use_smooth_slowmo and src_dur > 2.0:
+                    use_blend_slowmo = bool(
+                        eff_el
+                        and getattr(eff_el, "smooth_slowmo", False)
+                        and (
+                            (has_slow_ramp and 1.5 < src_dur <= 3.2)
+                            or (prefer_fast_blend_interp and (clip_elem.speed < 0.85 or has_slow_ramp) and src_dur <= 3.2)
+                        )
+                    )
+                    if eff_el and getattr(eff_el, "smooth_slowmo", False) and not use_smooth_slowmo and not use_blend_slowmo and src_dur > 3.2:
                         logger.warning(
-                            "Skipping CPU minterpolate on clip %s (src_dur=%.2fs > 2.0s cap); using frame-hold slow-mo.",
+                            "Skipping CPU minterpolate on clip %s (src_dur=%.2fs > 3.2s cap); using frame-hold slow-mo.",
                             clip_elem.id,
                             src_dur,
                         )
-                    fps_stage = (
-                        f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=obmc:vsbmc=1"
-                        if use_smooth_slowmo
-                        else f"fps={fps}"
-                    )
+                    interp_fps = min(60, int(round(fps * 2)))
+                    if use_smooth_slowmo:
+                        fps_stage = f"minterpolate=fps={interp_fps}:mi_mode=mci:mc_mode=aobmc:vsbmc=1"
+                    elif use_blend_slowmo:
+                        fps_stage = f"minterpolate=fps={interp_fps}:mi_mode=blend"
+                    else:
+                        fps_stage = f"fps={fps}"
                     if mp and mp.speed_segments:
-                        speed_pts_filter = f"setpts='({_build_piecewise_speed_expr(mp.speed_segments)})/TB',fps={fps}"
+                        pre_interp = f"{fps_stage}," if (use_smooth_slowmo or use_blend_slowmo) else ""
+                        speed_pts_filter = f"setpts=PTS-STARTPTS,{pre_interp}setpts='({_build_piecewise_speed_expr(mp.speed_segments)})/TB',fps={fps},trim=duration={c_dur:.3f},setpts=PTS-STARTPTS"
                     elif abs(clip_elem.speed - 1.0) > 0.005:
-                        speed_pts_filter = f"setpts=(PTS-STARTPTS)/{clip_elem.speed:.4f},{fps_stage}"
+                        if use_smooth_slowmo:
+                            single_fps = f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=obmc:vsbmc=1"
+                        elif use_blend_slowmo:
+                            single_fps = f"minterpolate=fps={fps}:mi_mode=blend"
+                        else:
+                            single_fps = f"fps={fps}"
+                        speed_pts_filter = f"setpts=(PTS-STARTPTS)/{clip_elem.speed:.4f},{single_fps}"
                     else:
                         speed_pts_filter = f"setpts=PTS-STARTPTS,fps={fps}"
+
+                    # ZE-28.7: HDR -> BT.709 tone mapping & uniform 10-bit/8-bit chain precision
+                    clip_color_meta = extract_video_color_meta(meta)
+                    internal_pix_fmt = chain_pix_fmt
+                    hdr_str = (
+                        f",{build_hdr_to_bt709_filter(clip_color_meta, output_pix_fmt=internal_pix_fmt)}"
+                        if clip_color_meta["is_hdr"]
+                        else ""
+                    )
 
                     # Optional static scale from transform_props if no keyframes
                     scale_mult = 1.0
@@ -1067,21 +1410,21 @@ class TimelineRenderer:
                         bw, bh, _bx, _by = box_spec
                         scale_pad_chain = (
                             f"scale={bw}:{bh}:force_original_aspect_ratio=increase,"
-                            f"crop={bw}:{bh},setsar=1,fps={fps},format=yuv420p"
+                            f"crop={bw}:{bh},setsar=1,fps={fps},settb=AVTB,format={internal_pix_fmt}"
                         )
                     else:
                         tw = int(canvas_w * scale_mult)
                         th = int(canvas_h * scale_mult)
                         scale_pad_chain = (
                             f"scale={tw}:{th}:force_original_aspect_ratio=decrease,"
-                            f"pad={canvas_w}:{canvas_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p"
+                            f"pad={canvas_w}:{canvas_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},settb=AVTB,format={internal_pix_fmt}"
                         )
                     if layout_mode_ref in ("blur_stack", "white_banner", "meme_card"):
                         # ZE-15.3: Multi-zone branded canvas templates (pure FFmpeg, CPU-safe)
                         pre_lay_tag = f"[vprelay_{prep_idx}]"
                         filter_chains.append(
                             f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
-                            f"{speed_pts_filter},{transpose_str}setsar=1,format=yuv420p{pre_lay_tag}"
+                            f"{speed_pts_filter}{hdr_str},{transpose_str}setsar=1,format={internal_pix_fmt}{pre_lay_tag}"
                         )
                         l_bg = f"[lbg_{prep_idx}]"
                         l_fg = f"[lfg_{prep_idx}]"
@@ -1094,7 +1437,7 @@ class TimelineRenderer:
                                 f"{l_bg}scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=increase,"
                                 f"crop={canvas_w}:{canvas_h},boxblur=luma_radius=18:luma_power=2,eq=brightness=-0.12{l_bg_p};"
                                 f"{l_fg}scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=decrease{l_fg_p};"
-                                f"{l_bg_p}{l_fg_p}overlay=(W-w)/2:(H-h)/2,setsar=1,fps={fps},format=yuv420p{post_node}"
+                                f"{l_bg_p}{l_fg_p}overlay=(W-w)/2:(H-h)/2,setsar=1,fps={fps},settb=AVTB,format={internal_pix_fmt}{post_node}"
                             )
                         elif layout_mode_ref == "white_banner":
                             banner_h = max(40, (int(canvas_h * 0.18) // 2) * 2)
@@ -1104,7 +1447,7 @@ class TimelineRenderer:
                                 f"{pre_lay_tag}scale={canvas_w}:{fg_h}:force_original_aspect_ratio=decrease,"
                                 f"pad={canvas_w}:{canvas_h}:(ow-iw)/2:{banner_h}+(oh-{banner_h}-ih)/2:color=black,"
                                 f"drawbox=x=0:y=0:w={canvas_w}:h={banner_h}:color=white:t=fill,"
-                                f"setsar=1,fps={fps},format=yuv420p{post_node}"
+                                f"setsar=1,fps={fps},settb=AVTB,format={internal_pix_fmt}{post_node}"
                             )
                         else:  # meme_card
                             card_w = max(64, (int(canvas_w * 0.92) // 2) * 2)
@@ -1121,7 +1464,7 @@ class TimelineRenderer:
                                 f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color=0x0f1117@0.96:t=fill{l_bg_p};"
                                 f"{l_fg}scale={card_w}:{clip_h}:force_original_aspect_ratio=decrease{l_fg_p};"
                                 f"{l_bg_p}{l_fg_p}overlay={card_x}+({card_w}-w)/2:{card_y}+{header_pad}+({clip_h}-h)/2,"
-                                f"setsar=1,fps={fps},format=yuv420p{post_node}"
+                                f"setsar=1,fps={fps},settb=AVTB,format={internal_pix_fmt}{post_node}"
                             )
                         if fx_str or glow_amt > 0.01:
                             if glow_amt > 0.01:
@@ -1138,12 +1481,12 @@ class TimelineRenderer:
                                     f"{pre_glow_tag}split=2{g_base}{g_blur};"
                                     f"{g_blur}eq=contrast=1.35:brightness=-0.10,gblur=sigma={sigma:.1f},format=gbrp{g_blur_o};"
                                     f"{g_base}format=gbrp{g_base_g};"
-                                    f"{g_base_g}{g_blur_o}blend=all_mode=screen:all_opacity={opacity:.2f},format=yuv420p{prep_tag}"
+                                    f"{g_base_g}{g_blur_o}blend=all_mode=screen:all_opacity={opacity:.2f},format={internal_pix_fmt}{prep_tag}"
                                 )
                             else:
                                 filter_chains.append(f"{post_node}{','.join(fx_filters)}{prep_tag}")
                     elif glow_amt > 0.01:
-                        # ZE-15.1: Highlight bloom/halation via split -> gblur -> screen blend
+                        # ZE-15.1 / ZE-30.2: Crop/scale BEFORE minterpolate + 2x downsampled bloom glow for ~4-10x faster CPU renders
                         pre_glow_tag = f"[vpreg_{prep_idx}]"
                         g_base = f"[gbase_{prep_idx}]"
                         g_blur = f"[gblur_{prep_idx}]"
@@ -1153,20 +1496,22 @@ class TimelineRenderer:
                         opacity = max(0.10, min(0.75, 0.15 + glow_amt * 0.55))
                         filter_chains.append(
                             f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
-                            f"{speed_pts_filter},{transpose_str}{crop_str}"
-                            f"{scale_pad_chain}{fx_str}{pre_glow_tag}"
+                            f"setpts=PTS-STARTPTS{hdr_str},{transpose_str}{crop_str}"
+                            f"{scale_pad_chain},{speed_pts_filter},format={internal_pix_fmt}{fx_str}{pre_glow_tag}"
                         )
+                        half_sig = max(2.0, sigma * 0.5)
                         filter_chains.append(
                             f"{pre_glow_tag}split=2{g_base}{g_blur};"
-                            f"{g_blur}eq=contrast=1.35:brightness=-0.10,gblur=sigma={sigma:.1f},format=gbrp{g_blur_o};"
+                            f"{g_blur}scale=trunc(iw/4)*2:trunc(ih/4)*2,eq=contrast=1.35:brightness=-0.10,gblur=sigma={half_sig:.1f},scale={eff_out_w}:{eff_out_h},format=gbrp{g_blur_o};"
                             f"{g_base}format=gbrp{g_base_g};"
-                            f"{g_base_g}{g_blur_o}blend=all_mode=screen:all_opacity={opacity:.2f},format=yuv420p{prep_tag}"
+                            f"{g_base_g}{g_blur_o}blend=all_mode=screen:all_opacity={opacity:.2f},format={internal_pix_fmt}{prep_tag}"
                         )
                     else:
+                        # ZE-30.2: Crop/scale BEFORE minterpolate so CPU optical flow never runs on discarded pixels
                         filter_chains.append(
                             f"[{in_idx}:v]trim=start={clip_elem.source_in:.3f}:duration={src_dur:.3f},"
-                            f"{speed_pts_filter},{transpose_str}{crop_str}"
-                            f"{scale_pad_chain}{fx_str}{prep_tag}"
+                            f"setpts=PTS-STARTPTS{hdr_str},{transpose_str}{crop_str}"
+                            f"{scale_pad_chain},{speed_pts_filter},format={internal_pix_fmt}{fx_str}{prep_tag}"
                         )
                     prepared_clip_tags.append(prep_tag)
 
@@ -1226,14 +1571,15 @@ class TimelineRenderer:
 
                     for step_idx, (tr_obj, nxt_cl) in enumerate(chain[1:]):
                         t_type = tr_obj.transition_type.value if hasattr(tr_obj.transition_type, "value") else str(tr_obj.transition_type)
-                        t_dur = min(float(tr_obj.duration_seconds), min(cum_dur, nxt_cl.duration))
+                        min_span = min(cum_dur, nxt_cl.duration)
+                        t_dur = max(0.02, min(float(tr_obj.duration_seconds), max(0.02, min_span - 0.01)))
                         offset = max(0.0, cum_dur - t_dur)
                         cum_dur = offset + nxt_cl.duration
                         step_tag = f"[v_chain_{chain_counter}_step_{step_idx}]"
                         nxt_tag = prepared_clip_tags[step_idx + 1]
 
                         filter_chains.append(
-                            f"{current_stream}{nxt_tag}xfade=transition={t_type}:duration={t_dur:.3f}:offset={offset:.3f},format=yuv420p{step_tag}"
+                            f"{current_stream}{nxt_tag}xfade=transition={t_type}:duration={t_dur:.3f}:offset={offset:.3f},fps={fps},settb=AVTB,format={chain_pix_fmt}{step_tag}"
                         )
                         current_stream = step_tag
                         chain_clips.append(nxt_cl)
@@ -1325,6 +1671,21 @@ class TimelineRenderer:
             for tr in timeline.tracks
             if str(getattr(tr.track_subtype, "value", tr.track_subtype) or "").lower() == "bgm"
         }
+        voiceover_track_ids = {
+            tr.id
+            for tr in timeline.tracks
+            if str(getattr(tr.track_subtype, "value", tr.track_subtype) or "").lower() == "voiceover"
+        }
+        sfx_track_ids = {
+            tr.id
+            for tr in timeline.tracks
+            if str(getattr(tr.track_subtype, "value", tr.track_subtype) or "").lower() == "sfx"
+        }
+        source_audio_track_ids = {
+            tr.id
+            for tr in timeline.tracks
+            if str(getattr(tr.track_subtype, "value", tr.track_subtype) or "").lower() == "source_audio"
+        }
         emit_parallel_base_stem = False
         if has_audio:
             duck_tags: List[str] = []
@@ -1332,6 +1693,9 @@ class TimelineRenderer:
             other_tags: List[str] = []
             non_bgm_tag_set: set[str] = set()
             bgm_tag_set: set[str] = set()
+            vo_tag_set: set[str] = set()
+            sfx_tag_set: set[str] = set()
+            src_audio_tag_set: set[str] = set()
 
             # Check if any video chains have transitions that should acrossfade their audio
             transition_clip_ids = {
@@ -1395,20 +1759,42 @@ class TimelineRenderer:
                         else:
                             in_idx = input_index_map[cl.source_media_id]
                             a_stream_idx = getattr(cl, "audio_stream_index", 0) or 0
-                            eff_speed = src_dur / max(0.01, c_dur)
-                            atempo_f = _build_atempo_filter(eff_speed)
-                            atempo_str = ("," + atempo_f) if atempo_f else ""
-                            filter_chains.append(
-                                f"[{in_idx}:a:{a_stream_idx}]atrim=start={cl.source_in:.3f}:duration={src_dur:.3f},"
-                                f"asetpts=PTS-STARTPTS{atempo_str},volume={clip_vol:.3f},aresample=48000,aformat=channel_layouts=stereo{a_prep_tag}"
-                            )
+                            cl_mp = getattr(cl, "motion_props", None)
+                            if cl_mp and cl_mp.speed_segments:
+                                filter_chains.extend(
+                                    _compile_piecewise_audio_speed(
+                                        in_label=f"[{in_idx}:a:{a_stream_idx}]",
+                                        out_label=a_prep_tag,
+                                        source_in=cl.source_in,
+                                        src_dur=src_dur,
+                                        segs=cl_mp.speed_segments,
+                                        max_out_dur=c_dur,
+                                        tag_prefix=f"achpw_{audio_chain_counter}_{len(valid_chain_audios)}",
+                                        post_filters=f",volume={clip_vol:.3f}",
+                                        smooth_crossfade=True,
+                                        soften_slowmo_lowpass=True,
+                                    )
+                                )
+                            else:
+                                eff_speed = src_dur / max(0.01, c_dur)
+                                atempo_f = _build_atempo_filter(eff_speed)
+                                atempo_str = ("," + atempo_f) if atempo_f else ""
+                                filter_chains.append(
+                                    f"[{in_idx}:a:{a_stream_idx}]atrim=start={cl.source_in:.3f}:duration={src_dur:.3f},"
+                                    f"asetpts=PTS-STARTPTS{atempo_str},atrim=duration={c_dur:.3f},asetpts=PTS-STARTPTS,"
+                                    f"volume={clip_vol:.3f},aresample=48000,aformat=channel_layouts=stereo{a_prep_tag}"
+                                )
                         valid_chain_audios.append((cl, a_prep_tag))
 
                 if len(valid_chain_audios) >= 2:
                     current_a = valid_chain_audios[0][1]
+                    cum_a_dur = float(valid_chain_audios[0][0].duration)
                     for a_idx in range(len(valid_chain_audios) - 1):
                         tr_obj = transitions[min(a_idx, len(transitions) - 1)]
-                        t_dur = float(tr_obj.duration_seconds)
+                        nxt_a_cl = valid_chain_audios[a_idx + 1][0]
+                        min_a_span = min(cum_a_dur, float(nxt_a_cl.duration))
+                        t_dur = max(0.02, min(float(tr_obj.duration_seconds), max(0.02, min_a_span - 0.01)))
+                        cum_a_dur = max(0.0, cum_a_dur - t_dur) + float(nxt_a_cl.duration)
                         next_a = valid_chain_audios[a_idx + 1][1]
                         step_a_tag = f"[achain_step_{audio_chain_counter}_{a_idx}]"
                         filter_chains.append(
@@ -1471,12 +1857,25 @@ class TimelineRenderer:
                     continue
 
                 c_dur = cl.duration
-                src_dur = (cl.source_out - cl.source_in) if (cl.source_out > cl.source_in) else (c_dur * cl.speed)
+                has_explicit_src_win = cl.source_out > cl.source_in + 0.05
+                src_dur = (cl.source_out - cl.source_in) if has_explicit_src_win else (c_dur * cl.speed)
                 src_dur = max(0.05, src_dur)
 
-                eff_speed = src_dur / max(0.01, c_dur)
-                atempo_f = _build_atempo_filter(eff_speed)
-                atempo_str = ("," + atempo_f) if atempo_f else ""
+                # ZE-28.4: Loop short BGM hooks seamlessly via aloop instead of stretching speed down or truncating to silence
+                should_loop_bgm = (
+                    cl.track_id in bgm_track_ids
+                    and has_explicit_src_win
+                    and (src_dur + 0.05 < c_dur)
+                    and abs(float(cl.speed or 1.0) - 1.0) < 0.01
+                )
+
+                if should_loop_bgm:
+                    eff_speed = 1.0
+                    atempo_str = ""
+                else:
+                    eff_speed = src_dur / max(0.01, c_dur)
+                    atempo_f = _build_atempo_filter(eff_speed)
+                    atempo_str = ("," + atempo_f) if atempo_f else ""
 
                 a_stream_idx = getattr(cl, "audio_stream_index", 0) or 0
                 delay_ms = int(cl.timeline_start * 1000)
@@ -1504,16 +1903,50 @@ class TimelineRenderer:
                     pan_str = f",pan=stereo|c0={left_gain:.2f}*c0|c1={right_gain:.2f}*c1"
 
                 a_tag = f"[aclip_{idx}]"
-                filter_chains.append(
-                    f"[{in_idx}:a:{a_stream_idx}]atrim=start={cl.source_in:.3f}:duration={src_dur:.3f},asetpts=PTS-STARTPTS{atempo_str}"
-                    f"{fade_str},volume={clip_vol:.3f},aresample=48000,aformat=channel_layouts=stereo{pan_str},"
-                    f"adelay={delay_ms}|{delay_ms}{a_tag}"
-                )
+                cl_mp = getattr(cl, "motion_props", None)
+                if should_loop_bgm:
+                    loop_count = max(1, int(math.ceil(c_dur / src_dur)) - 1)
+                    loop_size_samples = max(1, int(math.ceil(src_dur * 48000.0)))
+                    filter_chains.append(
+                        f"[{in_idx}:a:{a_stream_idx}]atrim=start={cl.source_in:.3f}:duration={src_dur:.3f},"
+                        f"asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,"
+                        f"aloop=loop={loop_count}:size={loop_size_samples},atrim=duration={c_dur:.3f},asetpts=PTS-STARTPTS"
+                        f"{fade_str},volume={clip_vol:.3f}{pan_str},"
+                        f"adelay={delay_ms}|{delay_ms}{a_tag}"
+                    )
+                elif cl_mp and cl_mp.speed_segments:
+                    filter_chains.extend(
+                        _compile_piecewise_audio_speed(
+                            in_label=f"[{in_idx}:a:{a_stream_idx}]",
+                            out_label=a_tag,
+                            source_in=cl.source_in,
+                            src_dur=src_dur,
+                            segs=cl_mp.speed_segments,
+                            max_out_dur=c_dur,
+                            tag_prefix=f"aclpw_{idx}",
+                            post_filters=f"{fade_str},volume={clip_vol:.3f}{pan_str},adelay={delay_ms}|{delay_ms}",
+                            smooth_crossfade=True,
+                            soften_slowmo_lowpass=True,
+                        )
+                    )
+                else:
+                    filter_chains.append(
+                        f"[{in_idx}:a:{a_stream_idx}]atrim=start={cl.source_in:.3f}:duration={src_dur:.3f},asetpts=PTS-STARTPTS{atempo_str},"
+                        f"atrim=duration={c_dur:.3f},asetpts=PTS-STARTPTS"
+                        f"{fade_str},volume={clip_vol:.3f},aresample=48000,aformat=channel_layouts=stereo{pan_str},"
+                        f"adelay={delay_ms}|{delay_ms}{a_tag}"
+                    )
 
                 if cl.track_id in bgm_track_ids:
                     bgm_tag_set.add(a_tag)
                 else:
                     non_bgm_tag_set.add(a_tag)
+                if cl.track_id in voiceover_track_ids:
+                    vo_tag_set.add(a_tag)
+                elif cl.track_id in sfx_track_ids:
+                    sfx_tag_set.add(a_tag)
+                elif cl.track_id in source_audio_track_ids:
+                    src_audio_tag_set.add(a_tag)
 
                 if ducking_track and cl.track_id == ducking_track.id:
                     duck_tags.append(a_tag)
@@ -1538,6 +1971,12 @@ class TimelineRenderer:
                             filter_chains.append(f"{tg}asplit=2{m_tg}{s_tg}")
                             out_list.append(m_tg)
                             stem_tags.append(s_tg)
+                            if tg in vo_tag_set:
+                                vo_tag_set.add(m_tg)
+                            if tg in sfx_tag_set:
+                                sfx_tag_set.add(m_tg)
+                            if tg in src_audio_tag_set:
+                                src_audio_tag_set.add(m_tg)
                         else:
                             out_list.append(tg)
                     return out_list
@@ -1559,26 +1998,59 @@ class TimelineRenderer:
                     filter_chains.append(
                         f"[{null_stem_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a_base_no_music]"
                     )
+            # ZE-28.6: Multi-bus sidechain ducking — voiceover + dialogue key ducks BGM & SFX
+            # (and voiceover ducks source_audio when music_mode='none' or no BGM is present).
+            def _mix_or_single(tags: List[str], out_lbl: str) -> str:
+                if len(tags) == 1:
+                    return tags[0]
+                filter_chains.append(f"{''.join(tags)}amix=inputs={len(tags)}:normalize=0{out_lbl}")
+                return out_lbl
+
             if not all_active_tags:
                 has_audio = False
             elif duck_tags and source_tags:
-                if len(duck_tags) > 1:
-                    filter_chains.append(f"{''.join(duck_tags)}amix=inputs={len(duck_tags)}:normalize=0[a_duck_raw]")
-                    duck_in = "[a_duck_raw]"
-                else:
-                    duck_in = duck_tags[0]
+                # Combined key bus: explicit ducking source + any voiceover tags not already inside source_tags
+                key_tags = list(source_tags)
+                for tg in all_active_tags:
+                    if tg in vo_tag_set and tg not in key_tags and tg not in duck_tags:
+                        key_tags.append(tg)
+                # Combined bed bus: explicit ducking track (e.g. BGM) + SFX when voiceover is active
+                bed_tags = list(duck_tags)
+                has_vo_key = any(tg in vo_tag_set for tg in key_tags)
+                if has_vo_key:
+                    for tg in list(other_tags):
+                        if tg in sfx_tag_set and tg not in bed_tags:
+                            bed_tags.append(tg)
+                remaining_tags = [tg for tg in all_active_tags if tg not in bed_tags and tg not in key_tags]
 
-                if len(source_tags) > 1:
-                    filter_chains.append(f"{''.join(source_tags)}amix=inputs={len(source_tags)}:normalize=0[a_src_raw]")
-                    src_in = "[a_src_raw]"
-                else:
-                    src_in = source_tags[0]
-
-                filter_chains.append(f"{src_in}asplit=2[a_src_main][a_src_sidechain]")
+                duck_in = _mix_or_single(bed_tags, "[a_duck_raw]")
+                key_in = _mix_or_single(key_tags, "[a_src_raw]")
+                filter_chains.append(f"{key_in}asplit=2[a_src_main][a_src_sidechain]")
                 filter_chains.append(
-                    f"{duck_in}[a_src_sidechain]sidechaincompress=threshold=0.08:ratio=4:attack=50:release=300[a_duck_proc]"
+                    f"{duck_in}[a_src_sidechain]sidechaincompress=threshold=0.06:ratio=4.5:attack=40:release=280[a_duck_proc]"
                 )
-                final_inputs = ["[a_duck_proc]", "[a_src_main]"] + other_tags
+                final_inputs = ["[a_duck_proc]", "[a_src_main]"] + remaining_tags
+                filter_chains.append(
+                    f"{''.join(final_inputs)}amix=inputs={len(final_inputs)}:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a_final]"
+                )
+            elif any(tg in vo_tag_set for tg in all_active_tags) and any(
+                (tg in src_audio_tag_set or tg in sfx_tag_set or tg in bgm_tag_set) for tg in all_active_tags
+            ):
+                # No explicit ducking track configured (e.g. music_mode='none' + voiceover):
+                # voiceover bus cleanly ducks source_audio, SFX, and any BGM!
+                vo_key = [tg for tg in all_active_tags if tg in vo_tag_set]
+                bed_tags = [
+                    tg for tg in all_active_tags
+                    if tg not in vo_key and (tg in src_audio_tag_set or tg in sfx_tag_set or tg in bgm_tag_set)
+                ]
+                remaining_tags = [tg for tg in all_active_tags if tg not in vo_key and tg not in bed_tags]
+                key_in = _mix_or_single(vo_key, "[a_vo_key_raw]")
+                bed_in = _mix_or_single(bed_tags, "[a_vo_bed_raw]")
+                filter_chains.append(f"{key_in}asplit=2[a_vo_main][a_vo_sidechain]")
+                filter_chains.append(
+                    f"{bed_in}[a_vo_sidechain]sidechaincompress=threshold=0.06:ratio=4.0:attack=40:release=280[a_vo_bed_ducked]"
+                )
+                final_inputs = ["[a_vo_main]", "[a_vo_bed_ducked]"] + remaining_tags
                 filter_chains.append(
                     f"{''.join(final_inputs)}amix=inputs={len(final_inputs)}:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a_final]"
                 )
@@ -1599,8 +2071,9 @@ class TimelineRenderer:
         if len(filtergraph) > 6000:
             fc_script_path = Path(output_path).parent / f".fc_{uuid.uuid4().hex[:10]}.txt"
             fc_script_path.write_text(filtergraph, encoding="utf-8")
+            fc_flag = detect_filter_complex_script_flag(self.settings.ffmpeg_path or "ffmpeg")
             cmd.extend([
-                "-/filter_complex", str(fc_script_path),
+                fc_flag, str(fc_script_path),
                 "-map", "[v_final]",
                 "-map", "[a_final]",
             ])
@@ -1621,7 +2094,10 @@ class TimelineRenderer:
                 "-pix_fmt", preset.pixel_fmt,
             ])
 
+        cmd.extend(build_color_metadata_args())
         cmd.extend([
+            "-fps_mode", "cfr",
+            "-r", str(fps),
             "-c:a", preset.audio_codec,
             "-b:a", preset.audio_bitrate,
             "-ar", "48000",

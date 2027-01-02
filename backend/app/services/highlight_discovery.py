@@ -17,6 +17,10 @@ from app.db.connection import sqlite_session
 from app.services.jobs import JobOrchestrator
 from app.services.montage_planner import plan_senior_editorial_montage
 from app.services.narrative_graph import NarrativeBeatNode, NarrativeGraphEngine, build_narrative_node
+from app.services.universal_moment_index import (
+    load_anime_action_telemetry,
+    summarize_interval_anime_telemetry,
+)
 
 logger = logging.getLogger("zezedit.highlight_discovery")
 
@@ -851,6 +855,10 @@ class HighlightDiscoveryEngine:
                         (analysis_run_id,),
                     ).fetchall()
                 ]
+            anime_telemetry_map = load_anime_action_telemetry(
+                conn, [media_asset_id], analysis_run_id=analysis_run_id
+            )
+            anime_telemetry = anime_telemetry_map.get(media_asset_id)
 
         # Resolve target clip count (AI Recommended if not explicitly passed)
         if target_clip_count is None or target_clip_count <= 0:
@@ -941,6 +949,7 @@ class HighlightDiscoveryEngine:
             turns=turns,
             scenes=scenes,
             observations=observations,
+            anime_telemetry=anime_telemetry,
         )
         scored_candidates: List[GeneratedCandidate] = []
         total_cands = len(raw_candidates)
@@ -1516,6 +1525,7 @@ class HighlightDiscoveryEngine:
         turns: List[Dict[str, Any]],
         scenes: List[Dict[str, Any]],
         observations: List[Dict[str, Any]],
+        anime_telemetry: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Precompute O(log N) binary-search indices for all temporal collections."""
         words_by_start = sorted((w for w in words if "start" in w), key=lambda w: w["start"])
@@ -1545,6 +1555,7 @@ class HighlightDiscoveryEngine:
             "scene_ends": scene_ends,
             "obs_sorted": obs_sorted,
             "obs_ts": obs_ts,
+            "anime_telemetry": anime_telemetry,
         }
 
     def _snap_natural_boundaries(
@@ -1813,14 +1824,43 @@ class HighlightDiscoveryEngine:
             if clip_scenes
             else 0.0
         )
+        anime_tel = temporal_index.get("anime_telemetry") if temporal_index else None
+        tel_summary = (
+            summarize_interval_anime_telemetry(snapped_start, snapped_end, anime_tel)
+            if anime_tel
+            else None
+        )
+        tel_action_score = float(tel_summary["anime_action_score"]) if tel_summary else 0.0
+        tel_has_impacts = bool(
+            tel_summary
+            and (
+                tel_summary["flash_timestamps"]
+                or tel_summary["lighting_burst_timestamps"]
+                or len(tel_summary["audio_impact_timestamps"]) >= 2
+                or tel_action_score >= 0.45
+            )
+        )
+        tel_camera_pan = bool(tel_summary and tel_summary["camera_pan_suspect"])
+
+        # ZE-29.3: Compute explicit speech coverage ratio inside the candidate window
+        speech_overlap_sec = sum(
+            max(0.0, min(snapped_end, float(s.get("end_time", 0.0) or 0.0)) - max(snapped_start, float(s.get("start_time", 0.0) or 0.0)))
+            for s in clip_segments
+        )
+        speech_density_ratio = min(1.0, speech_overlap_sec / max(0.01, duration))
+
         cut_density = len(clip_scenes) / max(1.0, duration / 10.0)
+        is_talking_heavy_no_hit = (
+            speech_density_ratio >= 0.55 and not tel_has_impacts and not has_visual_action
+        )
         has_action_evidence = (
             has_visual_action
-            or avg_scene_change >= 0.44
-            or max_scene_change >= 0.58
-            or cut_density >= 2.2
+            or tel_has_impacts
+            or avg_scene_change >= 0.46
+            or max_scene_change >= 0.62
+            or cut_density >= 2.4
             or cand.get("source") == "action_burst"
-        )
+        ) and not tel_camera_pan and not is_talking_heavy_no_hit
 
         # Dimension 2: emotional_intensity (0 to 100) — grounded in both speech and visual mood/action
         emotional_raw = 20.0
@@ -1937,11 +1977,14 @@ class HighlightDiscoveryEngine:
                 speech_interest = min(100.0, speech_interest + 20.0)
 
         elif creative_direction == "action_motion":
-            if has_action_evidence:
+            if tel_has_impacts and not tel_camera_pan:
+                visual_interest = min(100.0, visual_interest + 22.0 + tel_action_score * 24.0)
+            elif has_action_evidence:
                 visual_interest = min(100.0, visual_interest + 25.0)
-            elif speech_present:
-                # Penalize calm talking-head segments when Action & Fight direction is requested
-                visual_interest = max(0.0, visual_interest - 20.0)
+            elif tel_camera_pan or is_talking_heavy_no_hit or speech_present:
+                # ZE-29.3: Strictly penalize calm talking-head segments or smooth dialogue pans in Action & Fight mode
+                visual_interest = max(0.0, visual_interest - (36.0 if (tel_camera_pan or is_talking_heavy_no_hit) else 26.0))
+                audio_activity = max(0.0, audio_activity - (24.0 if is_talking_heavy_no_hit else 12.0))
 
         elif creative_direction == "attitude_edit":
             if has_visual_attitude or has_visual_action:
@@ -2014,8 +2057,10 @@ class HighlightDiscoveryEngine:
             action_raw += 20.0
         if len(clip_obs) >= 2:
             action_raw += 25.0
-        if has_visual_action or avg_scene_change >= 0.45:
-            action_raw += 20.0
+        if has_visual_action or avg_scene_change >= 0.45 or tel_has_impacts:
+            action_raw += 20.0 + (tel_action_score * 15.0 if tel_has_impacts else 0.0)
+        if tel_camera_pan:
+            action_raw = max(0.0, action_raw - 22.0)
         action_score = max(0.0, min(100.0, action_raw))
 
         # Backward-compatible ScoreBreakdown fields (maps to 0-20 or 0-10 scale as expected by tests)
@@ -2525,27 +2570,34 @@ class HighlightDiscoveryEngine:
             role_hint = "escalation"
             sc_idx_match = idx_d
 
+            b_dur = max(0.1, float(b.end_time) - float(b.start_time))
+            min_scene_ov = min(0.5, max(0.12, b_dur * 0.20))
+            best_scene_ov = 0.0
             for snm in snm_list:
                 s0 = float(snm.get("start_time", 0.0))
                 s1 = float(snm.get("end_time", 0.0))
-                if s1 >= b.start_time and s0 <= b.end_time:
-                    sc_idx_match = int(snm.get("scene_index", sc_idx_match))
+                ov = min(s1, b.end_time) - max(s0, b.start_time)
+                # Require genuine overlap so adjacent scenes touching at a cut never bleed characters/emotions
+                if ov >= min_scene_ov:
                     c_raw = _safe_json_loads(snm.get("character_ids_json"), [])
                     over_cids.extend(str(c) for c in c_raw if str(c).strip())
-                    parsed_sig = _safe_json_loads(snm.get("signals_json"), {})
-                    if isinstance(parsed_sig, dict) and parsed_sig:
-                        over_sig = parsed_sig
-                    parsed_pro = _safe_json_loads(snm.get("prosody_json"), {})
-                    if isinstance(parsed_pro, dict) and parsed_pro:
-                        over_prosody = parsed_pro
                     max_motion = max(max_motion, float(snm.get("motion_score", 0.0) or 0.0))
-                    cam_shot = str(snm.get("camera_shot") or cam_shot)
-                    role_hint = str(over_sig.get("narrative_role_hint") or role_hint)
+                    if ov > best_scene_ov:
+                        best_scene_ov = ov
+                        sc_idx_match = int(snm.get("scene_index", sc_idx_match))
+                        parsed_sig = _safe_json_loads(snm.get("signals_json"), {})
+                        if isinstance(parsed_sig, dict) and parsed_sig:
+                            over_sig = parsed_sig
+                        parsed_pro = _safe_json_loads(snm.get("prosody_json"), {})
+                        if isinstance(parsed_pro, dict) and parsed_pro:
+                            over_prosody = parsed_pro
+                        cam_shot = str(snm.get("camera_shot") or cam_shot)
+                        role_hint = str(over_sig.get("narrative_role_hint") or role_hint)
 
             over_speakers = [
                 str(t.get("speaker_label", ""))
                 for t in turns
-                if float(t.get("end_time", 0.0)) >= b.start_time and float(t.get("start_time", 0.0)) <= b.end_time
+                if (min(float(t.get("end_time", 0.0)), b.end_time) - max(float(t.get("start_time", 0.0)), b.start_time)) >= 0.15
             ]
             over_obs_text = " ".join(
                 str(o.get("description", ""))

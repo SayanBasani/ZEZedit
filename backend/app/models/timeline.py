@@ -501,6 +501,7 @@ class InsertClipRequest(BaseModel):
     timeline_start: float
     duration: float
     source_in: float = 0.0
+    source_out: Optional[float] = None
     speed: float = 1.0
     volume: float = 1.0
     transform_props: Optional[TransformProps] = None

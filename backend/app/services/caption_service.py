@@ -249,53 +249,129 @@ class CaptionService:
                 for cw in cond_res.words:
                     conditioned_words_media.append(cw.to_dict())
 
-            # Check if video clips exist on this timeline for this source media
+            # ZE-28.6: Project word timings through clip speed / speed_segments, xfade overlaps & VOICEOVER tracks
             video_clips = conn.execute(
                 """
-                SELECT timeline_start, timeline_end, source_in, source_out FROM timeline_clips
+                SELECT id, track_id, timeline_start, timeline_end, source_in, source_out, speed, motion_props
+                FROM timeline_clips
                 WHERE timeline_id = ? AND source_media_id = ? AND clip_type = 'video'
                 ORDER BY timeline_start ASC
                 """,
                 (timeline_id, source_media_id),
             ).fetchall()
 
+            # Compute cumulative xfade overlap shifts per video clip when timeline_transitions exist
+            xfade_shift_by_clip: Dict[str, float] = {}
+            try:
+                tr_rows = conn.execute(
+                    """
+                    SELECT from_clip_id, to_clip_id, duration_seconds
+                    FROM timeline_transitions
+                    WHERE timeline_id = ?
+                    """,
+                    (timeline_id,),
+                ).fetchall()
+                tr_by_to = {str(r["to_clip_id"]): float(r["duration_seconds"] or 0.0) for r in tr_rows}
+                cum_overlap = 0.0
+                prev_dur = 0.0
+                for vc in video_clips:
+                    cid = str(vc["id"])
+                    c_dur = max(0.05, float(vc["timeline_end"]) - float(vc["timeline_start"]))
+                    t_ov = tr_by_to.get(cid, 0.0)
+                    if t_ov > 0.0:
+                        cum_overlap += min(t_ov, min(prev_dur, c_dur) * 0.99)
+                    xfade_shift_by_clip[cid] = cum_overlap
+                    prev_dur = c_dur
+            except Exception:
+                pass
+
+            def _map_source_time_to_clip_timeline(t_src: float, vc_row: Any, overlap_sub: float) -> float:
+                v_sin = float(vc_row["source_in"])
+                v_tstart = max(0.0, float(vc_row["timeline_start"]) - overlap_sub)
+                rel_src = max(0.0, t_src - v_sin)
+                # Honor piecewise speed_segments if stored in motion_props JSON
+                sp_segs: List[Dict[str, Any]] = []
+                raw_mp = vc_row["motion_props"] if "motion_props" in vc_row.keys() else None
+                if raw_mp:
+                    try:
+                        mp_obj = json.loads(raw_mp) if isinstance(raw_mp, str) else raw_mp
+                        if isinstance(mp_obj, dict) and isinstance(mp_obj.get("speed_segments"), list):
+                            sp_segs = mp_obj["speed_segments"]
+                    except (TypeError, ValueError):
+                        sp_segs = []
+                if sp_segs:
+                    acc_tl = 0.0
+                    rem = rel_src
+                    for sp in sp_segs:
+                        s0 = float(sp.get("start_offset", 0.0))
+                        s1 = float(sp.get("end_offset", s0))
+                        spd = max(0.1, float(sp.get("speed", 1.0)))
+                        span = max(0.0, s1 - s0)
+                        if span <= 0.0:
+                            continue
+                        take = min(rem, span)
+                        acc_tl += take / spd
+                        rem -= take
+                        if rem <= 1e-6:
+                            break
+                    if rem > 1e-6:
+                        acc_tl += rem / max(0.1, float(vc_row["speed"] or 1.0))
+                    return max(0.0, round(v_tstart + acc_tl, 3))
+                eff_spd = max(0.1, float(vc_row["speed"] or 1.0))
+                return max(0.0, round(v_tstart + (rel_src / eff_spd), 3))
+
             max_words = max(3, min(12, request.max_words_per_line))
             all_chunks: List[List[Dict[str, Any]]] = []
 
-            if video_clips:
-                for v_clip in video_clips:
+            # Fall back to matching VOICEOVER audio clips when transcript belongs to a narration track
+            active_host_clips = list(video_clips)
+            if not active_host_clips:
+                active_host_clips = list(
+                    conn.execute(
+                        """
+                        SELECT tc.id, tc.track_id, tc.timeline_start, tc.timeline_end, tc.source_in, tc.source_out, tc.speed, tc.motion_props
+                        FROM timeline_clips tc
+                        JOIN timeline_tracks tt ON tt.id = tc.track_id
+                        WHERE tc.timeline_id = ? AND tc.source_media_id = ? AND tt.track_subtype = 'voiceover'
+                        ORDER BY tc.timeline_start ASC
+                        """,
+                        (timeline_id, source_media_id),
+                    ).fetchall()
+                )
+
+            if active_host_clips:
+                for v_clip in active_host_clips:
                     v_sin = float(v_clip["source_in"])
                     v_sout = float(v_clip["source_out"])
-                    v_tstart = float(v_clip["timeline_start"])
-                    delta = v_tstart - v_sin
+                    ov_sub = xfade_shift_by_clip.get(str(v_clip["id"]), 0.0)
 
-                    # Filter words falling in this clip range
+                    # Filter words falling in this clip range and map via exact speed/xfade timing
                     clip_words: List[Dict[str, Any]] = []
                     for w in conditioned_words_media:
                         if w["start"] >= v_sin - 0.05 and w["end"] <= v_sout + 0.15:
                             offset_w = dict(w)
-                            offset_w["start"] = max(0.0, round(w["start"] + delta, 3))
-                            offset_w["end"] = max(offset_w["start"] + 0.04, round(w["end"] + delta, 3))
+                            mapped_s = _map_source_time_to_clip_timeline(float(w["start"]), v_clip, ov_sub)
+                            mapped_e = _map_source_time_to_clip_timeline(float(w["end"]), v_clip, ov_sub)
+                            offset_w["start"] = mapped_s
+                            offset_w["end"] = max(round(mapped_s + 0.04, 3), mapped_e)
                             clip_words.append(offset_w)
 
-                    # Chunk words for this clip
                     curr_chunk: List[Dict[str, Any]] = []
                     for cw in clip_words:
                         curr_chunk.append(cw)
                         w_text = cw["word"]
-                        has_end_punct = w_text.endswith((".", "!", "?", "।", ":"))
+                        has_end_punct = w_text.endswith((".", "!", "?", "।", "॥", ":"))
                         if len(curr_chunk) >= max_words or has_end_punct:
                             all_chunks.append(curr_chunk)
                             curr_chunk = []
                     if curr_chunk:
                         all_chunks.append(curr_chunk)
             else:
-                # No video clips on timeline: chunk directly across all media words
                 curr_chunk: List[Dict[str, Any]] = []
                 for cw in conditioned_words_media:
                     curr_chunk.append(cw)
                     w_text = cw["word"]
-                    has_end_punct = w_text.endswith((".", "!", "?", "।", ":"))
+                    has_end_punct = w_text.endswith((".", "!", "?", "।", "॥", ":"))
                     if len(curr_chunk) >= max_words or has_end_punct:
                         all_chunks.append(curr_chunk)
                         curr_chunk = []

@@ -65,8 +65,10 @@ import {
   fetchProjectMedia,
   fetchProjectMusicTracks,
   fetchStyleStickers,
+  getMediaEntityTimeline,
   getPresenterReferenceImageUrl,
   matchMusicForStyle,
+  matchTargetFaceInMedia,
   previewCustomPrompt,
   previewTtsVoice,
   uploadPresenterReferenceImage,
@@ -75,6 +77,7 @@ import {
 import { MediaAssetItem } from '../../types/projects';
 import {
   CreativePresetRecord,
+  EntityTimelineItem,
   MusicHookRecord,
   MusicTrackRecord,
   ParsedPromptPlan,
@@ -124,6 +127,7 @@ export interface GenerateShortsModalConfig {
   stickerPosition?: string;
   scriptText?: string;
   deliveryStyle?: string;
+  voiceLanguage?: 'hi' | 'en';
   ttsProviderId?: string;
   ttsVoiceId?: string;
   avatarEnabled?: boolean;
@@ -140,6 +144,8 @@ export interface GenerateShortsModalConfig {
   autoRender?: boolean;
   outputCount?: number;
   extraMediaAssetIds?: string[];
+  characterKeys?: string[];
+  focusPersonCrop?: boolean;
 }
 
 export interface GenerateShortModalProps {
@@ -352,6 +358,12 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
   const [projectVideos, setProjectVideos] = useState<MediaAssetItem[]>([]);
   const [extraAssetIds, setExtraAssetIds] = useState<string[]>([]);
   const [showMultiVideoPicker, setShowMultiVideoPicker] = useState<boolean>(false);
+  const [videoEntities, setVideoEntities] = useState<EntityTimelineItem[]>([]);
+  const [lockedCharacterKeys, setLockedCharacterKeys] = useState<string[]>([]);
+  const [focusPersonCrop, setFocusPersonCrop] = useState<boolean>(true);
+  const [faceMatchBusy, setFaceMatchBusy] = useState<boolean>(false);
+  const [faceMatchNotice, setFaceMatchNotice] = useState<string | null>(null);
+  const targetFaceInputRef = useRef<HTMLInputElement | null>(null);
 
   // Prompt & Save Preset State
   const [promptText, setPromptText] = useState<string>('');
@@ -530,8 +542,9 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       Promise.resolve(fetchPresenterProfiles(projectId)).catch(() => []),
       Promise.resolve(fetchStyleStickers(projectId)).catch(() => []),
       projectId ? Promise.resolve(fetchProjectMedia(projectId)).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+      assetId ? Promise.resolve(getMediaEntityTimeline(assetId)).catch(() => []) : Promise.resolve([]),
     ])
-      .then(([styles, presetList, tracks, presenters, ttsModels, savedProfiles, stickerList, mediaRes]) => {
+      .then(([styles, presetList, tracks, presenters, ttsModels, savedProfiles, stickerList, mediaRes, entitiesList]) => {
         catalogInFlightRef.current = false;
         if (!mountedRef.current) return;
         setStylesCatalog(Array.isArray(styles) ? styles : []);
@@ -559,6 +572,9 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
           : [];
         setProjectVideos(
           rawItems.filter((m) => m && m.media_type === 'video' && m.id !== assetId)
+        );
+        setVideoEntities(
+          Array.isArray(entitiesList) ? entitiesList.filter((ent) => ent && !ent.excluded) : []
         );
         catalogLoadedForProjectRef.current = normalizedProjectKey;
         setCatalogLoading(false);
@@ -792,9 +808,18 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
             ? 'edge_tts'
             : 'kokoro_onnx'
           : undefined;
+        const inferredLang: 'hi' | 'en' =
+          voiceLanguage === 'hi'
+            ? 'hi'
+            : voiceLanguage === 'en'
+            ? 'en'
+            : resolvedVoice && /^(hi-|hf_|hm_)/i.test(resolvedVoice)
+            ? 'hi'
+            : 'en';
         return {
           ttsProviderId: resolvedProvider,
           ttsVoiceId: resolvedVoice,
+          voiceLanguage: inferredLang,
         };
       })(),
       avatarEnabled: currentStyleSpec?.requires_avatar ? avatarEnabled : undefined,
@@ -809,6 +834,8 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
       autoRender,
       outputCount: modalMode === 'creative_style' || modalMode === 'custom_prompt' ? styleOutputCount : undefined,
       extraMediaAssetIds: extraAssetIds.length > 0 ? extraAssetIds : undefined,
+      characterKeys: lockedCharacterKeys.length > 0 ? lockedCharacterKeys : undefined,
+      focusPersonCrop,
     };
 
     onClose();
@@ -2483,6 +2510,125 @@ export const GenerateShortModal: React.FC<GenerateShortModalProps> = ({
                         <option value="high">Fast cuts</option>
                       </select>
                     </label>
+                  </div>
+
+                  {/* ZE-26.4: Target-Person / Character Lock + Reference Face Match (works across all styles) */}
+                  <div className="pt-2 border-t border-border space-y-2 text-xs" data-testid="target-person-lock-section">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-text-secondary font-medium">
+                        Target Person Lock <span className="text-text-muted font-normal">(optional focus + smart crop)</span>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {lockedCharacterKeys.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setLockedCharacterKeys([])}
+                            className="text-[11px] text-text-muted hover:text-text-primary underline"
+                          >
+                            Clear ({lockedCharacterKeys.length})
+                          </button>
+                        )}
+                        {assetId && (
+                          <>
+                            <input
+                              ref={targetFaceInputRef}
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={async (ev) => {
+                                const file = ev.target.files?.[0];
+                                ev.target.value = '';
+                                if (!file || !assetId) return;
+                                setFaceMatchBusy(true);
+                                setFaceMatchNotice(null);
+                                try {
+                                  const matchRes = await matchTargetFaceInMedia(assetId, file);
+                                  if (matchRes.matched_character_key) {
+                                    setLockedCharacterKeys((prev) =>
+                                      prev.includes(matchRes.matched_character_key!)
+                                        ? prev
+                                        : [...prev, matchRes.matched_character_key!]
+                                    );
+                                    setFaceMatchNotice(
+                                      `Matched ${matchRes.matched_display_name || matchRes.matched_character_key} (${Math.round(matchRes.similarity * 100)}%)`
+                                    );
+                                  } else {
+                                    setFaceMatchNotice(
+                                      matchRes.message ||
+                                        (matchRes.face_detected
+                                          ? 'Face detected, but no high-confidence match in video entities yet.'
+                                          : 'No clear face found in photo.')
+                                    );
+                                  }
+                                } catch (err: any) {
+                                  setFaceMatchNotice(err?.message || 'Face match failed.');
+                                } finally {
+                                  setFaceMatchBusy(false);
+                                }
+                              }}
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              isLoading={faceMatchBusy}
+                              onClick={() => targetFaceInputRef.current?.click()}
+                              data-testid="modal-find-by-photo-btn"
+                            >
+                              Find by Face Photo
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {videoEntities.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {videoEntities.slice(0, 12).map((ent) => {
+                          const active = lockedCharacterKeys.includes(ent.character_key);
+                          return (
+                            <button
+                              type="button"
+                              key={ent.character_key}
+                              data-testid={`target-person-chip-${ent.character_key}`}
+                              onClick={() =>
+                                setLockedCharacterKeys((prev) =>
+                                  prev.includes(ent.character_key)
+                                    ? prev.filter((k) => k !== ent.character_key)
+                                    : [...prev, ent.character_key]
+                                )
+                              }
+                              className={`px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                                active
+                                  ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200 font-medium'
+                                  : 'bg-canvas border-border text-text-secondary hover:text-text-primary'
+                              }`}
+                            >
+                              {ent.display_name || ent.character_key} ({ent.appearance_count})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-text-muted">
+                        Run video analysis or confirm people in Character Studio to lock specific characters here.
+                      </p>
+                    )}
+
+                    {lockedCharacterKeys.length > 0 && (
+                      <label className="inline-flex items-center gap-2 text-[11px] text-text-secondary cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={focusPersonCrop}
+                          onChange={(e) => setFocusPersonCrop(e.target.checked)}
+                          className="rounded border-border text-indigo-500"
+                        />
+                        <span>Smart-crop vertical/square frame onto locked person</span>
+                      </label>
+                    )}
+                    {faceMatchNotice && (
+                      <p className="text-[11px] text-indigo-300">{faceMatchNotice}</p>
+                    )}
                   </div>
                 </>
               )}

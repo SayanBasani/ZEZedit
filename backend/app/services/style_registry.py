@@ -119,6 +119,7 @@ class ResolvedStyleConfig(BaseModel):
     energy: str
     min_duration_sec: float
     max_duration_sec: float
+    recommended_duration_sec: float = 45.0
     beat_max_sec: float
     transition_type: str
     transition_duration_sec: float
@@ -325,11 +326,11 @@ def _make_style_catalog() -> List[StyleSpec]:
                 pacing="music_driven",
                 mood="energetic",
                 energy="high",
-                beat_max_sec=5.5,
+                beat_max_sec=3.0,
                 transition_type="fade",
-                transition_duration_sec=0.12,
+                transition_duration_sec=0.10,
                 audio_mode="music_plus_original",
-                audio_fade_sec=0.02,
+                audio_fade_sec=0.03,
             ),
             user_options=["slow_mo_intensity", "speed_up_intensity", "beat_sensitivity", "music"],
         ),
@@ -1335,6 +1336,7 @@ class StyleRegistry:
         for num_field in (
             "min_duration_sec",
             "max_duration_sec",
+            "recommended_duration_sec",
             "beat_max_sec",
             "transition_duration_sec",
             "music_ducking_db",
@@ -1369,6 +1371,7 @@ class StyleRegistry:
             energy=d.energy,
             min_duration_sec=d.min_duration_sec,
             max_duration_sec=d.max_duration_sec,
+            recommended_duration_sec=d.recommended_duration_sec,
             beat_max_sec=d.beat_max_sec,
             transition_type=d.transition_type,
             transition_duration_sec=d.transition_duration_sec,

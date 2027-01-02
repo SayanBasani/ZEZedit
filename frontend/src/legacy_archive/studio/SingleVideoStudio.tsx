@@ -65,7 +65,7 @@ import {
 } from '../../types/highlights';
 import { ExportItem } from '../../types/exports';
 import { JobItem, MediaAssetItem, ProjectItem } from '../../types/projects';
-import { CandidateClipEditorModal } from './CandidateClipEditorModal';
+import { CandidateClipEditorModal } from '../../features/studio/CandidateClipEditorModal';
 
 export type AspectRatioOption = '9:16' | '1:1' | '16:9' | '4:5';
 

@@ -26,7 +26,19 @@ _STOPWORDS: Set[str] = {
     "no", "yes", "well", "like", "just", "right", "here", "there", "now", "what",
     "when", "where", "who", "which", "one", "two", "some", "all", "about", "shot",
     "scene", "visual", "frame", "keyframe", "speaker", "person", "people",
+    # Heuristic fallback telemetry boilerplate (prevents false topical edges between unrelated shots)
+    "multi", "strip", "motion", "emotion", "activity", "neutral", "calm", "minimal",
+    "ambient", "scenic", "detected", "local", "subject", "subjects", "medium", "wide",
+    # Common Hindi stopwords
+    "और", "है", "हैं", "था", "थे", "थी", "को", "का", "की", "के", "में", "से",
+    "पर", "यह", "वह", "जो", "तो", "भी", "ही", "कर", "हो", "नहीं", "एक", "इस", "उस",
 }
+
+_CONTENT_TOKEN_RE = re.compile(r"[a-zA-Z]{3,}|[\u0900-\u097f]{2,}|[\u3040-\u30ff\u4e00-\u9fff]{2,}")
+_BOILERPLATE_SUMMARY_RE = re.compile(
+    r"multi-frame strip\s*\([^)]*\)\.?|visual keyframe at\s+[0-9.]+s:[^.]*\.?|scene\s+\d+\s*\([^)]*\):\s*motion=[^[]*",
+    re.IGNORECASE,
+)
 
 _SETUP_CUES = ("?", "why", "how", "what", "who", "listen", "look", "wait", "if ", "unless", "suspect", "warning")
 _PAYOFF_CUES = ("because", "therefore", "that's why", "so that", "finally", "truth", "proved", "won", "escaped", "!")
@@ -41,8 +53,9 @@ _EMOTION_FAMILIES: Dict[str, Set[str]] = {
 
 
 def extract_content_tokens(text: str) -> Set[str]:
-    """Extract normalized topical tokens ignoring common stopwords and boilerplate."""
-    words = re.findall(r"[a-zA-Z]{3,}", (text or "").lower())
+    """Extract normalized topical tokens across Latin, Devanagari (Hindi), and CJK scripts, ignoring boilerplate."""
+    cleaned = _BOILERPLATE_SUMMARY_RE.sub(" ", text or "")
+    words = _CONTENT_TOKEN_RE.findall(cleaned.lower())
     return {w for w in words if w not in _STOPWORDS}
 
 
@@ -259,10 +272,23 @@ class NarrativeGraphEngine:
         else:
             char_score = 0.40  # neutral baseline when Re-ID had no clear faces in synthetic/audio clips
 
-        # 2. Causal & Topic Continuity
+        # 2. Causal & Topic Continuity — require topical, character/speaker, or temporal proximity bridge for setup->payoff
         topic_jaccard = _jaccard(node_a.topic_tokens, node_b.topic_tokens)
+        has_shared_char = bool(node_a.character_ids and node_b.character_ids and node_a.character_ids.intersection(node_b.character_ids))
+        has_shared_spk = bool(node_a.speaker_labels and node_b.speaker_labels and node_a.speaker_labels.intersection(node_b.speaker_labels))
+        pair_gap = max(0.0, node_b.start_time - node_a.end_time)
         causal_bonus = 0.0
-        if node_a.has_setup_cue and node_b.has_payoff_cue and node_b.start_time >= node_a.start_time:
+        if (
+            node_a.has_setup_cue
+            and node_b.has_payoff_cue
+            and node_b.start_time >= node_a.start_time
+            and (
+                topic_jaccard > 0.0
+                or has_shared_char
+                or has_shared_spk
+                or (not char_mismatch and pair_gap <= 30.0)
+            )
+        ):
             causal_bonus += 0.38
             reasons.append("setup -> payoff progression")
         elif (node_a.has_setup_cue or node_b.has_payoff_cue) and topic_jaccard > 0.0:
@@ -411,7 +437,7 @@ class NarrativeGraphEngine:
 
             while len(chosen) < 7 and acc_dur < target_dur:
                 best_candidate: Optional[NarrativeBeatNode] = None
-                best_edge: Optional[NarrativeEdge] = None
+                best_pair_edges: List[NarrativeEdge] = []
                 best_gain = -1.0
                 win_start = min(c.start_time for c in chosen)
                 win_end = max(c.end_time for c in chosen)
@@ -455,12 +481,13 @@ class NarrativeGraphEngine:
                     if gain > best_gain:
                         best_gain = gain
                         best_candidate = cand
-                        best_edge = pair_edges[-1]
+                        best_pair_edges = list(pair_edges)
 
-                if best_candidate is None or best_edge is None:
+                if best_candidate is None or not best_pair_edges:
                     break
                 chosen.append(best_candidate)
-                chosen_edges.append(best_edge)
+                # Accumulate ALL pairwise edges across the thread (never just the last edge)
+                chosen_edges.extend(best_pair_edges)
                 acc_dur += best_candidate.duration
 
             if len(chosen) < 2:

@@ -21,10 +21,313 @@ from app.models.entities import JobRecord
 
 logger = logging.getLogger("zezedit.jobs")
 
+import threading
+import time
+
+_SUBPROCESS_LOCK = threading.RLock()
+_ACTIVE_SUBPROCESSES: Dict[str, List[Any]] = {}
+_SUSPENDED_PIDS: Dict[str, set[int]] = {}
+_PAUSED_JOB_IDS: set[str] = set()
+_LIVE_WORKER_JOBS: set[str] = set()
+_PAUSE_WAKE_EVENTS: Dict[str, threading.Event] = {}
+
+
+def _get_wake_event(job_id: str) -> threading.Event:
+    with _SUBPROCESS_LOCK:
+        ev = _PAUSE_WAKE_EVENTS.get(job_id)
+        if ev is None:
+            ev = threading.Event()
+            if job_id not in _PAUSED_JOB_IDS:
+                ev.set()
+            _PAUSE_WAKE_EVENTS[job_id] = ev
+        return ev
+
+
+def set_job_pause_state(job_id: Optional[str], paused: bool) -> None:
+    if not job_id:
+        return
+    with _SUBPROCESS_LOCK:
+        ev = _PAUSE_WAKE_EVENTS.get(job_id)
+        if ev is None:
+            ev = threading.Event()
+            _PAUSE_WAKE_EVENTS[job_id] = ev
+        if paused:
+            _PAUSED_JOB_IDS.add(job_id)
+            ev.clear()
+        else:
+            _PAUSED_JOB_IDS.discard(job_id)
+            ev.set()
+
+
+def is_job_paused(job_id: Optional[str], db_path: Optional[Path] = None) -> bool:
+    if not job_id:
+        return False
+    with _SUBPROCESS_LOCK:
+        if job_id in _PAUSED_JOB_IDS:
+            return True
+    if db_path is not None:
+        try:
+            with sqlite_session(db_path) as conn:
+                row = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if row and row["status"] == "paused":
+                set_job_pause_state(job_id, True)
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def register_live_worker(job_id: Optional[str]) -> None:
+    if not job_id:
+        return
+    with _SUBPROCESS_LOCK:
+        _LIVE_WORKER_JOBS.add(job_id)
+
+
+def unregister_live_worker(job_id: Optional[str]) -> None:
+    if not job_id:
+        return
+    with _SUBPROCESS_LOCK:
+        _LIVE_WORKER_JOBS.discard(job_id)
+
+
+def has_live_worker_or_subprocess(job_id: Optional[str]) -> bool:
+    if not job_id:
+        return False
+    with _SUBPROCESS_LOCK:
+        if job_id in _LIVE_WORKER_JOBS:
+            return True
+        procs = _ACTIVE_SUBPROCESSES.get(job_id) or []
+        for p in procs:
+            try:
+                if p.poll() is None:
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def _suspend_pid_and_children(pid: int, tracked: set[int]) -> int:
+    if psutil is None or pid <= 0 or pid == os.getpid():
+        return 0
+    count = 0
+    try:
+        if not psutil.pid_exists(pid):
+            return 0
+        proc = psutil.Process(pid)
+        try:
+            children = proc.children(recursive=True)
+        except Exception:
+            children = []
+        for target in children + [proc]:
+            try:
+                tpid = int(target.pid)
+                if tpid <= 0 or tpid == os.getpid() or tpid in tracked:
+                    continue
+                if target.status() != psutil.STATUS_STOPPED:
+                    target.suspend()
+                tracked.add(tpid)
+                count += 1
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            except Exception:
+                pass
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        pass
+    except Exception:
+        pass
+    return count
+
+
+def _resume_pid_and_children(pid: int, tracked: set[int]) -> int:
+    if psutil is None or pid <= 0 or pid == os.getpid():
+        return 0
+    count = 0
+    try:
+        if not psutil.pid_exists(pid):
+            tracked.discard(pid)
+            return 0
+        proc = psutil.Process(pid)
+        try:
+            children = proc.children(recursive=True)
+        except Exception:
+            children = []
+        for target in [proc] + children:
+            try:
+                tpid = int(target.pid)
+                if tpid <= 0 or tpid == os.getpid():
+                    continue
+                for _ in range(5):
+                    try:
+                        if target.status() != psutil.STATUS_STOPPED:
+                            break
+                        target.resume()
+                        count += 1
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        break
+                    except Exception:
+                        break
+                tracked.discard(tpid)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            except Exception:
+                pass
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        tracked.discard(pid)
+    except Exception:
+        pass
+    return count
+
+
+def register_active_subprocess(job_id: Optional[str], proc: Any) -> None:
+    if not job_id or proc is None:
+        return
+    with _SUBPROCESS_LOCK:
+        bucket = _ACTIVE_SUBPROCESSES.setdefault(job_id, [])
+        if proc not in bucket:
+            bucket.append(proc)
+        if job_id in _PAUSED_JOB_IDS:
+            tracked = _SUSPENDED_PIDS.setdefault(job_id, set())
+            _suspend_pid_and_children(int(getattr(proc, "pid", 0) or 0), tracked)
+
+
+def unregister_active_subprocess(job_id: Optional[str], proc: Any) -> None:
+    if not job_id or proc is None:
+        return
+    with _SUBPROCESS_LOCK:
+        bucket = _ACTIVE_SUBPROCESSES.get(job_id)
+        if bucket and proc in bucket:
+            bucket.remove(proc)
+        if bucket is not None and not bucket:
+            _ACTIVE_SUBPROCESSES.pop(job_id, None)
+        pid = int(getattr(proc, "pid", 0) or 0)
+        if pid and job_id in _SUSPENDED_PIDS:
+            _SUSPENDED_PIDS[job_id].discard(pid)
+            if not _SUSPENDED_PIDS[job_id]:
+                _SUSPENDED_PIDS.pop(job_id, None)
+
+
+def suspend_job_subprocesses(job_id: str) -> int:
+    if not job_id:
+        return 0
+    total = 0
+    with _SUBPROCESS_LOCK:
+        tracked = _SUSPENDED_PIDS.setdefault(job_id, set())
+        procs = list(_ACTIVE_SUBPROCESSES.get(job_id) or [])
+        alive = []
+        for proc in procs:
+            try:
+                if proc.poll() is None:
+                    alive.append(proc)
+                    total += _suspend_pid_and_children(int(getattr(proc, "pid", 0) or 0), tracked)
+            except Exception:
+                pass
+        if alive:
+            _ACTIVE_SUBPROCESSES[job_id] = alive
+        else:
+            _ACTIVE_SUBPROCESSES.pop(job_id, None)
+    return total
+
+
+def resume_job_subprocesses(job_id: str) -> int:
+    if not job_id:
+        return 0
+    total = 0
+    with _SUBPROCESS_LOCK:
+        tracked = _SUSPENDED_PIDS.setdefault(job_id, set())
+        procs = list(_ACTIVE_SUBPROCESSES.get(job_id) or [])
+        for proc in procs:
+            try:
+                total += _resume_pid_and_children(int(getattr(proc, "pid", 0) or 0), tracked)
+            except Exception:
+                pass
+        for leftover_pid in list(tracked):
+            total += _resume_pid_and_children(leftover_pid, tracked)
+        if not tracked:
+            _SUSPENDED_PIDS.pop(job_id, None)
+    return total
+
+
+def kill_job_subprocesses(job_id: str) -> int:
+    if not job_id:
+        return 0
+    killed = 0
+    with _SUBPROCESS_LOCK:
+        resume_job_subprocesses(job_id)
+        procs = list(_ACTIVE_SUBPROCESSES.pop(job_id, []))
+        _SUSPENDED_PIDS.pop(job_id, None)
+    for proc in procs:
+        try:
+            pid = int(getattr(proc, "pid", 0) or 0)
+            if pid > 0 and pid != os.getpid() and psutil is not None and psutil.pid_exists(pid):
+                ps_proc = psutil.Process(pid)
+                for ch in ps_proc.children(recursive=True):
+                    try:
+                        if ch.pid != os.getpid():
+                            ch.kill()
+                    except Exception:
+                        pass
+                ps_proc.kill()
+                killed += 1
+            elif proc.poll() is None:
+                proc.kill()
+                killed += 1
+        except Exception:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                    killed += 1
+            except Exception:
+                pass
+    set_job_pause_state(job_id, False)
+    return killed
+
+
+def wait_if_paused(
+    job_id: Optional[str],
+    db_path: Optional[Path] = None,
+    poll_interval: float = 0.2,
+    stop_check: Optional[Any] = None,
+) -> str:
+    """Block cooperatively while job is paused; returns 'running', 'cancelled', or 'terminal'."""
+    if not job_id:
+        return "running"
+    while True:
+        if stop_check is not None:
+            try:
+                if stop_check():
+                    return "cancelled"
+            except Exception:
+                pass
+        status_val: Optional[str] = None
+        if db_path is not None:
+            try:
+                with sqlite_session(db_path) as conn:
+                    row = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+                if row:
+                    status_val = str(row["status"])
+            except Exception:
+                pass
+        if status_val in ("cancelling", "cancelled"):
+            set_job_pause_state(job_id, False)
+            return "cancelled"
+        if status_val in ("failed", "interrupted", "completed"):
+            set_job_pause_state(job_id, False)
+            return "terminal"
+        paused = (status_val == "paused") if status_val is not None else is_job_paused(job_id)
+        if not paused:
+            set_job_pause_state(job_id, False)
+            return "running"
+        set_job_pause_state(job_id, True)
+        ev = _get_wake_event(job_id)
+        ev.wait(timeout=poll_interval)
+
+
 # Valid state transition matrix
 VALID_TRANSITIONS: Dict[str, set[str]] = {
-    "queued": {"running", "cancelling", "cancelled"},
-    "running": {"running", "cancelling", "cancelled", "completed", "failed", "interrupted"},
+    "queued": {"running", "paused", "cancelling", "cancelled"},
+    "running": {"running", "paused", "cancelling", "cancelled", "completed", "failed", "interrupted"},
+    "paused": {"running", "queued", "paused", "cancelling", "cancelled", "interrupted", "failed"},
     "cancelling": {"cancelling", "cancelled", "failed"},
     "cancelled": {"queued"},  # Re-enqueue
     "completed": set(),       # Terminal
@@ -366,10 +669,302 @@ class JobOrchestrator:
 
         return self.get_job(job_id)
 
+    def _sync_linked_statuses(
+        self,
+        conn,
+        job_id: str,
+        run_status: Optional[str] = None,
+        export_status: Optional[str] = None,
+        stage: Optional[str] = None,
+        error_message: Optional[str] = None,
+        terminal: bool = False,
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            if run_status is not None:
+                if terminal:
+                    conn.execute(
+                        """
+                        UPDATE analysis_runs
+                        SET status = ?,
+                            current_stage = COALESCE(?, current_stage),
+                            error_message = COALESCE(?, error_message),
+                            updated_at = ?,
+                            completed_at = COALESCE(completed_at, ?)
+                        WHERE job_id = ? AND status IN ('running', 'pending', 'queued', 'paused')
+                        """,
+                        (run_status, stage, error_message, now, now, job_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE analysis_runs
+                        SET status = ?,
+                            current_stage = COALESCE(?, current_stage),
+                            updated_at = ?
+                        WHERE job_id = ? AND status IN ('running', 'pending', 'queued', 'paused')
+                        """,
+                        (run_status, stage, now, job_id),
+                    )
+            if export_status is not None:
+                if terminal:
+                    conn.execute(
+                        """
+                        UPDATE exports
+                        SET status = ?,
+                            error_message = COALESCE(?, error_message),
+                            completed_at = COALESCE(completed_at, ?)
+                        WHERE render_job_id = ? AND status IN ('rendering', 'queued', 'paused')
+                        """,
+                        (export_status, error_message, now, job_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE exports
+                        SET status = ?
+                        WHERE render_job_id = ? AND status IN ('rendering', 'queued', 'paused')
+                        """,
+                        (export_status, job_id),
+                    )
+        except Exception:
+            pass
+
+    def pause_job(self, job_id: str) -> JobRecord:
+        """Pause a queued or running job cleanly, suspending any child subprocesses."""
+        job = self.get_job(job_id)
+        if job.status == "paused":
+            set_job_pause_state(job_id, True)
+            suspend_job_subprocesses(job_id)
+            return job
+        if job.status not in ("queued", "running"):
+            raise AppError(
+                code="INVALID_JOB_TRANSITION",
+                message=f"Cannot pause job in status '{job.status}'.",
+                status_code=400,
+            )
+
+        now = datetime.now(timezone.utc).isoformat()
+        cp = dict(job.checkpoint_data or {})
+        cp["paused_from_status"] = job.status
+        cp["paused_from_stage"] = job.current_stage or job.status
+        cp["paused_at"] = now
+
+        set_job_pause_state(job_id, True)
+        suspend_job_subprocesses(job_id)
+        if job.worker_pid and int(job.worker_pid) != os.getpid():
+            with _SUBPROCESS_LOCK:
+                tracked = _SUSPENDED_PIDS.setdefault(job_id, set())
+                _suspend_pid_and_children(int(job.worker_pid), tracked)
+
+        with sqlite_session(self.db_path) as conn:
+            conn.execute(
+                "UPDATE jobs SET checkpoint_data_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(cp), now, job_id),
+            )
+            self._sync_linked_statuses(
+                conn,
+                job_id,
+                run_status="paused",
+                export_status="paused",
+                stage=f"paused ({cp['paused_from_stage']})",
+            )
+            child_rows = conn.execute(
+                "SELECT id FROM jobs WHERE parent_job_id = ? AND status IN ('queued', 'running')",
+                (job_id,),
+            ).fetchall()
+
+        base_stage = str(job.current_stage or job.status)
+        paused_stage = base_stage if base_stage.startswith("paused") else f"paused ({base_stage})"
+        paused_job = self.transition_job_state(job_id, "paused", stage=paused_stage)
+
+        for cr in child_rows:
+            try:
+                self.pause_job(str(cr["id"]))
+            except Exception:
+                pass
+        return paused_job
+
+    def resume_job(self, job_id: str) -> JobRecord:
+        """Resume a paused job either in-place (live worker/subprocess) or back into the queue."""
+        job = self.get_job(job_id)
+        if job.status in ("running", "queued"):
+            set_job_pause_state(job_id, False)
+            resume_job_subprocesses(job_id)
+            return job
+        if job.status != "paused":
+            raise AppError(
+                code="INVALID_JOB_TRANSITION",
+                message=f"Cannot resume job in status '{job.status}'.",
+                status_code=400,
+            )
+
+        cp = dict(job.checkpoint_data or {})
+        prior_stage = str(cp.get("paused_from_stage") or "running")
+        if prior_stage.startswith("paused (") and prior_stage.endswith(")"):
+            prior_stage = prior_stage[len("paused ("):-1] or "running"
+
+        live_worker = has_live_worker_or_subprocess(job_id)
+        if not live_worker and job.worker_pid and int(job.worker_pid) != os.getpid() and psutil is not None:
+            try:
+                live_worker = psutil.pid_exists(int(job.worker_pid))
+            except Exception:
+                live_worker = False
+
+        with sqlite_session(self.db_path) as conn:
+            child_rows = conn.execute(
+                "SELECT id FROM jobs WHERE parent_job_id = ? AND status = 'paused'",
+                (job_id,),
+            ).fetchall()
+
+        if live_worker:
+            resume_job_subprocesses(job_id)
+            if job.worker_pid and int(job.worker_pid) != os.getpid():
+                with _SUBPROCESS_LOCK:
+                    tracked = _SUSPENDED_PIDS.setdefault(job_id, set())
+                    _resume_pid_and_children(int(job.worker_pid), tracked)
+            resumed = self.transition_job_state(job_id, "running", stage=prior_stage)
+            with sqlite_session(self.db_path) as conn:
+                self._sync_linked_statuses(
+                    conn,
+                    job_id,
+                    run_status="running",
+                    export_status="rendering",
+                    stage=prior_stage,
+                )
+            set_job_pause_state(job_id, False)
+        else:
+            resumed = self.transition_job_state(
+                job_id,
+                "queued",
+                stage=prior_stage if prior_stage != "paused" else "resumed_queued",
+                worker_pid=None,
+                worker_id=None,
+            )
+            with sqlite_session(self.db_path) as conn:
+                self._sync_linked_statuses(
+                    conn,
+                    job_id,
+                    run_status="queued",
+                    export_status="queued",
+                    stage="queued",
+                )
+            set_job_pause_state(job_id, False)
+            try:
+                self.dispatch_queued_jobs()
+            except Exception:
+                pass
+
+        for cr in child_rows:
+            try:
+                self.resume_job(str(cr["id"]))
+            except Exception:
+                pass
+        return resumed
+
+    def restart_job(self, job_id: str) -> JobRecord:
+        """Cleanly cancel any active run for job_id and launch a fresh attempt from 0%."""
+        job = self.get_job(job_id)
+        now = datetime.now(timezone.utc).isoformat()
+
+        with sqlite_session(self.db_path) as conn:
+            child_rows = conn.execute(
+                "SELECT id FROM jobs WHERE parent_job_id = ? AND status IN ('queued', 'running', 'paused', 'cancelling')",
+                (job_id,),
+            ).fetchall()
+        for cr in child_rows:
+            try:
+                self.request_cancellation(str(cr["id"]))
+            except Exception:
+                pass
+
+        if job.status in ("queued", "running", "paused", "cancelling"):
+            kill_job_subprocesses(job_id)
+            if job.worker_pid and int(job.worker_pid) != os.getpid():
+                self._terminate_pid_tree(int(job.worker_pid))
+            with sqlite_session(self.db_path) as conn:
+                conn.execute(
+                    """
+                    UPDATE jobs
+                    SET status = 'cancelled',
+                        current_stage = 'restarted_by_user',
+                        error_message = 'Restarted by user',
+                        cancellation_requested_at = COALESCE(cancellation_requested_at, ?),
+                        cancelled_at = COALESCE(cancelled_at, ?),
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, now, now, job_id),
+                )
+                self._sync_linked_statuses(
+                    conn,
+                    job_id,
+                    run_status="cancelled",
+                    export_status="cancelled",
+                    stage="restarted_by_user",
+                    error_message="Restarted by user",
+                    terminal=True,
+                )
+
+        if job.job_type in ("style_batch_generate", "creative_batch"):
+            from app.services.creative_batch_service import CreativeBatchService
+
+            batch_svc = CreativeBatchService(settings=self.settings, db_path=self.db_path)
+            batch_res = batch_svc.restart_batch(job_id)
+            return self.get_job(batch_res.batch_job_id)
+
+        new_job = self.create_job(
+            job_type=job.job_type,
+            project_id=job.project_id,
+            input_config=dict(job.input_config or {}),
+            priority=job.priority,
+            max_attempts=max(int(job.max_attempts or 3), 3),
+            media_asset_id=job.media_asset_id,
+            parent_job_id=job.parent_job_id,
+            auto_dispatch=False,
+        )
+        with sqlite_session(self.db_path) as conn:
+            if job.job_type == "media_analysis":
+                run_id = (job.input_config or {}).get("run_id")
+                if run_id:
+                    conn.execute(
+                        """
+                        UPDATE analysis_runs
+                        SET job_id = ?,
+                            status = 'queued',
+                            progress_pct = 0.0,
+                            current_stage = 'queued',
+                            error_message = NULL,
+                            started_at = NULL,
+                            completed_at = NULL,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (new_job.id, now, run_id),
+                    )
+            elif job.job_type in ("export_render", "timeline_render"):
+                conn.execute(
+                    """
+                    UPDATE exports
+                    SET render_job_id = ?,
+                        status = 'queued',
+                        error_message = NULL,
+                        completed_at = NULL
+                    WHERE render_job_id = ? AND status IN ('queued', 'cancelled', 'failed', 'paused')
+                    """,
+                    (new_job.id, job.id),
+                )
+
+        try:
+            self.dispatch_queued_jobs()
+        except Exception:
+            pass
+        return self.get_job(new_job.id)
+
     def request_cancellation(self, job_id: str) -> JobRecord:
         """
         Request cancellation of a job.
-        If queued: transitions to 'cancelled' immediately.
+        If queued or paused: transitions to 'cancelled' immediately and terminates any suspended child PIDs.
         If running: transitions to 'cancelling', terminates worker subprocesses safely, and transitions to 'cancelled'.
         """
         job = self.get_job(job_id)
@@ -380,22 +975,66 @@ class JobOrchestrator:
                 status_code=400,
             )
 
-        if job.status == "queued":
-            return self.transition_job_state(job_id, "cancelled", stage="cancelled_before_run")
+        with sqlite_session(self.db_path) as conn:
+            child_rows = conn.execute(
+                "SELECT id FROM jobs WHERE parent_job_id = ? AND status IN ('queued', 'running', 'paused', 'cancelling')",
+                (job_id,),
+            ).fetchall()
+
+        killed_sub = kill_job_subprocesses(job_id)
+        set_job_pause_state(job_id, False)
+
+        result_job: JobRecord
+        if job.status in ("queued", "paused"):
+            if job.worker_pid and int(job.worker_pid) != os.getpid():
+                self._terminate_pid_tree(int(job.worker_pid))
+            stage_label = "cancelled_before_run" if job.status == "queued" else "cancelled_by_user"
+            result_job = self.transition_job_state(job_id, "cancelled", stage=stage_label)
+            with sqlite_session(self.db_path) as conn:
+                self._sync_linked_statuses(
+                    conn,
+                    job_id,
+                    run_status="cancelled",
+                    export_status="cancelled",
+                    stage=stage_label,
+                    error_message="Cancelled by user",
+                    terminal=True,
+                )
         elif job.status == "running":
             # Cooperative cancellation transition
             cancelling_job = self.transition_job_state(job_id, "cancelling", stage="cancellation_requested")
-            # If worker PID is known, terminate child process tree safely
-            if job.worker_pid:
-                self._terminate_pid_tree(job.worker_pid)
+            # If worker PID or child subprocess is known, terminate process tree safely
+            if job.worker_pid or killed_sub > 0:
+                if job.worker_pid:
+                    self._terminate_pid_tree(job.worker_pid)
                 # When PID was actively terminated, also mark cancelled immediately
-                return self.transition_job_state(job_id, "cancelled", stage="cancelled_by_user")
-            return cancelling_job
+                result_job = self.transition_job_state(job_id, "cancelled", stage="cancelled_by_user")
+                with sqlite_session(self.db_path) as conn:
+                    self._sync_linked_statuses(
+                        conn,
+                        job_id,
+                        run_status="cancelled",
+                        export_status="cancelled",
+                        stage="cancelled_by_user",
+                        error_message="Cancelled by user",
+                        terminal=True,
+                    )
+            else:
+                result_job = cancelling_job
         elif job.status == "cancelling":
-            if job.worker_pid:
-                self._terminate_pid_tree(job.worker_pid)
-            return self.transition_job_state(job_id, "cancelled", stage="cancelled_by_user")
-        return job
+            if job.worker_pid or killed_sub > 0:
+                if job.worker_pid:
+                    self._terminate_pid_tree(job.worker_pid)
+            result_job = self.transition_job_state(job_id, "cancelled", stage="cancelled_by_user")
+        else:
+            result_job = job
+
+        for cr in child_rows:
+            try:
+                self.request_cancellation(str(cr["id"]))
+            except Exception:
+                pass
+        return result_job
 
     def _terminate_pid_tree(self, pid: int) -> bool:
         """Safely terminate a worker process tree (e.g. child FFmpeg or dedicated external worker)."""
@@ -757,6 +1396,7 @@ class JobOrchestrator:
 
         def _worker():
             try:
+                register_live_worker(job.id)
                 if job.job_type == "export_render":
                     from app.services.export_service import ExportService
                     svc = ExportService(settings=self.settings, db_path=self.db_path)
@@ -859,10 +1499,13 @@ class JobOrchestrator:
             except Exception as exc:
                 logger.exception("Background execution of claimed job %s failed: %s", job.id, exc)
                 try:
-                    self.fail_job(job.id, str(exc))
+                    cur_job = self.get_job(job.id)
+                    if cur_job.status not in ("cancelling", "cancelled", "paused"):
+                        self.fail_job(job.id, str(exc))
                 except Exception:
                     pass
             finally:
+                unregister_live_worker(job.id)
                 try:
                     self.dispatch_queued_jobs()
                 except Exception:
@@ -969,6 +1612,7 @@ class JobOrchestrator:
                 "total_jobs": len(rows),
                 "queued": 0,
                 "running": 0,
+                "paused": 0,
                 "completed": 0,
                 "failed": 0,
                 "cancelled": 0,
@@ -983,6 +1627,9 @@ class JobOrchestrator:
                 # Group statuses
                 if status == "running":
                     stats["running"] += 1
+                    stats["active_job_ids"].append(jid)
+                elif status == "paused":
+                    stats["paused"] += 1
                     stats["active_job_ids"].append(jid)
                 elif status in ("queued", "pending"):
                     stats["queued"] += 1
@@ -1018,8 +1665,10 @@ class JobOrchestrator:
             for ev in events:
                 logs.append(f"[{ev['created_at']}] {ev['event_type'].upper()}: {ev['event_summary']}")
 
-        if job.completed_at:
+        if job.completed_at and job.status == "completed":
             logs.append(f"[{job.completed_at}] Job completed successfully.")
+        elif job.completed_at and job.status in ("failed", "interrupted"):
+            logs.append(f"[{job.completed_at}] Job ended with status '{job.status}'.")
         if job.cancelled_at:
             logs.append(f"[{job.cancelled_at}] Job cancelled by user.")
         if job.error_message:
@@ -1047,8 +1696,8 @@ class JobOrchestrator:
     ) -> JobRecord:
         """Record periodic worker heartbeat, updating updated_at and optional checkpoint data for running jobs only."""
         job = self.get_job(job_id)
-        if job.status in ("completed", "cancelled", "failed", "cancelling", "interrupted"):
-            # Terminal and cancelling states must never be mutated by late worker heartbeats
+        if job.status in ("completed", "cancelled", "failed", "cancelling", "interrupted", "paused"):
+            # Terminal, cancelling, and paused states must never be mutated by late worker heartbeats
             return job
 
         # Enforce monotonic non-decreasing progress and 99.0% cap during heartbeat

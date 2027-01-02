@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import html
 import logging
+import platform
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from app.models.export import CaptionConfig
 from app.models.timeline import (
@@ -106,6 +107,73 @@ def format_vtt_timestamp(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
 
 
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+_LATIN_ONLY_FONTS = frozenset({"inter", "arial", "roboto", "helvetica", "montserrat", "poppins", "impact", "bebas neue"})
+
+
+def _has_devanagari(text: str) -> bool:
+    return bool(text and _DEVANAGARI_RE.search(text))
+
+
+def _resolve_ass_font(font_family: str, sample_text: str) -> str:
+    """ZE-28.6: Automatically substitute a Devanagari-capable font when Hindi text uses Latin-only fonts."""
+    fam = (font_family or "Inter").strip() or "Inter"
+    if _has_devanagari(sample_text) and fam.lower() in _LATIN_ONLY_FONTS:
+        return "Nirmala UI" if platform.system() == "Windows" else "Noto Sans Devanagari"
+    return fam
+
+
+def resolve_safe_zone_margin_v(
+    canvas_height: int,
+    *,
+    layout_template: Optional[str] = None,
+    has_pip_bottom: bool = False,
+    default_margin_v: int = 150,
+    is_vertical_shorts: bool = True,
+) -> int:
+    """Compute bottom safe-zone MarginV avoiding Shorts UI chrome, layouts & bottom PiP boxes."""
+    h = max(240, int(canvas_height))
+    tpl = (layout_template or "").strip().lower()
+    base = max(20, int(round(default_margin_v * (h / 1920.0))))
+    if is_vertical_shorts:
+        # Keep captions above YouTube Shorts / Reels title & button chrome (~18% from bottom)
+        base = max(base, int(round(h * 0.18)))
+    if tpl == "blur_stack_vs":
+        base = max(base, int(round(h * 0.21)))
+    elif tpl == "split_50_50":
+        # Sit comfortably inside lower half away from center split line
+        base = max(base, int(round(h * 0.24)))
+    elif tpl == "meme_card":
+        base = max(base, int(round(h * 0.20)))
+    if has_pip_bottom:
+        base = max(base, int(round(h * 0.28)))
+    return min(int(round(h * 0.42)), base)
+
+
+def _insert_wrap_break_if_needed(tokens: List[str], plain_words: List[str], max_chars_per_line: int) -> str:
+    """Join formatted ASS karaoke tokens with \\N wrapping when exceeding approximate line width."""
+    if len(tokens) <= 1 or max_chars_per_line <= 0:
+        return " ".join(tokens)
+    total_len = sum(len(w) for w in plain_words) + max(0, len(plain_words) - 1)
+    if total_len <= max_chars_per_line:
+        return " ".join(tokens)
+    lines: List[str] = []
+    curr_toks: List[str] = []
+    curr_len = 0
+    for tok, pw in zip(tokens, plain_words):
+        add_len = len(pw) + (1 if curr_toks else 0)
+        if curr_toks and (curr_len + add_len) > max_chars_per_line:
+            lines.append(" ".join(curr_toks))
+            curr_toks = [tok]
+            curr_len = len(pw)
+        else:
+            curr_toks.append(tok)
+            curr_len += add_len
+    if curr_toks:
+        lines.append(" ".join(curr_toks))
+    return r"\N".join(lines)
+
+
 class CaptionEngine:
     """Compiles transcript segments and word timestamps into styled .ass, .srt, and .vtt files."""
 
@@ -144,12 +212,18 @@ class CaptionEngine:
         back_ass = hex_to_ass_color("#000000", alpha=120)
 
         bold_val = -1 if self.config.bold else 0
+        is_karaoke_mode = self.config.mode in ("word_highlight", "karaoke_highlight")
+        # In ASS v4+ \k/\kf semantics, SecondaryColour = unspoken (pre-highlight) and PrimaryColour = spoken (highlighted)
+        style_primary_ass = highlight_ass if is_karaoke_mode else primary_ass
+        style_secondary_ass = primary_ass if is_karaoke_mode else highlight_ass
         scale_factor = canvas_height / 1920.0
         base_font_size = clamp_font_size(getattr(self.config, "font_size", 24), min_size=MIN_SUBTITLE_FONT_SIZE, max_size=MAX_SUBTITLE_FONT_SIZE, default=24)
         effective_font_size = max(MIN_SUBTITLE_FONT_SIZE, min(MAX_SUBTITLE_FONT_SIZE, int(round(base_font_size * scale_factor))))
         effective_outline = round(self.config.outline_width * scale_factor, 1)
         effective_shadow = round(self.config.shadow_depth * scale_factor, 1)
         effective_margin_v = max(20, int(round(self.config.margin_v * scale_factor)))
+        sample_all_text = " ".join(str(s.get("text", "")) for s in active_segments)
+        eff_font_family = _resolve_ass_font(self.config.font_family, sample_all_text)
 
         header = f"""[Script Info]
 Title: ZezEdit Generated Subtitles
@@ -161,7 +235,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{self.config.font_family},{effective_font_size},{primary_ass},{highlight_ass},{outline_ass},{back_ass},{bold_val},0,0,0,100,100,0,0,1,{effective_outline},{effective_shadow},{self.config.alignment},40,40,{effective_margin_v},1
+Style: Default,{eff_font_family},{effective_font_size},{style_primary_ass},{style_secondary_ass},{outline_ass},{back_ass},{bold_val},0,0,0,100,100,0,0,1,{effective_outline},{effective_shadow},{self.config.alignment},40,40,{effective_margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -172,7 +246,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             events = self._build_true_karaoke_events(
                 active_segments, clip_start_time, clip_end_time, primary_ass, highlight_ass
             )
-        elif self.config.mode == "phrase":
+        elif self.config.mode in ("phrase", "sentence"):
             events = self._build_phrase_events(active_segments, clip_start_time, clip_end_time)
         else:
             events = self._build_standard_events(active_segments, clip_start_time, clip_end_time)
@@ -191,6 +265,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         output_file_path: Path,
         canvas_width: int = 1080,
         canvas_height: int = 1920,
+        *,
+        layout_template: Optional[str] = None,
+        has_pip_bottom: bool = False,
+        max_lines: int = 2,
     ) -> Optional[Path]:
         """Generate a valid ASS subtitle file directly from timeline caption/text clips."""
         if not clips:
@@ -199,6 +277,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         output_file_path.parent.mkdir(parents=True, exist_ok=True)
 
         scale_factor = canvas_height / 1920.0
+        is_vertical = canvas_height > canvas_width
         events: List[str] = []
         styles_map: Dict[str, str] = {}
 
@@ -206,7 +285,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             props = cl.content_props
             style_name = f"Style_{idx}"
 
-            font_family = getattr(props, "font_family", "Inter") or "Inter"
+            raw_clip_text = str(getattr(props, "text", "") or cl.name or "")
+            font_family = _resolve_ass_font(getattr(props, "font_family", "Inter") or "Inter", raw_clip_text)
             raw_size = getattr(props, "font_size", 48)
             is_banner_text = getattr(cl, "clip_type", None) in ("text",) or getattr(getattr(cl, "clip_type", None), "value", None) == "text"
             if is_banner_text:
@@ -226,7 +306,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             effective_outline = round(outline_w * scale_factor, 1)
             effective_shadow = round(shadow_d * scale_factor, 1)
             margin_v = int(getattr(props, "margin_v", 150) or 150)
-            effective_margin_v = max(20, int(round(margin_v * scale_factor)))
+            if is_banner_text:
+                effective_margin_v = max(20, int(round(margin_v * scale_factor)))
+            else:
+                effective_margin_v = resolve_safe_zone_margin_v(
+                    canvas_height,
+                    layout_template=layout_template,
+                    has_pip_bottom=has_pip_bottom,
+                    default_margin_v=margin_v,
+                    is_vertical_shorts=is_vertical,
+                )
 
             color = getattr(props, "color", "#FFFFFF") or "#FFFFFF"
             highlight_color = getattr(props, "highlight_color", "#FFD700") or "#FFD700"
@@ -258,9 +347,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 elif tp_y >= 0.25:
                     effective_margin_v = max(28, int(round(canvas_height * max(0.04, min(0.35, (1.0 - tp_y) * 0.42)))))
 
+            words = getattr(props, "words", []) or []
+            mp = getattr(cl, "motion_props", None)
+            has_karaoke = bool(words and anim_preset != "none" and not (mp and (mp.motion_graphics_preset_id or mp.title_text)))
+            # ASS v4+ \k/\kf: PrimaryColour is spoken/highlighted, SecondaryColour is unspoken/base
+            tl_primary_ass = secondary_ass if has_karaoke else primary_ass
+            tl_secondary_ass = primary_ass if has_karaoke else secondary_ass
+            raw_weight = str(getattr(props, "font_weight", "bold") or "bold").lower()
+            tl_bold_val = 0 if raw_weight in ("normal", "regular", "400", "300", "light") else -1
+
             styles_map[style_name] = (
-                f"Style: {style_name},{font_family},{effective_font_size},{primary_ass},{secondary_ass},"
-                f"{outline_ass},{back_ass},-1,0,0,0,100,100,0,0,1,{effective_outline},{effective_shadow},"
+                f"Style: {style_name},{font_family},{effective_font_size},{tl_primary_ass},{tl_secondary_ass},"
+                f"{outline_ass},{back_ass},{tl_bold_val},0,0,0,100,100,0,0,1,{effective_outline},{effective_shadow},"
                 f"{align_val},40,40,{effective_margin_v},1"
             )
 
@@ -269,9 +367,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             c_end = cl.timeline_end
             start_str = format_ass_timestamp(c_start)
             end_str = format_ass_timestamp(c_end)
-
-            words = getattr(props, "words", []) or []
-            mp = getattr(cl, "motion_props", None)
 
             if mp and (mp.motion_graphics_preset_id or mp.title_text):
                 title = sanitize_ass_text(mp.title_text or props.text or cl.name)
@@ -294,7 +389,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     if subtitle:
                         dialogue_body += f"\\N{{\\b0\\fs{int(22*scale_factor)}\\c{acc_col}}}{subtitle}"
             elif words and anim_preset != "none":
-                dialogue_body = self._format_words_with_preset(words, c_start, c_end, anim_preset, primary_ass, secondary_ass)
+                approx_max_chars = max(12, int((canvas_width - 80) / max(10.0, effective_font_size * 0.56))) if max_lines >= 2 else 0
+                dialogue_body = self._format_words_with_preset(
+                    words,
+                    c_start,
+                    c_end,
+                    anim_preset,
+                    primary_ass,
+                    secondary_ass,
+                    max_chars_per_line=approx_max_chars,
+                )
             else:
                 dialogue_body = sanitize_ass_text(props.text or cl.name)
 
@@ -330,9 +434,12 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
         preset: str,
         base_color_ass: str,
         highlight_color_ass: str,
+        *,
+        max_chars_per_line: int = 0,
     ) -> str:
-        """Format a list of words using true ASS karaoke or transform tags."""
+        """Format a list of words using true ASS karaoke tags + silent inter-word pause spacers."""
         tokens: List[str] = []
+        plain_words: List[str] = []
 
         # Condition words to ensure strictly positive centisecond durations
         word_dicts: List[Dict[str, Any]] = []
@@ -346,27 +453,36 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 
         cond_res = condition_word_timings(word_dicts, segment_start=clip_start, segment_end=clip_end)
         cond_words = cond_res.words
+        prev_end: Optional[float] = None
 
         for idx, cw in enumerate(cond_words):
+            # ZE-28.6: Insert silent {\k<gap>} spacer when speaker pauses >= 60ms between words
+            spacer = ""
+            if prev_end is not None and (cw.start - prev_end) >= 0.06:
+                gap_cs = max(1, int(round((cw.start - prev_end) * 100)))
+                spacer = f"{{\\k{gap_cs}}}"
+            elif prev_end is None and (cw.start - clip_start) >= 0.06:
+                lead_cs = max(1, int(round((cw.start - clip_start) * 100)))
+                spacer = f"{{\\k{lead_cs}}}"
+
             raw_w = sanitize_ass_text(cw.word)
             dur_seconds = max(DEFAULT_MIN_WORD_DURATION, cw.end - cw.start)
             cs_dur = max(8, int(round(dur_seconds * 100)))  # At least 8 centiseconds (80ms)
 
             if preset == "smooth_color":
-                tokens.append(f"{{\\kf{cs_dur}}}{raw_w}")
+                tokens.append(f"{spacer}{{\\kf{cs_dur}}}{raw_w}")
             elif preset == "bounce":
-                # Scale bounce active word
                 mid_cs = max(4, cs_dur // 2)
-                tokens.append(f"{{\\t(0,{mid_cs * 10},\\fscx120\\fscy120)\\t({mid_cs * 10},{cs_dur * 10},\\fscx100\\fscy100)\\k{cs_dur}}}{raw_w}")
+                tokens.append(f"{spacer}{{\\t(0,{mid_cs * 10},\\fscx120\\fscy120)\\t({mid_cs * 10},{cs_dur * 10},\\fscx100\\fscy100)\\k{cs_dur}}}{raw_w}")
             elif preset == "pop":
-                # Quick pop flare
                 flare_ms = min(100, cs_dur * 10)
-                tokens.append(f"{{\\t(0,{flare_ms},\\fscx135\\fscy135)\\t({flare_ms},{cs_dur * 10},\\fscx100\\fscy100)\\k{cs_dur}}}{raw_w}")
+                tokens.append(f"{spacer}{{\\t(0,{flare_ms},\\fscx135\\fscy135)\\t({flare_ms},{cs_dur * 10},\\fscx100\\fscy100)\\k{cs_dur}}}{raw_w}")
             else:
-                # Default 'karaoke_highlight': instantaneous word jump
-                tokens.append(f"{{\\k{cs_dur}}}{raw_w}")
+                tokens.append(f"{spacer}{{\\k{cs_dur}}}{raw_w}")
+            plain_words.append(raw_w)
+            prev_end = cw.end
 
-        return " ".join(tokens)
+        return _insert_wrap_break_if_needed(tokens, plain_words, max_chars_per_line)
 
     def _build_true_karaoke_events(
         self,
@@ -434,10 +550,16 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
             end_str = format_ass_timestamp(rel_end)
 
             karaoke_body = []
+            prev_w_end: Optional[float] = None
             for w in chunk:
+                spacer = ""
+                if prev_w_end is not None and (w.start - prev_w_end) >= 0.06:
+                    gap_cs = max(1, int(round((w.start - prev_w_end) * 100)))
+                    spacer = f"{{\\k{gap_cs}}}"
                 clean_text = sanitize_ass_text(w.word)
                 cs = max(8, int(round((w.end - w.start) * 100)))
-                karaoke_body.append(f"{{\\k{cs}}}{clean_text}")
+                karaoke_body.append(f"{spacer}{{\\k{cs}}}{clean_text}")
+                prev_w_end = w.end
 
             text = " ".join(karaoke_body)
             events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{text}")

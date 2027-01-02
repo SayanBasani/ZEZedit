@@ -5,16 +5,23 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
-  Search,
+  ScrollText,
   Trash2,
   Video,
   X,
   XCircle,
 } from 'lucide-react';
+import { SystemLogsModal } from './SystemLogsModal';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { FilterBar } from '../../components/ui/FilterBar';
+import { Tooltip } from '../../components/ui/Tooltip';
+import { confirmDialog } from '../../components/system/FeedbackDialog';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import {
   cancelJob,
   deleteJob,
@@ -22,9 +29,12 @@ import {
   fetchJobLogs,
   fetchJobs,
   fetchQueueStats,
+  pauseJob,
+  restartJob,
+  resumeJob,
   retryJob,
 } from '../../services/apiClient';
-import { usePageVisibility } from '../../services/pollingCoordinator';
+import { sharedPollingCoordinator, usePageVisibility } from '../../services/pollingCoordinator';
 import { JobItem, ProjectItem } from '../../types/projects';
 import { JobLogs, QueueStats } from '../../types/system';
 
@@ -35,7 +45,7 @@ export interface WorkingQueueViewProps {
   filterMediaAssetId?: string;
 }
 
-type StatusFilter = 'all' | 'running' | 'queued' | 'completed' | 'failed' | 'cancelled';
+type StatusFilter = 'all' | 'running' | 'paused' | 'queued' | 'completed' | 'failed' | 'cancelled';
 
 type CategoryFilter =
   | 'all'
@@ -88,10 +98,25 @@ function formatTimeOnly(isoString?: string | null): string {
   }
 }
 
+function resolveJobVideoAssetId(job: JobItem | null | undefined): string | null {
+  if (!job) return null;
+  if (job.job_type !== 'social_publish' && job.media_asset_id) {
+    return job.media_asset_id;
+  }
+  const cfg = (job.input_config || {}) as Record<string, unknown>;
+  if (typeof cfg.media_asset_id === 'string' && cfg.media_asset_id.trim()) {
+    return cfg.media_asset_id.trim();
+  }
+  if (Array.isArray(cfg.media_asset_ids) && typeof cfg.media_asset_ids[0] === 'string' && cfg.media_asset_ids[0].trim()) {
+    return cfg.media_asset_ids[0].trim();
+  }
+  return null;
+}
+
 export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
   projects: _projects = [],
   onOpenProject: _onOpenProject,
-  onOpenVideo: _onOpenVideo,
+  onOpenVideo,
   filterMediaAssetId,
 }) => {
   const [jobs, setJobs] = useState<JobItem[]>([]);
@@ -112,6 +137,8 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
   // Action status feedback
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
+  const [systemLogsOpen, setSystemLogsOpen] = useState(false);
+  const [systemLogsJobId, setSystemLogsJobId] = useState<string>('');
 
   const loadData = useCallback(async () => {
     try {
@@ -145,10 +172,22 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
 
   useEffect(() => {
     if (!autoRefresh || !isPageVisible || !hasActiveQueueWork) return;
-    const interval = setInterval(() => {
-      void loadData();
-    }, 3000);
-    return () => clearInterval(interval);
+    const unsub = sharedPollingCoordinator.subscribe(
+      'working-queue-refresh',
+      {
+        intervalMs: 3000,
+        maxBackoffMs: 30000,
+        pauseWhenHidden: true,
+        shouldPoll: () => autoRefresh && isPageVisible && hasActiveQueueWork,
+        fetcher: async () => {
+          await loadData();
+          return true;
+        },
+        onData: () => {},
+      },
+      false,
+    );
+    return () => unsub();
   }, [loadData, autoRefresh, isPageVisible, hasActiveQueueWork]);
 
   // Keep selectedJob synced with updated list
@@ -197,6 +236,66 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
     }
   };
 
+  const handlePause = async (jobId: string) => {
+    setActionPendingId(jobId);
+    try {
+      await pauseJob(jobId);
+      setActionMessage({ type: 'success', text: `Process ${jobId} paused.` });
+      await loadData();
+      if (selectedJobId === jobId) {
+        const logsData = await fetchJobLogs(jobId).catch(() => null);
+        if (logsData) setJobLogs(logsData);
+      }
+    } catch (err) {
+      setActionMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Pause failed',
+      });
+    } finally {
+      setActionPendingId(null);
+    }
+  };
+
+  const handleResume = async (jobId: string) => {
+    setActionPendingId(jobId);
+    try {
+      await resumeJob(jobId);
+      setActionMessage({ type: 'success', text: `Process ${jobId} resumed.` });
+      await loadData();
+      if (selectedJobId === jobId) {
+        const logsData = await fetchJobLogs(jobId).catch(() => null);
+        if (logsData) setJobLogs(logsData);
+      }
+    } catch (err) {
+      setActionMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Resume failed',
+      });
+    } finally {
+      setActionPendingId(null);
+    }
+  };
+
+  const handleRestart = async (jobId: string) => {
+    setActionPendingId(jobId);
+    try {
+      const res = await restartJob(jobId);
+      setActionMessage({ type: 'success', text: `Restarted process -> ${res.id} (from 0%).` });
+      await loadData();
+      if (selectedJobId === jobId) {
+        setSelectedJobId(res.id);
+        void handleOpenDetails(res);
+      }
+    } catch (err) {
+      setActionMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Restart failed',
+      });
+    } finally {
+      setActionPendingId(null);
+    }
+  };
+
   const handleRetry = async (jobId: string, newAttempt = true) => {
     setActionPendingId(jobId);
     try {
@@ -223,7 +322,13 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
   };
 
   const handleDeleteRecord = async (jobId: string) => {
-    if (!window.confirm(`Delete record for process ${jobId}? Associated video media will NOT be deleted.`)) {
+    const confirmed = await confirmDialog({
+      title: 'Delete Process Record',
+      message: `Delete record for process ${jobId}? Associated video media will NOT be deleted.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) {
       return;
     }
     setActionPendingId(jobId);
@@ -247,7 +352,13 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
   };
 
   const handleClearHistory = async () => {
-    if (!window.confirm('Delete all completed and cancelled process records? Active jobs will remain unaffected.')) {
+    const confirmed = await confirmDialog({
+      title: 'Clear Completed History',
+      message: 'Delete all completed and cancelled process records? Active jobs will remain unaffected.',
+      confirmLabel: 'Clear History',
+      destructive: true,
+    });
+    if (!confirmed) {
       return;
     }
     setLoading(true);
@@ -279,6 +390,9 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
     return Array.from(map.entries()).map(([id, title]) => ({ id, title }));
   }, [jobs]);
 
+  // Debounced search query
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 150);
+
   // Filtering
   const filteredJobs = useMemo(() => {
     return jobs.filter((job) => {
@@ -290,6 +404,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
       // Status filter
       if (statusFilter !== 'all') {
         if (statusFilter === 'running' && job.status !== 'running') return false;
+        if (statusFilter === 'paused' && job.status !== 'paused') return false;
         if (statusFilter === 'queued' && !['queued', 'pending'].includes(job.status)) return false;
         if (statusFilter === 'completed' && job.status !== 'completed') return false;
         if (statusFilter === 'failed' && !['failed', 'interrupted'].includes(job.status)) return false;
@@ -300,8 +415,8 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
         if (job.media_asset_id !== selectedVideoId) return false;
       }
       // Text search
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+      if (debouncedSearchQuery.trim()) {
+        const q = debouncedSearchQuery.toLowerCase();
         const matchesId = job.id.toLowerCase().includes(q);
         const matchesType = job.job_type.toLowerCase().includes(q);
         const matchesStage = (job.current_stage || '').toLowerCase().includes(q);
@@ -313,7 +428,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
       }
       return true;
     });
-  }, [jobs, categoryFilter, statusFilter, selectedVideoId, searchQuery]);
+  }, [jobs, categoryFilter, statusFilter, selectedVideoId, debouncedSearchQuery]);
 
   return (
     <div className="flex-1 flex flex-col h-full bg-canvas-subtle text-text-primary overflow-hidden select-none">
@@ -359,6 +474,20 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
           <Button
             size="sm"
             variant="outline"
+            onClick={() => {
+              setSystemLogsJobId('');
+              setSystemLogsOpen(true);
+            }}
+            className="flex items-center gap-1.5 text-xs"
+            title="View, filter, and download all structured system logs"
+          >
+            <ScrollText className="w-3.5 h-3.5" />
+            <span>View All Logs</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
             onClick={handleClearHistory}
             className="flex items-center gap-1.5 text-xs hover:border-red-500/50"
             title="Remove completed and cancelled process records"
@@ -398,7 +527,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
         {/* Metric Summary Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
           <div
             onClick={() => setStatusFilter('all')}
             className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
@@ -423,6 +552,21 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             </div>
             <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-indigo-600 dark:text-indigo-400">
               {stats?.running ?? jobs.filter((j) => j.status === 'running').length}
+            </div>
+          </div>
+
+          <div
+            onClick={() => setStatusFilter('paused')}
+            className={`p-3.5 rounded-xl bg-surface border cursor-pointer transition-colors ${
+              statusFilter === 'paused' ? 'border-amber-500 ring-1 ring-amber-500/20' : 'border-border hover:border-border-focus'
+            }`}
+          >
+            <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+              <Pause className="w-3.5 h-3.5" />
+              <span>Paused</span>
+            </div>
+            <div className="text-2xl font-semibold font-mono tabular-nums mt-1 text-amber-700 dark:text-amber-400">
+              {stats?.paused ?? jobs.filter((j) => j.status === 'paused').length}
             </div>
           </div>
 
@@ -602,7 +746,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
               <span className="text-[10px] font-medium text-text-muted mr-1">
                 Status:
               </span>
-              {(['all', 'running', 'queued', 'completed', 'failed', 'cancelled'] as StatusFilter[]).map((st) => (
+              {(['all', 'running', 'paused', 'queued', 'completed', 'failed', 'cancelled'] as StatusFilter[]).map((st) => (
                 <button
                   key={st}
                   onClick={() => setStatusFilter(st)}
@@ -617,24 +761,64 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
               ))}
             </div>
 
-            <div className="relative w-72">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by ID, type, video, or stage..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-surface border border-border text-xs text-text-primary focus:outline-none focus:border-indigo-500"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            <FilterBar
+              data-testid="working-queue-filter-bar"
+              searchValue={searchQuery}
+              onSearchChange={setSearchQuery}
+              searchPlaceholder="Search by ID, type, video, or stage..."
+              filterGroups={[
+                {
+                  id: 'category',
+                  label: 'Category',
+                  value: categoryFilter,
+                  options: [
+                    { value: 'all', label: 'All' },
+                    { value: 'media', label: 'Media' },
+                    { value: 'analysis', label: 'Analysis' },
+                    { value: 'generation', label: 'Generation' },
+                    { value: 'rendering', label: 'Rendering' },
+                    { value: 'storage', label: 'Storage' },
+                  ],
+                  onChange: (val) => setCategoryFilter(val as CategoryFilter),
+                },
+                {
+                  id: 'status',
+                  label: 'Status',
+                  value: statusFilter,
+                  options: [
+                    { value: 'all', label: 'All' },
+                    { value: 'running', label: 'Running' },
+                    { value: 'paused', label: 'Paused' },
+                    { value: 'queued', label: 'Queued' },
+                    { value: 'completed', label: 'Completed' },
+                    { value: 'failed', label: 'Failed' },
+                    { value: 'cancelled', label: 'Cancelled' },
+                  ],
+                  onChange: (val) => setStatusFilter(val as StatusFilter),
+                },
+                ...(videoOptions.length > 0
+                  ? [
+                      {
+                        id: 'video',
+                        label: 'Video',
+                        value: selectedVideoId,
+                        options: [
+                          { value: 'all', label: `All Videos (${videoOptions.length})` },
+                          ...videoOptions.map((opt) => ({ value: opt.id, label: opt.title })),
+                        ],
+                        onChange: (val: string) => setSelectedVideoId(val),
+                      },
+                    ]
+                  : []),
+              ]}
+              onResetAll={() => {
+                setSearchQuery('');
+                setCategoryFilter('all');
+                setStatusFilter('all');
+                setSelectedVideoId('all');
+              }}
+              resultCount={`${filteredJobs.length} / ${jobs.length}`}
+            />
           </div>
         </div>
 
@@ -644,15 +828,15 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-border bg-surface-hover text-text-secondary uppercase text-[10px] font-semibold tracking-wider">
-                  <th className="py-2.5 px-3">Process ID</th>
-                  <th className="py-2.5 px-3">Type</th>
-                  <th className="py-2.5 px-3">Video / Scope</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">Progress</th>
-                  <th className="py-2.5 px-3">Current Stage</th>
-                  <th className="py-2.5 px-3">Duration</th>
-                  <th className="py-2.5 px-3">Created</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
+                  <th className="py-2 px-2">Process ID</th>
+                  <th className="py-2 px-2">Type</th>
+                  <th className="py-2 px-2">Video / Scope</th>
+                  <th className="py-2 px-2">Status</th>
+                  <th className="py-2 px-2">Progress</th>
+                  <th className="py-2 px-2">Stage</th>
+                  <th className="py-2 px-2">Duration</th>
+                  <th className="py-2 px-2 hidden xl:table-cell">Created</th>
+                  <th className="py-2 px-2 text-right sticky right-0 bg-surface-hover border-l border-border/50 z-10">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -668,6 +852,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                 ) : (
                   filteredJobs.map((job) => {
                     const isRunning = job.status === 'running';
+                    const isPaused = job.status === 'paused';
                     const isFailed = ['failed', 'interrupted'].includes(job.status);
                     const isCancelled = ['cancelled', 'cancelling'].includes(job.status);
                     const isCompleted = job.status === 'completed';
@@ -683,9 +868,9 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                         }`}
                       >
                         {/* Process ID & Lineage */}
-                        <td className="py-2.5 px-3 font-mono font-medium text-text-primary">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate max-w-[120px]" title={job.id}>
+                        <td className="py-2 px-2 font-mono font-medium text-text-primary">
+                          <div className="flex items-center gap-1">
+                            <span className="truncate max-w-[96px]" title={job.id}>
                               {job.id}
                             </span>
                             {job.retry_count > 0 && (
@@ -708,29 +893,51 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                         </td>
 
                         {/* Process Type */}
-                        <td className="py-2.5 px-3 font-medium text-text-primary">
+                        <td className="py-2 px-2 font-medium text-text-primary whitespace-nowrap">
                           <span className="capitalize">
                             {job.job_type.replace(/_/g, ' ')}
                           </span>
                         </td>
 
                         {/* Video / Scope */}
-                        <td className="py-2.5 px-3 text-text-secondary truncate max-w-[180px]">
-                          {job.video_title ? (
-                            <span className="text-text-primary hover:underline" title={job.video_title}>
-                              {job.video_title}
-                            </span>
-                          ) : job.media_asset_id ? (
-                            <span className="font-mono text-[11px] text-text-muted">
-                              {job.media_asset_id.slice(0, 8)}...
-                            </span>
-                          ) : (
-                            <span className="text-text-muted">System</span>
-                          )}
+                        <td className="py-2 px-2 text-text-secondary truncate max-w-[140px]">
+                          {(() => {
+                            const vidId = resolveJobVideoAssetId(job);
+                            if (vidId && onOpenVideo) {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenVideo(vidId);
+                                  }}
+                                  className="text-text-primary hover:text-brand hover:underline truncate max-w-full text-left"
+                                  title={`Open video ${job.video_title || vidId}`}
+                                >
+                                  {job.video_title || `${vidId.slice(0, 8)}...`}
+                                </button>
+                              );
+                            }
+                            if (job.video_title) {
+                              return (
+                                <span className="text-text-primary" title={job.video_title}>
+                                  {job.video_title}
+                                </span>
+                              );
+                            }
+                            if (job.media_asset_id) {
+                              return (
+                                <span className="font-mono text-[11px] text-text-muted">
+                                  {job.media_asset_id.slice(0, 8)}...
+                                </span>
+                              );
+                            }
+                            return <span className="text-text-muted">System</span>;
+                          })()}
                         </td>
 
                         {/* Status */}
-                        <td className="py-2.5 px-3">
+                        <td className="py-2 px-2 whitespace-nowrap">
                           <Badge
                             variant={
                               isRunning
@@ -749,7 +956,7 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                         </td>
 
                         {/* Progress */}
-                        <td className="py-2.5 px-3 w-32">
+                        <td className="py-2 px-2 w-24">
                           {(() => {
                             const displayPct = isCompleted ? 100 : Math.min(100, Math.max(0, job.progress_pct || 0));
                             return (
@@ -765,6 +972,8 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                                     className={`h-full transition-all duration-300 ${
                                       isRunning
                                         ? 'bg-indigo-500'
+                                        : isPaused
+                                        ? 'bg-amber-500'
                                         : isCompleted
                                         ? 'bg-emerald-500'
                                         : isFailed
@@ -780,23 +989,43 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                         </td>
 
                         {/* Current Stage */}
-                        <td className="py-2.5 px-3 font-mono text-text-secondary text-[11px] truncate max-w-[140px]">
+                        <td className="py-2 px-2 font-mono text-text-secondary text-[11px] truncate max-w-[110px]" title={job.current_stage || undefined}>
                           {job.current_stage || '—'}
                         </td>
 
                         {/* Duration */}
-                        <td className="py-2.5 px-3 font-mono text-text-secondary text-[11px] whitespace-nowrap">
+                        <td className="py-2 px-2 font-mono text-text-secondary text-[11px] whitespace-nowrap">
                           {durationText}
                         </td>
 
                         {/* Created At */}
-                        <td className="py-2.5 px-3 font-mono text-text-muted text-[11px] whitespace-nowrap">
+                        <td className="py-2 px-2 font-mono text-text-muted text-[11px] whitespace-nowrap hidden xl:table-cell">
                           {formatTimeOnly(job.created_at)}
                         </td>
 
                         {/* Actions */}
-                        <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td className="py-2 px-2 text-right sticky right-0 bg-surface group-hover:bg-surface-hover border-l border-border/50 z-10 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-1">
+                            {/* 1-Click Open Video Button (ZE-29.8) */}
+                            {(() => {
+                              const vidId = resolveJobVideoAssetId(job);
+                              if (!vidId || !onOpenVideo) return null;
+                              return (
+                                <Tooltip content="Open Video (works while rendering)">
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => onOpenVideo(vidId)}
+                                    aria-label="Open Video"
+                                    title="Open Video"
+                                    className="p-1.5 h-auto text-xs text-brand hover:text-text-primary"
+                                  >
+                                    <Video className="w-3.5 h-3.5" />
+                                  </Button>
+                                </Tooltip>
+                              );
+                            })()}
+
                             {/* Inspect Logs Button */}
                             <Button
                               size="sm"
@@ -808,18 +1037,69 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                               <FileText className="w-3.5 h-3.5" />
                             </Button>
 
-                            {/* Cancel Process Button */}
+                            {/* Pause Process Button */}
                             {(isRunning || isQueued) && (
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                onClick={() => void handleCancel(job.id)}
-                                disabled={actionPendingId === job.id}
-                                title="Stop / Cancel Process (Terminates worker subprocess tree)"
-                                className="p-1.5 h-auto text-xs"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </Button>
+                              <Tooltip content="Pause Process (Suspends child FFmpeg / pauses pipeline)">
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => void handlePause(job.id)}
+                                  disabled={actionPendingId === job.id}
+                                  aria-label="Pause Process"
+                                  className="p-1.5 h-auto text-xs text-amber-600 dark:text-amber-400 hover:text-amber-500"
+                                >
+                                  <Pause className="w-3.5 h-3.5" />
+                                </Button>
+                              </Tooltip>
+                            )}
+
+                            {/* Play / Resume Process Button */}
+                            {isPaused && (
+                              <Tooltip content="Resume Process (Continues from saved checkpoint)">
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => void handleResume(job.id)}
+                                  disabled={actionPendingId === job.id}
+                                  aria-label="Resume Process"
+                                  className="p-1.5 h-auto text-xs text-emerald-600 dark:text-emerald-400 hover:text-emerald-500"
+                                >
+                                  <Play className="w-3.5 h-3.5" />
+                                </Button>
+                              </Tooltip>
+                            )}
+
+                            {/* Restart Fresh Attempt Button */}
+                            {(isRunning || isQueued || isPaused || isCompleted) && (
+                              <Tooltip content="Restart Fresh (Stops active attempt and restarts from 0%)">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => void handleRestart(job.id)}
+                                  disabled={actionPendingId === job.id}
+                                  aria-label="Restart Process"
+                                  className="p-1.5 h-auto text-xs text-text-secondary hover:text-text-primary"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </Button>
+                              </Tooltip>
+                            )}
+
+                            {/* Cancel Process Button */}
+                            {(isRunning || isQueued || isPaused) && (
+                              <Tooltip content="Cancel Process (Terminates worker subprocess tree)">
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={() => void handleCancel(job.id)}
+                                  disabled={actionPendingId === job.id}
+                                  title="Stop / Cancel Process (Terminates worker subprocess tree)"
+                                  aria-label="Cancel Process"
+                                  className="p-1.5 h-auto text-xs"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </Button>
+                              </Tooltip>
                             )}
 
                             {/* Retry Process Button */}
@@ -866,13 +1146,13 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="w-full max-w-3xl bg-surface border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
             {/* Drawer Header */}
-            <div className="p-4 border-b border-border flex items-center justify-between bg-surface-hover">
-              <div>
+            <div className="p-4 border-b border-border flex items-center justify-between gap-3 bg-surface-hover relative z-10 shrink-0">
+              <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-indigo-400" />
-                  <span>Process Details & Execution Trace</span>
+                  <Activity className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span className="truncate">Process Details & Execution Trace</span>
                 </h3>
-                <div className="flex items-center gap-2 mt-0.5 font-mono text-xs text-text-secondary">
+                <div className="flex items-center gap-2 mt-0.5 font-mono text-xs text-text-secondary truncate">
                   <span>ID: {selectedJobId}</span>
                   {selectedJob?.parent_job_id && (
                     <span className="text-indigo-400">
@@ -881,12 +1161,42 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                   )}
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedJobId(null)}
-                className="p-1.5 text-text-secondary hover:text-text-primary rounded-lg transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 relative z-10 shrink-0">
+                {(() => {
+                  const vidId = resolveJobVideoAssetId(selectedJob);
+                  if (!vidId || !onOpenVideo) return null;
+                  return (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onOpenVideo(vidId)}
+                      className="h-7 px-2 text-xs flex items-center gap-1"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      <span>Open Video</span>
+                    </Button>
+                  );
+                })()}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSystemLogsJobId(selectedJobId);
+                    setSystemLogsOpen(true);
+                  }}
+                  className="h-7 px-2 text-xs flex items-center gap-1"
+                  title="Filter all structured system logs by this job ID"
+                >
+                  <ScrollText className="w-3.5 h-3.5" />
+                  <span>All Logs</span>
+                </Button>
+                <button
+                  onClick={() => setSelectedJobId(null)}
+                  className="p-1.5 text-text-secondary hover:text-text-primary rounded-lg transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Drawer Body */}
@@ -1033,6 +1343,42 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
                 {selectedJob && (selectedJob.status === 'running' || selectedJob.status === 'queued') && (
                   <Button
                     size="sm"
+                    variant="secondary"
+                    onClick={() => void handlePause(selectedJob.id)}
+                    disabled={actionPendingId === selectedJob.id}
+                    leftIcon={<Pause className="w-3.5 h-3.5" />}
+                  >
+                    Pause
+                  </Button>
+                )}
+
+                {selectedJob && selectedJob.status === 'paused' && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleResume(selectedJob.id)}
+                    disabled={actionPendingId === selectedJob.id}
+                    leftIcon={<Play className="w-3.5 h-3.5" />}
+                  >
+                    Resume
+                  </Button>
+                )}
+
+                {selectedJob && (selectedJob.status === 'running' || selectedJob.status === 'queued' || selectedJob.status === 'paused') && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleRestart(selectedJob.id)}
+                    disabled={actionPendingId === selectedJob.id}
+                    leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
+                  >
+                    Restart
+                  </Button>
+                )}
+
+                {selectedJob && (selectedJob.status === 'running' || selectedJob.status === 'queued' || selectedJob.status === 'paused') && (
+                  <Button
+                    size="sm"
                     variant="danger"
                     onClick={() => void handleCancel(selectedJob.id)}
                     disabled={actionPendingId === selectedJob.id}
@@ -1075,6 +1421,12 @@ export const WorkingQueueView: React.FC<WorkingQueueViewProps> = ({
           </div>
         </div>
       )}
+
+      <SystemLogsModal
+        open={systemLogsOpen}
+        onClose={() => setSystemLogsOpen(false)}
+        initialJobId={systemLogsJobId}
+      />
     </div>
   );
 };

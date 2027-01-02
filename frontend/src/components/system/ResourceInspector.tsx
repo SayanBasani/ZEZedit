@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Cpu, HardDrive, Layers, Pin, ShieldCheck, X } from 'lucide-react';
 import { fetchSystemResources } from '../../services/apiClient';
-import { usePageVisibility } from '../../services/pollingCoordinator';
+import { sharedPollingCoordinator, usePageVisibility } from '../../services/pollingCoordinator';
 import { SystemResourceMetrics } from '../../types/system';
 
 export const ResourceInspector: React.FC = () => {
@@ -26,17 +26,28 @@ export const ResourceInspector: React.FC = () => {
 
     void loadMetrics();
 
-    // Only poll when inspector popover is open AND browser tab is visible
-    const interval =
+    // Only poll via sharedPollingCoordinator when inspector popover is open AND browser tab is visible
+    const unsub =
       isOpen && isPageVisible
-        ? setInterval(() => {
-            void loadMetrics();
-          }, 5000)
+        ? sharedPollingCoordinator.subscribe(
+            'system-resources',
+            {
+              intervalMs: 5000,
+              maxBackoffMs: 30000,
+              pauseWhenHidden: true,
+              shouldPoll: () => isOpen && isPageVisible,
+              fetcher: () => fetchSystemResources(),
+              onData: (data) => {
+                if (isMounted) setMetrics(data);
+              },
+            },
+            false,
+          )
         : null;
 
     return () => {
       isMounted = false;
-      if (interval) clearInterval(interval);
+      if (unsub) unsub();
       if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
     };
   }, [isOpen, isPageVisible]);

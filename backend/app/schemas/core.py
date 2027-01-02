@@ -641,6 +641,7 @@ class QueueStatsResponse(BaseModel):
     total_jobs: int
     queued: int
     running: int
+    paused: int = 0
     completed: int
     failed: int
     cancelled: int

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+import re
+from typing import Any, Dict, Iterable, List, Optional, Pattern, Tuple
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,7 @@ EMOTION_TAXONOMY: Dict[str, SignalSpec] = {
     "joy": SignalSpec(
         key="joy",
         description="Laughter, smiling, excitement, delight, or cheerful energy.",
-        keywords=("joy", "happy", "laugh", "laughing", "smile", "smiling", "cheerful", "excited", "delight", "grin", "fun"),
+        keywords=("joy", "happy", "laugh", "laughing", "haha", "hilarious", "funny", "smile", "smiling", "cheerful", "excited", "delight", "grin", "fun"),
     ),
     "sadness": SignalSpec(
         key="sadness",
@@ -159,6 +160,21 @@ ACTION_TAXONOMY: Dict[str, SignalSpec] = {
         description="Wildlife, pets, animals in motion, or striking natural landscape events.",
         keywords=("animal", "dog", "cat", "bird", "wildlife", "lion", "forest", "ocean", "mountain", "waterfall", "sunset", "storm"),
     ),
+    "op_ed_credits": SignalSpec(
+        key="op_ed_credits",
+        description="Opening or ending theme sequence, title card, or rolling staff credits.",
+        keywords=("opening theme", "ending theme", "credits", "title card", "next episode", "preview"),
+    ),
+    "fade_transition": SignalSpec(
+        key="fade_transition",
+        description="Sustained fade-to-black, fade-in, or cross-dissolve scene transition.",
+        keywords=("fade to black", "fade in", "fade out", "dissolve", "eyecatch"),
+    ),
+    "camera_pan": SignalSpec(
+        key="camera_pan",
+        description="Smooth camera pan, tilt, or dolly across a static or dialogue scene.",
+        keywords=("camera pan", "panning shot", "slow pan", "tilt up", "tilt down", "dolly shot"),
+    ),
 }
 
 GENRE_TAXONOMY: Dict[str, SignalSpec] = {
@@ -233,6 +249,23 @@ TAXONOMY_GROUPS: Dict[str, Dict[str, SignalSpec]] = {
 INTERACTION_MODES = ("scenery", "solo", "duo", "group")
 
 
+_COMPILED_PATTERNS: Dict[Tuple[int, str], Tuple[Tuple[str, ...], Tuple[Pattern[str], ...]]] = {}
+
+
+def _get_compiled_keywords(registry: Dict[str, SignalSpec], key: str, spec: SignalSpec) -> Tuple[Pattern[str], ...]:
+    cache_key = (id(registry), key)
+    cached = _COMPILED_PATTERNS.get(cache_key)
+    if cached is not None and cached[0] == spec.keywords:
+        return cached[1]
+    patterns = tuple(
+        re.compile(rf"(?<!\w){re.escape(kw)}(?!\w)", re.IGNORECASE)
+        for kw in spec.keywords
+        if kw
+    )
+    _COMPILED_PATTERNS[cache_key] = (spec.keywords, patterns)
+    return patterns
+
+
 def register_taxonomy_signal(
     group: str,
     key: str,
@@ -248,7 +281,9 @@ def register_taxonomy_signal(
         raise ValueError("Signal key must not be empty")
     kw_tuple = tuple(sorted({str(k).strip().lower() for k in keywords if str(k).strip()}))
     spec = SignalSpec(key=norm_key, description=description.strip() or norm_key, keywords=kw_tuple)
-    TAXONOMY_GROUPS[norm_group][norm_key] = spec
+    reg = TAXONOMY_GROUPS[norm_group]
+    reg[norm_key] = spec
+    _COMPILED_PATTERNS.pop((id(reg), norm_key), None)
     return spec
 
 
@@ -271,8 +306,8 @@ class SignalClassification:
     actions: Dict[str, float] = field(default_factory=dict)
     genres: Dict[str, float] = field(default_factory=dict)
     primary_emotion: str = "neutral_calm"
-    primary_action: str = "quiet_contemplation"
-    primary_genre: str = "dramatic"
+    primary_action: str = "unclassified"
+    primary_genre: str = "general"
     character_count: int = 0
     interaction_mode: str = "scenery"
     character_ids: List[str] = field(default_factory=list)
@@ -305,8 +340,8 @@ class SignalClassification:
             actions={str(k): float(v) for k, v in (data.get("actions") or {}).items()},
             genres={str(k): float(v) for k, v in (data.get("genres") or {}).items()},
             primary_emotion=str(data.get("primary_emotion") or "neutral_calm"),
-            primary_action=str(data.get("primary_action") or "quiet_contemplation"),
-            primary_genre=str(data.get("primary_genre") or "dramatic"),
+            primary_action=str(data.get("primary_action") or "unclassified"),
+            primary_genre=str(data.get("primary_genre") or "general"),
             character_count=char_count,
             interaction_mode=mode,
             character_ids=[str(c) for c in (data.get("character_ids") or [])],
@@ -315,9 +350,11 @@ class SignalClassification:
 
 
 def _score_group(text_lower: str, registry: Dict[str, SignalSpec]) -> Dict[str, float]:
+    """Score taxonomy signals using precompiled word-boundary regexes (prevents 'white'->'hit', 'window'->'win')."""
     scores: Dict[str, float] = {}
     for key, spec in registry.items():
-        hits = sum(1 for kw in spec.keywords if kw in text_lower)
+        patterns = _get_compiled_keywords(registry, key, spec)
+        hits = sum(1 for pat in patterns if pat.search(text_lower))
         if hits > 0:
             scores[key] = round(min(1.0, 0.45 + (hits - 1) * 0.25), 4)
     return scores
@@ -337,8 +374,8 @@ def classify_text_signals(
     genres = _score_group(text_lower, GENRE_TAXONOMY) if text_lower else {}
 
     primary_emotion = max(emotions, key=emotions.get) if emotions else "neutral_calm"
-    primary_action = max(actions, key=actions.get) if actions else "quiet_contemplation"
-    primary_genre = max(genres, key=genres.get) if genres else "dramatic"
+    primary_action = max(actions, key=actions.get) if actions else "unclassified"
+    primary_genre = max(genres, key=genres.get) if genres else "general"
 
     return SignalClassification(
         emotions=emotions,

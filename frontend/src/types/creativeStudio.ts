@@ -258,6 +258,8 @@ export interface CreativeGenerateRequest {
   theme?: string;
   highlight_category?: string;
   character_key?: string;
+  character_keys?: string[];
+  focus_person_crop?: boolean;
   opponent_character_key?: string;
   mood_preset?: string;
   layout_mode?: string;
@@ -278,6 +280,7 @@ export interface CreativeGenerateRequest {
   script_text?: string;
   topic?: string;
   delivery_style?: string;
+  language?: string;
   voice_provider_id?: string;
   voice_id?: string;
   voice_profile_id?: string;
@@ -356,6 +359,23 @@ export interface CreativeBatchItemStatus {
   music_track_id?: string | null;
   diversity_info?: Record<string, any> | null;
   error?: string | null;
+}
+
+export interface TargetFaceMatchCandidate {
+  character_key: string;
+  display_name: string;
+  appearance_count: number;
+  similarity: number;
+}
+
+export interface TargetFaceMatchResponse {
+  face_detected: boolean;
+  detector_kind: string | null;
+  matched_character_key: string | null;
+  matched_display_name: string | null;
+  similarity: number;
+  candidates: TargetFaceMatchCandidate[];
+  message?: string;
 }
 
 export interface CreativeBatchStatusResponse {

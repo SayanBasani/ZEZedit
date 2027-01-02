@@ -1,16 +1,19 @@
 """Orchestrates multi-stage video analysis: audio, whisper, dialogue, scenes, visual frames & vision."""
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import json
 import logging
 import shutil
+import sqlite3
 import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.core.config import Settings, get_settings
 from app.core.storage import StorageLayout
@@ -24,9 +27,11 @@ from app.services.audio_extractor import (
     AudioMetadata,
 )
 from app.services.anime_action_analyzer import (
+    analyze_anime_visual_and_sakuga,
     analyze_anime_visual_events,
     analyze_sakuga_motion,
     compute_scene_action_weights,
+    detect_op_ed_windows,
 )
 from app.services.frame_sampler import (
     SampledFrame,
@@ -38,11 +43,15 @@ from app.services.character_reid import CharacterReIDEngine, PersistentCharacter
 from app.services.narrative_graph import NarrativeBeatNode, NarrativeEdge, NarrativeGraphEngine, build_narrative_node
 from app.services.narrative_taxonomy import classify_text_signals, infer_interaction_mode
 from app.services.scene_detector import detect_scenes_ffmpeg, DetectedScene
-from app.services.speech_segmentation import segment_dialogue_turns
+from app.services.speech_segmentation import assign_acoustic_speakers, segment_dialogue_turns
 from app.services.subject_tracker import SubjectTracker
-from app.services.transcription import TranscriptionResult, WhisperTranscriber
+from app.services.transcription import (
+    TranscriptionResult,
+    WhisperTranscriber,
+    resolve_transcription_language,
+)
 from app.services.visual_understanding import OllamaVisionAnalyzer, VisualObservation
-from app.services.jobs import JobOrchestrator
+from app.services.jobs import JobOrchestrator, is_job_paused, wait_if_paused
 from app.services.storage import StorageService
 
 logger = logging.getLogger("zezedit.analysis_pipeline")
@@ -64,25 +73,34 @@ async def _heartbeat_ticker(
     """Keep active worker heartbeat ticking periodically during heavy synchronous thread tasks.
     Halts heartbeats if worker thread makes zero progress for longer than max_inactive_seconds,
     preventing infinite heartbeats from masking a deadlocked worker thread.
+    Paused time is excluded cleanly so multi-minute pauses never trip timeouts.
     """
     if not job_id or not orchestrator:
         yield
         return
     stop_event = asyncio.Event()
     start_mono = time.monotonic()
+    paused_accum = 0.0
+    last_tick_mono = start_mono
 
     async def _ticker():
+        nonlocal paused_accum, last_tick_mono
         while not stop_event.is_set():
             try:
-                await asyncio.sleep(8.0)
+                await asyncio.sleep(4.0)
                 if stop_event.is_set():
                     break
-                elapsed = time.monotonic() - start_mono
+                now_m = time.monotonic()
+                dt_m = max(0.0, now_m - last_tick_mono)
+                last_tick_mono = now_m
+                if is_job_paused(job_id, getattr(orchestrator, "db_path", None)):
+                    paused_accum += dt_m
+                    continue
+                elapsed = max(0.0, (now_m - start_mono) - paused_accum)
                 if last_progress_check is not None:
                     last_act = last_progress_check()
-                    # Only check inactivity if at least one callback was received or after initial grace period
                     silence_from = last_act if last_act > 0.0 else start_mono
-                    silence_dur = time.monotonic() - silence_from
+                    silence_dur = max(0.0, (now_m - silence_from) - paused_accum)
                     if silence_dur > max_inactive_seconds:
                         logger.warning(
                             "Worker progress inactive for %.1fs (>%.0fs limit) in stage '%s'; halting heartbeat ticker to allow watchdog detection.",
@@ -146,7 +164,11 @@ class VideoAnalysisPipeline:
         layout = StorageLayout.from_root(self.settings.storage_root)
         self.storage_root = layout.root
         self.db_path = db_path or layout.db_file
-        self.transcriber = WhisperTranscriber(model_size="tiny", device="cpu", compute_type="int8")
+        self.transcriber = WhisperTranscriber(
+            model_size=getattr(self.settings, "whisper_model_size", "tiny"),
+            device="cpu",
+            compute_type="int8",
+        )
         self.vision_analyzer = OllamaVisionAnalyzer()
         self.subject_tracker = SubjectTracker(ffmpeg_path=self.settings.ffmpeg_path)
         self.jobs = JobOrchestrator(self.settings, self.db_path)
@@ -234,8 +256,10 @@ class VideoAnalysisPipeline:
         # 4. Clone video_scenes
         src_scenes = conn.execute("SELECT * FROM video_scenes WHERE analysis_run_id = ?", (source_run_id,)).fetchall()
         scene_id_map: Dict[int, str] = {}
+        old_scene_id_to_new: Dict[str, str] = {}
         for sc in src_scenes:
             new_sc_id = f"scene_{uuid.uuid4().hex[:12]}"
+            old_scene_id_to_new[str(sc[0])] = new_sc_id
             scene_id_map[sc[3]] = new_sc_id  # map scene_index -> new_sc_id
             conn.execute(
                 """
@@ -308,10 +332,13 @@ class VideoAnalysisPipeline:
                 ),
             )
 
-        # 7. Clone sampled_frames
+        # 7. Clone sampled_frames (remap scene_id to cloned scene)
         src_frames = conn.execute("SELECT * FROM sampled_frames WHERE analysis_run_id = ?", (source_run_id,)).fetchall()
+        old_frame_id_to_new: Dict[str, str] = {}
         for fr in src_frames:
             new_fr_id = f"frame_{uuid.uuid4().hex[:12]}"
+            old_frame_id_to_new[str(fr[0])] = new_fr_id
+            remapped_scene_id = old_scene_id_to_new.get(str(fr[5]), fr[5]) if fr[5] is not None else None
             conn.execute(
                 """
                 INSERT INTO sampled_frames (
@@ -325,17 +352,18 @@ class VideoAnalysisPipeline:
                     target_asset_id,
                     fr[3],
                     fr[4],
-                    fr[5],
+                    remapped_scene_id,
                     fr[6],
                     fr[7],
                     now,
                 ),
             )
 
-        # 8. Clone visual_observations
+        # 8. Clone visual_observations (remap frame_id to cloned frame)
         src_obs = conn.execute("SELECT * FROM visual_observations WHERE analysis_run_id = ?", (source_run_id,)).fetchall()
         for ob in src_obs:
             new_ob_id = f"obs_{uuid.uuid4().hex[:12]}"
+            remapped_frame_id = old_frame_id_to_new.get(str(ob[4]), ob[4]) if ob[4] is not None else None
             conn.execute(
                 """
                 INSERT INTO visual_observations (
@@ -348,7 +376,7 @@ class VideoAnalysisPipeline:
                     target_run_id,
                     target_asset_id,
                     ob[3],
-                    ob[4],
+                    remapped_frame_id,
                     ob[5],
                     ob[6],
                     ob[7],
@@ -356,6 +384,90 @@ class VideoAnalysisPipeline:
                     now,
                 ),
             )
+
+        # 9. Clone multimodal narrative tables (scene_narrative_metadata, narrative_characters, narrative_scene_edges)
+        try:
+            src_meta = conn.execute(
+                "SELECT scene_id, scene_index, start_time, end_time, strip_path, motion_score, camera_shot, "
+                "character_count, interaction_mode, character_ids_json, signals_json, prosody_json, summary_text "
+                "FROM scene_narrative_metadata WHERE analysis_run_id = ?",
+                (source_run_id,),
+            ).fetchall()
+            for mr in src_meta:
+                remapped_sid = old_scene_id_to_new.get(str(mr[0]), scene_id_map.get(mr[1])) if mr[0] is not None else scene_id_map.get(mr[1])
+                conn.execute(
+                    """
+                    INSERT INTO scene_narrative_metadata (
+                        id, analysis_run_id, media_asset_id, scene_id, scene_index, start_time, end_time,
+                        strip_path, motion_score, camera_shot, character_count, interaction_mode,
+                        character_ids_json, signals_json, prosody_json, summary_text, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"smeta_{uuid.uuid4().hex[:12]}",
+                        target_run_id,
+                        target_asset_id,
+                        remapped_sid,
+                        mr[1], mr[2], mr[3], mr[4], mr[5], mr[6],
+                        mr[7], mr[8], mr[9], mr[10], mr[11], mr[12],
+                        now,
+                    ),
+                )
+        except Exception as exc:
+            logger.debug("Skipping scene_narrative_metadata clone: %s", exc)
+
+        try:
+            src_chars = conn.execute(
+                "SELECT character_key, appearance_count, dominant_speaker, descriptor_json, "
+                "thumbnail_path, first_seen_time, last_seen_time "
+                "FROM narrative_characters WHERE analysis_run_id = ?",
+                (source_run_id,),
+            ).fetchall()
+            for cr in src_chars:
+                conn.execute(
+                    """
+                    INSERT INTO narrative_characters (
+                        id, analysis_run_id, media_asset_id, character_key, appearance_count,
+                        dominant_speaker, descriptor_json, thumbnail_path, first_seen_time, last_seen_time, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"nchar_{uuid.uuid4().hex[:12]}",
+                        target_run_id,
+                        target_asset_id,
+                        cr[0], cr[1], cr[2], cr[3], cr[4], cr[5], cr[6],
+                        now,
+                    ),
+                )
+        except Exception as exc:
+            logger.debug("Skipping narrative_characters clone: %s", exc)
+
+        try:
+            src_edges = conn.execute(
+                "SELECT source_scene_index, target_scene_index, character_continuity, causal_topic_score, "
+                "emotion_arc_score, total_coherence, is_coherent, relation_reason "
+                "FROM narrative_scene_edges WHERE analysis_run_id = ?",
+                (source_run_id,),
+            ).fetchall()
+            for er in src_edges:
+                conn.execute(
+                    """
+                    INSERT INTO narrative_scene_edges (
+                        id, analysis_run_id, media_asset_id, source_scene_index, target_scene_index,
+                        character_continuity, causal_topic_score, emotion_arc_score, total_coherence,
+                        is_coherent, relation_reason, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"nedge_{uuid.uuid4().hex[:12]}",
+                        target_run_id,
+                        target_asset_id,
+                        er[0], er[1], er[2], er[3], er[4], er[5], er[6], er[7],
+                        now,
+                    ),
+                )
+        except Exception as exc:
+            logger.debug("Skipping narrative_scene_edges clone: %s", exc)
 
         return target_run_id
 
@@ -585,16 +697,6 @@ class VideoAnalysisPipeline:
         )
         return run_id
 
-        logger.info(
-            "Created analysis run %s and job %s for asset %s (profile: %s, sig: %s)",
-            run_id,
-            job_record.id,
-            media_asset_id,
-            profile,
-            source_sig,
-        )
-        return run_id
-
     def update_run_progress(
         self,
         run_id: str,
@@ -611,10 +713,13 @@ class VideoAnalysisPipeline:
         details_json = json.dumps(stage_details or {})
 
         with sqlite_session(self.db_path) as conn:
+            cur_run = conn.execute("SELECT job_id, status FROM analysis_runs WHERE id = ?", (run_id,)).fetchone()
             # If job_id not provided, resolve from analysis_runs
             if not job_id:
-                row = conn.execute("SELECT job_id FROM analysis_runs WHERE id = ?", (run_id,)).fetchone()
-                job_id = row[0] if row and row[0] else None
+                job_id = cur_run[0] if cur_run and cur_run[0] else None
+            cur_status = str(cur_run[1]) if cur_run and cur_run[1] else None
+            if cur_status in ("cancelled", "paused") and status == "running":
+                status = cur_status
 
             started_at = now if status == "running" and pct <= 5.0 else None
             completed_at = now if status in ("completed", "failed", "cancelled") else None
@@ -706,6 +811,34 @@ class VideoAnalysisPipeline:
                 if j_row and j_row[0] in ("cancelling", "cancelled"):
                     return True
         return False
+
+    async def _wait_if_paused_or_cancelled(self, run_id: str, job_id: Optional[str] = None) -> bool:
+        """Pause cooperatively until resumed; return True if cancelled/aborted."""
+        if self.is_cancelled(run_id, job_id):
+            return True
+        target_job_id = job_id
+        if not target_job_id:
+            with sqlite_session(self.db_path) as conn:
+                row = conn.execute("SELECT job_id FROM analysis_runs WHERE id = ?", (run_id,)).fetchone()
+                if row and row[0]:
+                    target_job_id = str(row[0])
+        if target_job_id:
+            res = await asyncio.to_thread(
+                wait_if_paused,
+                target_job_id,
+                self.db_path,
+                0.2,
+                lambda: self.is_cancelled(run_id, target_job_id),
+            )
+            return res != "running" or self.is_cancelled(run_id, target_job_id)
+        while True:
+            if self.is_cancelled(run_id, job_id):
+                return True
+            with sqlite_session(self.db_path) as conn:
+                r = conn.execute("SELECT status FROM analysis_runs WHERE id = ?", (run_id,)).fetchone()
+            if not r or r[0] != "paused":
+                return False
+            await asyncio.sleep(0.2)
 
     async def execute_analysis(self, run_id: str, job_id: Optional[str] = None) -> Dict[str, Any]:
         """Execute all modular analysis stages sequentially across full video duration."""
@@ -801,7 +934,7 @@ class VideoAnalysisPipeline:
         scenes_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 5.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -837,7 +970,7 @@ class VideoAnalysisPipeline:
                 # Video has zero or unreadable duration
                 duration = max(duration, 1.0)
 
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 10.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -868,7 +1001,7 @@ class VideoAnalysisPipeline:
             audio_demux_time = round(time.monotonic() - t_audio_start, 2)
             logger.info("Audio demux for %s took %.2fs (speech_density: %.2f)", media_path.name, audio_demux_time, audio_meta.speech_density)
 
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 20.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -898,6 +1031,10 @@ class VideoAnalysisPipeline:
                 if (now_mono - last_cb_time[0] < 1.0) and current_sec < (total_sec - 1.0):
                     return
                 last_cb_time[0] = now_mono
+
+                if wait_if_paused(effective_job_id, self.db_path, stop_check=lambda: self.is_cancelled(run_id, effective_job_id)) != "running":
+                    return
+                last_cb_time[0] = time.monotonic()
 
                 if self.is_cancelled(run_id, effective_job_id):
                     return
@@ -940,10 +1077,17 @@ class VideoAnalysisPipeline:
                     max_inactive_seconds=600.0,
                     max_stage_seconds=7200.0,
                 ):
+                    # ZE-28.6: Probe spoken audio instead of blindly trusting noisy MKV/MP4 container language tags
+                    probe_lang = resolve_transcription_language(
+                        audio_meta.selected_language,
+                        trust_container_tag=bool(getattr(self.settings, "whisper_trust_container_language", False)),
+                    )
                     transcription = await asyncio.to_thread(
                         self.transcriber.transcribe,
                         audio_path,
-                        language=audio_meta.selected_language,
+                        language=probe_lang,
+                        beam_size=int(getattr(self.settings, "whisper_beam_size", 2)),
+                        vad_filter=bool(getattr(self.settings, "whisper_vad_filter", True)),
                         progress_callback=on_transcribe_progress,
                     )
             else:
@@ -962,7 +1106,7 @@ class VideoAnalysisPipeline:
                 transcription.detected_language,
             )
 
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 55.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -982,8 +1126,13 @@ class VideoAnalysisPipeline:
             )
 
             turns = segment_dialogue_turns(transcription.segments)
+            if audio_meta.has_audio and audio_path.exists() and turns:
+                try:
+                    turns = await asyncio.to_thread(assign_acoustic_speakers, turns, audio_path)
+                except Exception as exc:
+                    logger.warning("Acoustic speaker clustering skipped: %s", exc)
 
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 60.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -1014,13 +1163,14 @@ class VideoAnalysisPipeline:
                     effective_job_id, "detecting_scenes", self.job_orchestrator, max_stage_seconds=scene_timeout
                 ):
                     try:
-                        anime_visual = await asyncio.to_thread(
-                            analyze_anime_visual_events,
+                        anime_visual, sakuga_motion = await asyncio.to_thread(
+                            analyze_anime_visual_and_sakuga,
                             media_path,
                             sample_fps=anime_fps,
+                            run_optical_flow=(profile != "fast"),
                         )
                     except Exception as exc:
-                        logger.warning("Anime flash/lighting scan skipped for %s: %s", media_path.name, exc)
+                        logger.warning("Single-pass anime+sakuga scan skipped for %s: %s", media_path.name, exc)
 
                     scenes = await asyncio.to_thread(
                         detect_scenes_ffmpeg,
@@ -1028,24 +1178,16 @@ class VideoAnalysisPipeline:
                         duration_seconds=duration,
                         thumbnails_dir=scenes_dir,
                         flash_timestamps=(anime_visual.flash_timestamps if anime_visual else None),
+                        fade_cut_timestamps=(anime_visual.fade_cut_timestamps if anime_visual else None),
+                        dissolve_timestamps=(anime_visual.dissolve_timestamps if anime_visual else None),
                     )
-
-                    try:
-                        sakuga_motion = await asyncio.to_thread(
-                            analyze_sakuga_motion,
-                            media_path,
-                            sample_fps=(4.0 if profile == "fast" else 6.0),
-                            run_optical_flow=(profile != "fast"),
-                        )
-                    except Exception as exc:
-                        logger.warning("Sakuga optical-flow scan skipped for %s: %s", media_path.name, exc)
             else:
                 single_scene = DetectedScene(0, 0.0, max(duration, 1.0), max(duration / 2.0, 0.5), 0.0)
                 scenes = [single_scene]
             scene_detect_time = round(time.monotonic() - t_scene_start, 2)
             logger.info("Scene detection for %s in %.2fs: %d scenes detected", media_path.name, scene_detect_time, len(scenes))
 
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 70.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -1079,22 +1221,50 @@ class VideoAnalysisPipeline:
                     logger.warning("Audio 50ms transient detection skipped: %s", exc)
             stage_details["audio_prosody"] = audio_meta.prosody_windows[:120]
 
+            # Detect structural OP/ED/credits windows before weighting scenes so story fights outrank openings
+            op_ed_windows: List[Dict[str, Any]] = []
+            try:
+                op_ed_windows = await asyncio.to_thread(
+                    detect_op_ed_windows,
+                    duration,
+                    visual_telemetry=anime_visual,
+                    sakuga_telemetry=sakuga_motion,
+                    transcript_segments=transcription.segments,
+                    audio_prosody=audio_meta.prosody_windows,
+                    video_path=(media_path if media_type == "video" else None),
+                )
+                if anime_visual is not None:
+                    anime_visual.op_ed_windows = op_ed_windows
+            except Exception as exc:
+                logger.warning("OP/ED window detection skipped: %s", exc)
+
             # Fuse Phase 25 telemetry into compact JSON summary + per-scene action weights
             scene_action_weights = compute_scene_action_weights(
                 scenes,
                 visual_telemetry=anime_visual,
                 sakuga_telemetry=sakuga_motion,
                 audio_transients=audio_transients,
+                op_ed_windows=op_ed_windows,
             )
+            # Keep full-episode scene weights (sorted by scene index, capping only extreme >600-scene videos)
+            if len(scene_action_weights) > 600:
+                kept_weights = dict(
+                    sorted(scene_action_weights.items(), key=lambda kv: kv[1], reverse=True)[:600]
+                )
+            else:
+                kept_weights = scene_action_weights
             stage_details["anime_action_telemetry"] = {
-                "flash_timestamps": (anime_visual.flash_timestamps[:120] if anime_visual else []),
+                "flash_timestamps": (anime_visual.flash_timestamps[:300] if anime_visual else []),
+                "fade_cut_timestamps": (anime_visual.fade_cut_timestamps[:200] if anime_visual else []),
+                "dissolve_timestamps": (anime_visual.dissolve_timestamps[:200] if anime_visual else []),
+                "op_ed_windows": op_ed_windows,
                 "impact_markers_count": (len(anime_visual.impact_markers) if anime_visual else 0),
-                "lighting_bursts": ([b.to_dict() for b in anime_visual.lighting_bursts[:40]] if anime_visual else []),
-                "sakuga_windows": ([w.to_dict() for w in sakuga_motion.action_windows[:40]] if sakuga_motion else []),
+                "lighting_bursts": ([b.to_dict() for b in anime_visual.lighting_bursts[:100]] if anime_visual else []),
+                "sakuga_windows": ([w.to_dict() for w in sakuga_motion.action_windows[:80]] if sakuga_motion else []),
                 "optical_flow_refined": (sakuga_motion.optical_flow_windows_refined if sakuga_motion else 0),
-                "audio_peak_timestamps": (audio_transients.peak_timestamps[:120] if audio_transients else []),
+                "audio_peak_timestamps": (audio_transients.peak_timestamps[:300] if audio_transients else []),
                 "audio_impact_count": (len(audio_transients.impact_markers) if audio_transients else 0),
-                "scene_action_weights": {str(k): v for k, v in list(scene_action_weights.items())[:120]},
+                "scene_action_weights": {str(k): v for k, v in kept_weights.items()},
             }
 
             # Stage 7: Visual Frame & Shot-Aware Contact Strip Sampling
@@ -1153,7 +1323,7 @@ class VideoAnalysisPipeline:
                 sample_time,
             )
 
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 80.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -1188,11 +1358,47 @@ class VideoAnalysisPipeline:
 
             observations = []
             scene_narrative_records: List[Dict[str, Any]] = []
+            # Precompute per-scene pure camera-pan flags & OP/ED membership from telemetry
+            pan_suspect_by_scene: Dict[int, bool] = {}
+            op_ed_kind_by_scene: Dict[int, Tuple[str, float]] = {}
+            vis_flashes = anime_visual.flash_timestamps if anime_visual else []
+            vis_bursts = anime_visual.lighting_bursts if anime_visual else []
+            aud_peaks = audio_transients.peak_timestamps if audio_transients else []
+            sak_windows = sakuga_motion.action_windows if sakuga_motion else []
+            for sc in scenes:
+                s0, s1 = float(sc.start_time), float(sc.end_time)
+                sc_span = max(0.1, s1 - s0)
+                has_flash = any(s0 <= float(ft) <= s1 for ft in vis_flashes)
+                has_burst = any(float(b.end_time) >= s0 and float(b.start_time) <= s1 for b in vis_bursts)
+                has_aud_hit = any(s0 <= float(at) <= s1 for at in aud_peaks)
+                ov_wins = [w for w in sak_windows if float(w.end_time) >= s0 and float(w.start_time) <= s1]
+                is_pure_pan = bool(
+                    ov_wins
+                    and not has_flash
+                    and not has_burst
+                    and not has_aud_hit
+                    and all(
+                        (getattr(w, "is_global_pan", False) or (w.flow_refined and w.directional_coherence >= 0.85 and w.camera_shake_score < 0.08))
+                        for w in ov_wins
+                    )
+                )
+                pan_suspect_by_scene[sc.scene_index] = is_pure_pan
+                for ow in op_ed_windows:
+                    o0 = float(ow.get("start_time", 0.0) or 0.0)
+                    o1 = float(ow.get("end_time", 0.0) or 0.0)
+                    ov = min(s1, o1) - max(s0, o0)
+                    if ov > 0.0 and (ov / sc_span) >= 0.50:
+                        op_ed_kind_by_scene[sc.scene_index] = (
+                            str(ow.get("kind", "op")),
+                            float(ow.get("confidence", 0.75)),
+                        )
+                        break
+
             if hasattr(self.vision_analyzer, "reset"):
                 self.vision_analyzer.reset()
 
             for idx, strip in enumerate(target_strips):
-                if self.is_cancelled(run_id, effective_job_id):
+                if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                     self.update_run_progress(run_id, "cancelled", 85.0, "cancelled", job_id=effective_job_id)
                     return {"status": "cancelled"}
 
@@ -1208,6 +1414,7 @@ class VideoAnalysisPipeline:
                     run_id, "running", vis_overall, "analyzing_visuals", stage_details=stage_details, job_id=effective_job_id
                 )
 
+                sc_idx_key = strip.scene_index if strip.scene_index is not None else idx
                 overlapping_txt = " ".join(
                     str(seg.text).strip()
                     for seg in transcription.segments
@@ -1219,23 +1426,36 @@ class VideoAnalysisPipeline:
                         scene_start=strip.start_time,
                         scene_end=strip.end_time,
                         timestamps=strip.timestamps,
+                        frame_id=None,
                         motion_score=strip.motion_score,
                         transcript_snippet=overlapping_txt,
+                        camera_pan_suspect=pan_suspect_by_scene.get(sc_idx_key, False),
                     )
                 elif strip.sampled_frames:
                     mid_fr = strip.sampled_frames[len(strip.sampled_frames) // 2]
                     strip_obs = await self.vision_analyzer.analyze_frame(
                         Path(mid_fr.frame_path),
                         timestamp=mid_fr.timestamp,
+                        frame_id=None,
                     )
                 else:
                     strip_obs = []
                 observations.extend(strip_obs)
 
                 merged_sig = strip_obs[0].taxonomy_signals if (strip_obs and getattr(strip_obs[0], "taxonomy_signals", None)) else classify_text_signals(overlapping_txt, evidence_source="transcript").to_dict()
+                if isinstance(merged_sig, dict):
+                    if sc_idx_key in op_ed_kind_by_scene:
+                        ow_kind, ow_conf = op_ed_kind_by_scene[sc_idx_key]
+                        merged_sig.setdefault("actions", {})["op_ed_credits"] = max(
+                            float(merged_sig.get("actions", {}).get("op_ed_credits", 0.0)), round(ow_conf, 4)
+                        )
+                        merged_sig["is_op_ed"] = True
+                        merged_sig["op_ed_kind"] = ow_kind
+                    if pan_suspect_by_scene.get(sc_idx_key, False):
+                        merged_sig["camera_pan_suspect"] = True
                 pw_info = prosody_by_scene.get(strip.scene_index, {}) if strip.scene_index is not None else {}
                 scene_narrative_records.append({
-                    "scene_index": strip.scene_index if strip.scene_index is not None else idx,
+                    "scene_index": sc_idx_key,
                     "start_time": strip.start_time,
                     "end_time": strip.end_time,
                     "strip_path": strip.strip_path,
@@ -1249,8 +1469,8 @@ class VideoAnalysisPipeline:
                     "summary_text": " ".join(o.description for o in strip_obs[:2])[:400],
                 })
 
-            # Generate lightweight local CV observations for remaining frames to guarantee 100% visual timeline coverage
-            target_frame_paths = {f.frame_path for f in target_frames}
+            # Generate lightweight local CV observations for frames NOT already covered inside analyzed target_strips
+            target_frame_paths = {f.frame_path for st in target_strips for f in st.sampled_frames}
             for fr in sampled_frames:
                 if fr.frame_path not in target_frame_paths:
                     obs_dets = self.subject_tracker.detect_subjects_in_frame(
@@ -1272,6 +1492,7 @@ class VideoAnalysisPipeline:
 
             # Cross-Scene Character Re-ID & Whisper Speaker-Face Linking (Task 4.3)
             persistent_chars: List[PersistentCharacter] = []
+            scene_char_map: Dict[int, Dict[str, Any]] = {}
             if scene_strips:
                 try:
                     reid_engine = CharacterReIDEngine()
@@ -1279,6 +1500,7 @@ class VideoAnalysisPipeline:
                         reid_engine.analyze_scene_strips,
                         scene_strips,
                         turns,
+                        (media_path if media_type == "video" else None),
                     )
                     for rec in scene_narrative_records:
                         sc_char = scene_char_map.get(rec["scene_index"])
@@ -1296,6 +1518,86 @@ class VideoAnalysisPipeline:
                 except Exception as exc:
                     logger.warning("Cross-scene character Re-ID skipped: %s", exc)
             stage_details["characters"] = [c.to_dict() for c in persistent_chars[:60]]
+
+            # Backfill scene_narrative_metadata for 100% of detected scenes beyond VLM strip_budget
+            indexed_scene_indices = {int(rec["scene_index"]) for rec in scene_narrative_records}
+            for sc in scenes:
+                if sc.scene_index in indexed_scene_indices:
+                    continue
+                s0, s1 = float(sc.start_time), float(sc.end_time)
+                overlapping_txt = " ".join(
+                    str(seg.text).strip()
+                    for seg in transcription.segments
+                    if float(seg.end_time) >= s0 and float(seg.start_time) <= s1
+                ).strip()
+                sc_char = scene_char_map.get(sc.scene_index) or {}
+                cids = list(sc_char.get("character_ids", []))
+                c_cnt = int(sc_char.get("character_count", len(cids)) or len(cids))
+                sig_obj = classify_text_signals(
+                    overlapping_txt,
+                    character_count=c_cnt,
+                    character_ids=cids,
+                    evidence_source="telemetry_backfill",
+                )
+                act_w = float(scene_action_weights.get(sc.scene_index, 0.0) or 0.0)
+                is_pan = pan_suspect_by_scene.get(sc.scene_index, False)
+                sc_flashes = sum(1 for ft in vis_flashes if s0 <= float(ft) <= s1)
+                sc_auds = sum(1 for at in aud_peaks if s0 <= float(at) <= s1)
+                if is_pan:
+                    sig_obj.actions["camera_pan"] = max(sig_obj.actions.get("camera_pan", 0.0), 0.65)
+                elif sc.scene_index not in op_ed_kind_by_scene and (act_w >= 0.45 or sc_flashes >= 2):
+                    sig_obj.actions["physical_action_combat"] = max(
+                        sig_obj.actions.get("physical_action_combat", 0.0), round(max(act_w, 0.55), 4)
+                    )
+                    sig_obj.genres["action"] = max(sig_obj.genres.get("action", 0.0), round(max(act_w, 0.50), 4))
+                if getattr(sc, "boundary_type", "") in ("fade_to_black", "dissolve"):
+                    sig_obj.actions["fade_transition"] = max(sig_obj.actions.get("fade_transition", 0.0), 0.70)
+                if sc.scene_index in op_ed_kind_by_scene:
+                    _, ow_conf = op_ed_kind_by_scene[sc.scene_index]
+                    sig_obj.actions["op_ed_credits"] = max(sig_obj.actions.get("op_ed_credits", 0.0), round(ow_conf, 4))
+                if sig_obj.actions:
+                    sig_obj.primary_action = max(sig_obj.actions, key=sig_obj.actions.get)
+                if sig_obj.genres:
+                    sig_obj.primary_genre = max(sig_obj.genres, key=sig_obj.genres.get)
+                sig_dict = sig_obj.to_dict()
+                sig_dict["camera_pan_suspect"] = is_pan
+                sig_dict["boundary_type"] = getattr(sc, "boundary_type", "hard_cut")
+                if sc_char.get("speaker_bindings"):
+                    sig_dict["speaker_bindings"] = sc_char.get("speaker_bindings", {})
+                if sc.scene_index in op_ed_kind_by_scene:
+                    ow_kind, _ = op_ed_kind_by_scene[sc.scene_index]
+                    sig_dict["is_op_ed"] = True
+                    sig_dict["op_ed_kind"] = ow_kind
+                mot_val = round(max(float(sc.change_score or 0.0), act_w), 4)
+                # ZE-30.5: Infer camera_shot heuristically instead of hardcoding 'medium' on 100% of backfilled scenes
+                if is_pan or c_cnt >= 3 or (c_cnt == 0 and mot_val < 0.35):
+                    inferred_shot = "wide"
+                elif c_cnt == 1 and mot_val < 0.45:
+                    inferred_shot = "medium_closeup"
+                else:
+                    inferred_shot = "medium"
+                if overlapping_txt:
+                    summary = overlapping_txt[:400]
+                else:
+                    tag = f" [{op_ed_kind_by_scene[sc.scene_index][0].upper()}]" if sc.scene_index in op_ed_kind_by_scene else ""
+                    summary = f"Scene {sc.scene_index} ({s0:.1f}s-{s1:.1f}s): motion={mot_val:.2f}, flashes={sc_flashes}, audio_hits={sc_auds}{tag}"
+                scene_narrative_records.append({
+                    "scene_index": sc.scene_index,
+                    "start_time": s0,
+                    "end_time": s1,
+                    "strip_path": "",
+                    "motion_score": mot_val,
+                    "camera_shot": inferred_shot,
+                    "character_count": c_cnt,
+                    "interaction_mode": infer_interaction_mode(c_cnt),
+                    "character_ids": cids,
+                    "signals": sig_dict,
+                    "prosody": prosody_by_scene.get(sc.scene_index, {}),
+                    "summary_text": summary,
+                })
+            scene_narrative_records.sort(key=lambda r: int(r["scene_index"]))
+            stage_details["vlm_strip_coverage"] = f"{len(target_strips)}/{len(scene_strips)}"
+            stage_details["narrative_scene_coverage"] = f"{len(scene_narrative_records)}/{len(scenes)}"
 
             # Narrative Scene-Beat Graph Construction (Task 4.4)
             narrative_edges: List[NarrativeEdge] = []
@@ -1347,17 +1649,21 @@ class VideoAnalysisPipeline:
 
             sampled_frames_count = len(sampled_frames)
             
-            # Count frames actually inspected by the deep vision model vs heuristic fallback
-            actual_vision_model_frames = sum(
-                1 for obs in observations if getattr(obs, "provider_model", "") not in ("heuristic_fallback", "local_cv_detector")
-            )
-            heuristic_fallback_frames = sum(
-                1 for obs in observations if getattr(obs, "provider_model", "") == "heuristic_fallback"
-            )
+            # Count UNIQUE analyzed frames/strips inspected by deep vision model vs heuristic fallback
+            actual_vision_model_frames = len({
+                obs.frame_id or f"ts_{round(float(obs.timestamp), 2)}"
+                for obs in observations
+                if getattr(obs, "provider_model", "") not in ("heuristic_fallback", "local_cv_detector")
+            })
+            heuristic_fallback_frames = len({
+                obs.frame_id or f"ts_{round(float(obs.timestamp), 2)}"
+                for obs in observations
+                if getattr(obs, "provider_model", "") == "heuristic_fallback"
+            })
             is_fallback_mode = (actual_vision_model_frames == 0 and len(target_frames) > 0)
 
-            vision_model_frames_count = len(target_frames)
-            cv_frames_count = max(0, len(sampled_frames) - len(target_frames))
+            vision_model_frames_count = len(target_strips) if target_strips else len(target_frames)
+            cv_frames_count = max(0, len(sampled_frames) - len(target_frame_paths))
 
             inspected_scene_indices = {f.scene_index for f in target_frames if f.scene_index is not None}
             semantically_inspected_scenes = len(inspected_scene_indices)
@@ -1427,7 +1733,7 @@ class VideoAnalysisPipeline:
             stage_details["coverage"] = coverage_metrics
             stage_details["models"] = models_info
 
-            if self.is_cancelled(run_id, effective_job_id):
+            if await self._wait_if_paused_or_cancelled(run_id, effective_job_id):
                 self.update_run_progress(run_id, "cancelled", 95.0, "cancelled", job_id=effective_job_id)
                 return {"status": "cancelled"}
 
@@ -1697,9 +2003,9 @@ class VideoAnalysisPipeline:
                     (source_signature, run_id),
                 )
 
-            # Stage 10: Complete
+            # Stage 10: Complete — preserve telemetry, prosody, characters & narrative graph edges
             total_elapsed = round(time.monotonic() - start_mono, 2)
-            stage_details = {
+            stage_details.update({
                 "stage": "completed",
                 "stage_status": "completed",
                 "stage_pct": 100.0,
@@ -1729,7 +2035,7 @@ class VideoAnalysisPipeline:
                 "warnings": stage_details.get("warnings", []),
                 "coverage": stage_details.get("coverage", {}),
                 "models": stage_details.get("models", {}),
-            }
+            })
 
             self.update_run_progress(
                 run_id,

@@ -14,6 +14,7 @@ from app.api.v1.exports import global_exports_router, router as exports_router
 from app.api.v1.health import router as health_router
 from app.api.v1.highlights import global_highlights_router, router as highlights_router
 from app.api.v1.jobs import processes_router, router as jobs_router
+from app.api.v1.logs import router as logs_router
 from app.api.v1.maintenance import router as maintenance_router
 from app.api.v1.media import global_media_router, router as media_router
 from app.api.v1.music import project_music_router, router as music_router
@@ -54,6 +55,7 @@ def build_api_v1_router(settings: Optional[Settings] = None) -> APIRouter:
     router.include_router(global_characters_router)
     router.include_router(jobs_router)
     router.include_router(processes_router)
+    router.include_router(logs_router)
     router.include_router(ai_providers_router)
     router.include_router(docs_router)
     router.include_router(settings_router)

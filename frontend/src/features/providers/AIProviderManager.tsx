@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { sharedPollingCoordinator } from '../../services/pollingCoordinator';
 import {
   cancelModelPull,
   fetchActiveModelPulls,
@@ -95,18 +96,29 @@ export const AIProviderManager: React.FC = () => {
     void loadActivePulls();
   }, [loadProviders, loadInventory, loadActivePulls]);
 
-  // Periodic polling for active downloads
+  // Periodic polling for active downloads via sharedPollingCoordinator (pauses while tab is hidden)
+  const hasActivePulls = activePulls.some((p) => p.status === 'downloading' || p.status === 'queued' || p.status === 'verifying');
   useEffect(() => {
-    const hasActive = activePulls.some((p) => p.status === 'downloading' || p.status === 'queued' || p.status === 'verifying');
-    if (!hasActive) return;
+    if (!hasActivePulls) return;
 
-    const timer = setInterval(() => {
-      void loadActivePulls();
-      void loadInventory();
-    }, 1500);
+    const unsub = sharedPollingCoordinator.subscribe(
+      'ollama-active-pulls',
+      {
+        intervalMs: 1500,
+        maxBackoffMs: 15000,
+        pauseWhenHidden: true,
+        shouldPoll: () => hasActivePulls,
+        fetcher: async () => {
+          await Promise.all([loadActivePulls(), loadInventory()]);
+          return true;
+        },
+        onData: () => {},
+      },
+      false,
+    );
 
-    return () => clearInterval(timer);
-  }, [activePulls, loadActivePulls, loadInventory]);
+    return () => unsub();
+  }, [hasActivePulls, loadActivePulls, loadInventory]);
 
   const handleTestConnection = async (providerId: string) => {
     setTestingId(providerId);

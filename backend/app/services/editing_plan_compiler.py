@@ -431,6 +431,18 @@ class EditingPlanCompiler:
         secondary_end = 0.0
         last_main_clip_id: Optional[str] = None
         last_main_dur: float = 0.0
+        # Track cumulative xfade transition overlap intervals [(nominal_cut_t, safe_t_dur)]
+        transition_overlaps: List[Tuple[float, float]] = []
+        cumulative_overlap: float = 0.0
+
+        # Never produce an unexpectedly silent video when a music_only style runs with NO music & NO voiceover
+        effective_preserve_original_audio = bool(plan.style.preserve_original_audio)
+        if not effective_preserve_original_audio and not plan.music_media_id and not plan.voiceover_clips:
+            effective_preserve_original_audio = True
+            logger.info(
+                "Style '%s' is music_only but no music/voiceover was attached; falling back to original video audio to prevent silent output.",
+                plan.style.primary_style_id,
+            )
 
         for idx, seg in enumerate(plan.segments):
             dur = round(seg.timeline_duration, 3)
@@ -488,7 +500,7 @@ class EditingPlanCompiler:
                     duration=dur,
                     source_in=round(seg.source_in, 3),
                     speed=eff_speed,
-                    volume=seg.volume if plan.style.preserve_original_audio and not is_sec else 0.0,
+                    volume=seg.volume if effective_preserve_original_audio and not is_sec else 0.0,
                     transform_props=t_props,
                     audio_props=AudioProps(
                         fade_in=fade,
@@ -521,11 +533,14 @@ class EditingPlanCompiler:
                                 )
                             except Exception as exc:
                                 logger.warning("Skipping transition on clip %s: %s", v_clip.id, exc)
+                            else:
+                                transition_overlaps.append((round(clip_start, 3), safe_t_dur))
+                                cumulative_overlap += safe_t_dur
                 last_main_clip_id = v_clip.id
                 last_main_dur = dur
 
             # Keep original audio track synced only when preserve_original_audio is True and on main track
-            if not is_sec and source_audio_track and plan.style.preserve_original_audio:
+            if not is_sec and source_audio_track and effective_preserve_original_audio:
                 self.command_service.insert_clip(
                     timeline.id,
                     InsertClipRequest(
@@ -550,7 +565,18 @@ class EditingPlanCompiler:
                 cursor = clip_start + dur
                 main_end = max(main_end, cursor)
 
-        total_dur = round(max(main_end, secondary_end), 3)
+        def _map_overlapped_time(nominal_t: float) -> float:
+            """Map nominal cursor timestamp onto effective post-xfade playback time."""
+            if not transition_overlaps:
+                return round(max(0.0, nominal_t), 3)
+            shift = 0.0
+            for cut_t, ov in transition_overlaps:
+                if nominal_t >= cut_t - 0.001:
+                    shift += ov
+            return round(max(0.0, nominal_t - shift), 3)
+
+        effective_main_end = max(0.0, main_end - cumulative_overlap)
+        total_dur = round(max(effective_main_end, secondary_end), 3)
 
         # Optional Voiceover narration track (Style 13 / 14)
         voiceover_track = None
@@ -566,6 +592,7 @@ class EditingPlanCompiler:
                 ),
             )
             for v_idx, vo in enumerate(plan.voiceover_clips):
+                mapped_vo_start = _map_overlapped_time(float(vo.timeline_start))
                 self.command_service.insert_clip(
                     timeline.id,
                     InsertClipRequest(
@@ -573,7 +600,7 @@ class EditingPlanCompiler:
                         source_media_id=vo.media_asset_id,
                         clip_type=ClipType.AUDIO,
                         name=vo.label or f"Voiceover {v_idx + 1}",
-                        timeline_start=round(vo.timeline_start, 3),
+                        timeline_start=mapped_vo_start,
                         duration=round(vo.duration, 3),
                         source_in=0.0,
                         speed=1.0,
@@ -581,7 +608,7 @@ class EditingPlanCompiler:
                         audio_props=AudioProps(fade_in=vo.fade_in, fade_out=vo.fade_out),
                     ),
                 )
-                total_dur = round(max(total_dur, vo.timeline_start + vo.duration), 3)
+                total_dur = round(max(total_dur, mapped_vo_start + vo.duration), 3)
 
         # Optional SFX track (Sound Design / Trailer accents)
         if plan.sfx_events:
@@ -596,6 +623,11 @@ class EditingPlanCompiler:
                 ),
             )
             for s_idx, ev in enumerate(plan.sfx_events):
+                mapped_sfx_start = (
+                    min(max(0.0, total_dur - 0.05), _map_overlapped_time(float(ev.timeline_start)))
+                    if total_dur > 0.1
+                    else _map_overlapped_time(float(ev.timeline_start))
+                )
                 self.command_service.insert_clip(
                     timeline.id,
                     InsertClipRequest(
@@ -603,7 +635,7 @@ class EditingPlanCompiler:
                         source_media_id=ev.media_asset_id,
                         clip_type=ClipType.AUDIO,
                         name=ev.label or f"SFX {s_idx + 1}",
-                        timeline_start=round(ev.timeline_start, 3),
+                        timeline_start=round(mapped_sfx_start, 3),
                         duration=round(ev.duration, 3),
                         source_in=0.0,
                         speed=1.0,
@@ -616,7 +648,24 @@ class EditingPlanCompiler:
         if plan.music_media_id and bgm_track:
             m_in = float(plan.music_start_time or 0.0)
             m_out = float(plan.music_end_time) if plan.music_end_time is not None else (m_in + total_dur)
-            bgm_dur = round(min(total_dur, max(0.1, m_out - m_in)), 3)
+            # Play continuously from m_in to fill total_dur instead of looping a tiny 3-6s hook window
+            bgm_dur = round(total_dur, 3)
+            track_file_dur = 0.0
+            try:
+                with sqlite_session(self.db_path) as conn_m:
+                    rm = conn_m.execute(
+                        "SELECT duration_seconds FROM media_assets WHERE id = ?",
+                        (plan.music_media_id,),
+                    ).fetchone()
+                    if rm and rm[0]:
+                        track_file_dur = float(rm[0])
+            except Exception:
+                track_file_dur = 0.0
+            if m_out - m_in + 0.25 < total_dur:
+                desired_end = m_in + total_dur
+                bgm_src_out = round(min(track_file_dur, desired_end) if track_file_dur > 0.5 else desired_end, 3)
+            else:
+                bgm_src_out = round(min(track_file_dur, m_out) if track_file_dur > 0.5 else m_out, 3)
             self.command_service.insert_clip(
                 timeline.id,
                 InsertClipRequest(
@@ -627,12 +676,13 @@ class EditingPlanCompiler:
                     timeline_start=0.0,
                     duration=bgm_dur,
                     source_in=round(m_in, 3),
+                    source_out=bgm_src_out,
                     speed=1.0,
                     volume=plan.music_volume,
                     audio_props=AudioProps(fade_in=min(0.4, bgm_dur / 4.0), fade_out=min(0.8, bgm_dur / 4.0)),
                 ),
             )
-            duck_source = voiceover_track or (source_audio_track if plan.style.preserve_original_audio else None)
+            duck_source = voiceover_track or (source_audio_track if effective_preserve_original_audio else None)
             if plan.style.music_ducking_enabled and duck_source is not None:
                 self.timeline_service.update_track(
                     bgm_track.id,
@@ -645,11 +695,14 @@ class EditingPlanCompiler:
 
         # Optional text overlays ONLY (never auto-adds subtitles when subtitles_enabled is False)
         for ov in plan.text_overlays:
+            mapped_ov_start = _map_overlapped_time(float(ov.timeline_start))
+            if total_dur > 0.1 and mapped_ov_start >= total_dur:
+                mapped_ov_start = round(max(0.0, total_dur - min(float(ov.duration), total_dur)), 3)
             self.command_service.add_text_overlay(
                 timeline.id,
                 AddTextOverlayRequest(
                     text=ov.text,
-                    timeline_start=ov.timeline_start,
+                    timeline_start=mapped_ov_start,
                     duration=ov.duration,
                     font_size=ov.font_size,
                     color=ov.color,
@@ -671,6 +724,7 @@ class EditingPlanCompiler:
                 ),
             )
             for s_idx, stk in enumerate(plan.sticker_overlays):
+                mapped_stk_start = _map_overlapped_time(float(stk.timeline_start))
                 self.command_service.insert_clip(
                     timeline.id,
                     InsertClipRequest(
@@ -678,7 +732,7 @@ class EditingPlanCompiler:
                         source_media_id=stk.media_asset_id,
                         clip_type=ClipType.OVERLAY,
                         name=stk.label or f"Sticker {s_idx + 1}",
-                        timeline_start=round(stk.timeline_start, 3),
+                        timeline_start=round(mapped_stk_start, 3),
                         duration=round(stk.duration, 3),
                         source_in=0.0,
                         speed=1.0,

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { SingleVideoStudio } from '../features/studio/SingleVideoStudio';
+import { SingleVideoStudio } from '../legacy_archive/studio/SingleVideoStudio';
 import * as apiClient from '../services/apiClient';
 import { MediaAssetItem, ProjectItem } from '../types/projects';
 import { AnalysisRunItem } from '../types/analysis';

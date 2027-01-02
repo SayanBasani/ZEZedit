@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ExportStudio } from '../features/exports/ExportStudio';
+import { ExportStudio } from '../legacy_archive/exports/ExportStudio';
 import * as apiClient from '../services/apiClient';
 import { ExportItem, ExportPresetItem } from '../types/exports';
 import { CandidateItem } from '../types/highlights';

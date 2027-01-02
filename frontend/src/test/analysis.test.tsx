@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { AnalysisWorkspace } from '../features/analysis/AnalysisWorkspace';
+import { AnalysisWorkspace } from '../legacy_archive/analysis/AnalysisWorkspace';
 import { MediaAssetItem } from '../types/projects';
 import * as apiClient from '../services/apiClient';
 

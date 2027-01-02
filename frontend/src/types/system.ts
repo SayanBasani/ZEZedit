@@ -20,6 +20,7 @@ export interface QueueStats {
   total_jobs: number;
   queued: number;
   running: number;
+  paused?: number;
   completed: number;
   failed: number;
   cancelled: number;

@@ -94,7 +94,10 @@ class TimelineCommandService:
             raise ValidationError(f"Source in-point must be non-negative, got {request.source_in}s.")
 
         timeline_end = round(request.timeline_start + request.duration, 4)
-        source_out = round(request.source_in + request.duration * request.speed, 4)
+        if request.source_out is not None and request.source_out > request.source_in:
+            source_out = round(float(request.source_out), 4)
+        else:
+            source_out = round(request.source_in + request.duration * request.speed, 4)
         clip_id = f"cl_{uuid.uuid4().hex[:12]}"
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 

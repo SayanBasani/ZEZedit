@@ -5,17 +5,19 @@ persistent caching in SQLite, thread-safe in-memory caching with TTL, and
 telemetry aggregation from the exports table.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
+import math
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import threading
 import time
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, Iterator, List, Optional, Set, Union
 
 from app.core.binaries import probe_media_binary
 from app.core.config import get_settings
@@ -106,7 +108,316 @@ KNOWN_ENCODER_CATALOG: List[Dict[str, str]] = [
 ]
 
 
-def sanitize_diagnostic_message(msg: str) -> str:
+# Global bounded worker semaphore shared across ALL render pipelines (ExportService & TimelineRenderer)
+_GLOBAL_RENDER_SEMAPHORE = threading.Semaphore(2)
+_FC_FLAG_CACHE: Dict[str, str] = {}
+_FC_FLAG_LOCK = threading.Lock()
+
+
+@contextmanager
+def render_worker_slot() -> Iterator[None]:
+    """Acquire one bounded FFmpeg render slot (max 2 concurrent renders globally)."""
+    _GLOBAL_RENDER_SEMAPHORE.acquire()
+    try:
+        yield
+    finally:
+        _GLOBAL_RENDER_SEMAPHORE.release()
+
+
+def detect_filter_complex_script_flag(ffmpeg_bin: Optional[str] = None) -> str:
+    """Auto-select '-/filter_complex' (FFmpeg >= 7, required in 9.x) vs '-filter_complex_script' (FFmpeg < 7)."""
+    resolved = (ffmpeg_bin or "").strip() or shutil.which("ffmpeg") or "ffmpeg"
+    with _FC_FLAG_LOCK:
+        cached = _FC_FLAG_CACHE.get(resolved)
+        if cached:
+            return cached
+
+    chosen = "-/filter_complex"
+    try:
+        proc = subprocess.run(
+            [resolved, "-hide_banner", "-version"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        first_line = (proc.stdout or proc.stderr or "").splitlines()[0] if (proc.stdout or proc.stderr) else ""
+        m = re.search(r"ffmpeg\s+version\s+n?(\d+)\.", first_line, flags=re.IGNORECASE)
+        if m:
+            major = int(m.group(1))
+            chosen = "-/filter_complex" if major >= 7 else "-filter_complex_script"
+        else:
+            # Git/nightly builds without major version prefix: probe help output
+            h_proc = subprocess.run(
+                [resolved, "-hide_banner", "-h", "long"],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            help_txt = (h_proc.stdout or "") + "\n" + (h_proc.stderr or "")
+            if "-filter_complex_script" in help_txt and "-/filter_complex" not in help_txt:
+                chosen = "-filter_complex_script"
+    except Exception:
+        chosen = "-/filter_complex"
+
+    with _FC_FLAG_LOCK:
+        _FC_FLAG_CACHE[resolved] = chosen
+    return chosen
+
+
+def extract_video_color_meta(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Extract normalized VFR, bit-depth, and color/HDR metadata from top-level or raw ffprobe streams."""
+    raw = meta if isinstance(meta, dict) else {}
+    v_stream: Dict[str, Any] = {}
+    streams = raw.get("streams")
+    if isinstance(streams, list):
+        v_stream = next((s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"), {})
+
+    pix_fmt = str(raw.get("pix_fmt") or v_stream.get("pix_fmt") or "")
+    color_space = raw.get("color_space") or v_stream.get("color_space")
+    color_transfer = raw.get("color_transfer") or v_stream.get("color_transfer")
+    color_primaries = raw.get("color_primaries") or v_stream.get("color_primaries")
+    color_range = raw.get("color_range") or v_stream.get("color_range")
+    avg_fr = raw.get("avg_frame_rate") or v_stream.get("avg_frame_rate")
+    r_fr = raw.get("r_frame_rate") or v_stream.get("r_frame_rate")
+
+    bit_depth = raw.get("bit_depth")
+    if bit_depth is None:
+        pf_low = pix_fmt.lower()
+        if any(t in pf_low for t in ("12le", "12be", "p012")):
+            bit_depth = 12
+        elif any(t in pf_low for t in ("10le", "10be", "p010")):
+            bit_depth = 10
+        else:
+            bit_depth = 8
+    is_10bit = int(bit_depth) >= 10 or ("10" in pix_fmt.lower() or "p010" in pix_fmt.lower())
+
+    trc_low = str(color_transfer or "").strip().lower()
+    prim_low = str(color_primaries or "").strip().lower()
+    is_hdr = bool(raw.get("is_hdr")) or trc_low in {"smpte2084", "arib-std-b67", "smpte428"} or prim_low == "bt2020"
+
+    is_vfr = bool(raw.get("is_vfr"))
+    if not is_vfr and avg_fr and r_fr and "/" in str(avg_fr) and "/" in str(r_fr):
+        try:
+            an, ad = str(avg_fr).split("/", 1)
+            rn, rd = str(r_fr).split("/", 1)
+            af = float(an) / float(ad) if float(ad) else 0.0
+            rf = float(rn) / float(rd) if float(rd) else 0.0
+            if af > 0 and rf > 0:
+                is_vfr = (abs(af - rf) / max(af, rf)) > 0.02
+        except (ValueError, ZeroDivisionError):
+            pass
+
+    return {
+        "pix_fmt": pix_fmt,
+        "bit_depth": int(bit_depth),
+        "is_10bit": is_10bit,
+        "is_vfr": is_vfr,
+        "avg_frame_rate": avg_fr,
+        "r_frame_rate": r_fr,
+        "color_space": str(color_space) if color_space else None,
+        "color_transfer": str(color_transfer) if color_transfer else None,
+        "color_primaries": str(color_primaries) if color_primaries else None,
+        "color_range": str(color_range) if color_range else None,
+        "is_hdr": is_hdr,
+    }
+
+
+def build_hdr_to_bt709_filter(
+    color_meta: Optional[Dict[str, Any]] = None,
+    output_pix_fmt: str = "yuv420p",
+) -> str:
+    """Build a zscale + tonemap=hable HDR-to-BT.709 SDR filter chain validated on FFmpeg 9.1."""
+    cm = color_meta or {}
+    trc_raw = str(cm.get("color_transfer") or "").strip().lower()
+    prim_raw = str(cm.get("color_primaries") or "").strip().lower()
+    mat_raw = str(cm.get("color_space") or "").strip().lower()
+    rng_raw = str(cm.get("color_range") or "").strip().lower()
+
+    tin = trc_raw if trc_raw in {"smpte2084", "arib-std-b67", "smpte428"} else "smpte2084"
+    pin = prim_raw if prim_raw in {"bt2020", "bt709"} else "bt2020"
+    min_c = mat_raw if mat_raw in {"bt2020nc", "bt2020c", "bt709"} else "bt2020nc"
+    rin = rng_raw if rng_raw in {"tv", "pc"} else "tv"
+
+    return (
+        f"zscale=tin={tin}:pin={pin}:min={min_c}:rin={rin}:t=linear:npl=100:m={min_c}:p={pin},"
+        "format=gbrpf32le,"
+        "zscale=p=bt709,"
+        "tonemap=tonemap=hable:desat=0,"
+        f"zscale=t=bt709:m=bt709:r=tv,format={output_pix_fmt}"
+    )
+
+
+def build_color_metadata_args(
+    color_space: str = "bt709",
+    color_primaries: str = "bt709",
+    color_trc: str = "bt709",
+    color_range: str = "tv",
+) -> List[str]:
+    """Return FFmpeg output color metadata flags for broadcast-compliant BT.709 tagging."""
+    return [
+        "-colorspace", color_space,
+        "-color_primaries", color_primaries,
+        "-color_trc", color_trc,
+        "-color_range", color_range,
+    ]
+
+
+def _parse_loudnorm_json(stderr_text: str) -> Optional[Dict[str, str]]:
+    """Extract FFmpeg loudnorm JSON measurement payload from stderr."""
+    if not stderr_text:
+        return None
+    matches = re.findall(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr_text, flags=re.DOTALL)
+    if not matches:
+        return None
+    try:
+        data = json.loads(matches[-1])
+        required = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+        if not all(k in data for k in required):
+            return None
+        for k in required:
+            val = float(data[k])
+            if not math.isfinite(val):
+                return None
+        return {k: str(data[k]) for k in required}
+    except Exception:
+        return None
+
+
+def measure_loudnorm_stats(
+    file_path: Path,
+    ffmpeg_bin: Optional[str] = None,
+    *,
+    target_i: float = -14.0,
+    target_tp: float = -1.5,
+    target_lra: float = 11.0,
+    timeout: float = 120.0,
+) -> Optional[Dict[str, str]]:
+    """Run FFmpeg loudnorm Pass 1 (audio-only analysis) and return measured EBU R128 stats."""
+    resolved = (ffmpeg_bin or "").strip() or shutil.which("ffmpeg") or "ffmpeg"
+    if not Path(file_path).is_file():
+        return None
+    cmd = [
+        resolved,
+        "-hide_banner",
+        "-i", str(file_path),
+        "-vn",
+        "-af", f"loudnorm=I={target_i}:TP={target_tp}:LRA={target_lra}:print_format=json",
+        "-f", "null",
+        "-",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        return _parse_loudnorm_json((proc.stderr or "") + "\n" + (proc.stdout or ""))
+    except Exception as exc:
+        logger.debug("loudnorm pass-1 measurement skipped for %s: %s", file_path, exc)
+        return None
+
+
+def master_audio_two_pass_lufs(
+    file_path: Path,
+    ffmpeg_bin: Optional[str] = None,
+    *,
+    target_i: float = -14.0,
+    target_tp: float = -1.5,
+    target_lra: float = 11.0,
+    audio_codec: str = "aac",
+    audio_bitrate: str = "192k",
+    sample_rate: int = 48000,
+    channels: int = 2,
+    timeout: float = 180.0,
+) -> Dict[str, Any]:
+    """Apply lossless-video (-c:v copy) 2-pass linear -14 LUFS audio mastering in place.
+
+    Returns a telemetry dict describing measured loudness and whether pass 2 ran.
+    """
+    src = Path(file_path)
+    resolved = (ffmpeg_bin or "").strip() or shutil.which("ffmpeg") or "ffmpeg"
+    stats = measure_loudnorm_stats(
+        src,
+        resolved,
+        target_i=target_i,
+        target_tp=target_tp,
+        target_lra=target_lra,
+        timeout=min(timeout, 120.0),
+    )
+    if not stats:
+        return {"applied": False, "reason": "unmeasurable_or_silent"}
+
+    measured_i = float(stats["input_i"])
+    measured_tp = float(stats["input_tp"])
+    if abs(measured_i - target_i) <= 0.35 and measured_tp <= target_tp + 0.15:
+        return {
+            "applied": False,
+            "reason": "already_within_tolerance",
+            "measured_i": measured_i,
+            "measured_tp": measured_tp,
+        }
+
+    tmp_out = src.with_name(f".lufs2p_{src.name}")
+    ln_filter = (
+        f"loudnorm=I={target_i}:TP={target_tp}:LRA={target_lra}:"
+        f"measured_I={stats['input_i']}:measured_TP={stats['input_tp']}:"
+        f"measured_LRA={stats['input_lra']}:measured_thresh={stats['input_thresh']}:"
+        f"offset={stats['target_offset']}:linear=true:print_format=summary"
+    )
+    cmd = [
+        resolved,
+        "-y",
+        "-hide_banner",
+        "-i", str(src),
+        "-c:v", "copy",
+        "-af", ln_filter,
+        "-c:a", audio_codec,
+        "-b:a", audio_bitrate,
+        "-ar", str(sample_rate),
+        "-ac", str(channels),
+        "-movflags", "+faststart",
+        str(tmp_out),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        if proc.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size >= 1024:
+            shutil.move(str(tmp_out), str(src))
+            return {
+                "applied": True,
+                "reason": "pass2_linear_mastered",
+                "measured_i_before": measured_i,
+                "measured_tp_before": measured_tp,
+                "target_i": target_i,
+            }
+        if tmp_out.exists():
+            tmp_out.unlink(missing_ok=True)
+        return {"applied": False, "reason": f"pass2_failed_code_{proc.returncode}"}
+    except Exception as exc:
+        if tmp_out.exists():
+            try:
+                tmp_out.unlink(missing_ok=True)
+            except Exception:
+                pass
+        return {"applied": False, "reason": f"pass2_exception:{exc}"}
+
+
+def sanitize_diagnostic_message(msg: str, *, max_len: int = 240, keep_tail: bool = False) -> str:
     """Sanitize error messages so memory addresses, credentials, and full system paths are masked."""
     if not msg:
         return ""
@@ -117,8 +428,9 @@ def sanitize_diagnostic_message(msg: str) -> str:
     cleaned = re.sub(r"/(?:home|Users|var|tmp|etc)/[\w\s/.\-]+", "[path]", cleaned)
     # Condense multiple whitespaces/newlines
     cleaned = " ".join(cleaned.split())
-    # Limit length
-    return cleaned[:240]
+    if len(cleaned) <= max_len:
+        return cleaned
+    return f"…{cleaned[-(max_len - 1):]}" if keep_tail else cleaned[:max_len]
 
 
 class HardwareAccelerationService:

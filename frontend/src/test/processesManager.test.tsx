@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-
+import { ToastProvider } from '../components/system/ToastNotificationCenter';
+import { FeedbackDialogProvider } from '../components/system/FeedbackDialog';
 import { ProcessesManagerView } from '../features/queue/WorkingQueueView';
 import * as apiClient from '../services/apiClient';
 import { JobItem } from '../types/projects';
@@ -134,7 +135,6 @@ describe('ProcessesManagerView / WorkingQueueView', () => {
     });
     vi.spyOn(apiClient, 'deleteJob').mockResolvedValue({ status: 'success', deleted_job_id: 'job_003_done' });
     vi.spyOn(apiClient, 'deleteJobHistory').mockResolvedValue({ status: 'success', deleted_count: 1 });
-    window.confirm = vi.fn().mockReturnValue(true);
   });
 
   it('renders Central Process Manager title and summary cards correctly', async () => {
@@ -250,7 +250,13 @@ describe('ProcessesManagerView / WorkingQueueView', () => {
   });
 
   it('triggers delete process record', async () => {
-    render(<ProcessesManagerView />);
+    render(
+      <ToastProvider>
+        <FeedbackDialogProvider>
+          <ProcessesManagerView />
+        </FeedbackDialogProvider>
+      </ToastProvider>
+    );
 
     await waitFor(() => {
       expect(screen.getAllByTitle('Delete Process Record (Does not delete source video or media)').length).toBeGreaterThan(0);
@@ -258,6 +264,7 @@ describe('ProcessesManagerView / WorkingQueueView', () => {
 
     const deleteBtns = screen.getAllByTitle('Delete Process Record (Does not delete source video or media)');
     fireEvent.click(deleteBtns[deleteBtns.length - 1]);
+    fireEvent.click(await screen.findByTestId('feedback-dialog-confirm'));
 
     await waitFor(() => {
       expect(apiClient.deleteJob).toHaveBeenCalledWith('job_003_done');
@@ -265,7 +272,13 @@ describe('ProcessesManagerView / WorkingQueueView', () => {
   });
 
   it('triggers clear completed history', async () => {
-    render(<ProcessesManagerView />);
+    render(
+      <ToastProvider>
+        <FeedbackDialogProvider>
+          <ProcessesManagerView />
+        </FeedbackDialogProvider>
+      </ToastProvider>
+    );
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Clear Completed History/i })).toBeInTheDocument();
@@ -273,6 +286,7 @@ describe('ProcessesManagerView / WorkingQueueView', () => {
 
     const clearHistoryBtn = screen.getByRole('button', { name: /Clear Completed History/i });
     fireEvent.click(clearHistoryBtn);
+    fireEvent.click(await screen.findByTestId('feedback-dialog-confirm'));
 
     await waitFor(() => {
       expect(apiClient.deleteJobHistory).toHaveBeenCalledWith('completed');

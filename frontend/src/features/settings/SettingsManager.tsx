@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmDialog } from '../../components/system/FeedbackDialog';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -35,6 +36,8 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { THEME_OPTIONS, useTheme } from '../../context/ThemeContext';
 import { AIProviderManager } from '../providers/AIProviderManager';
 import { OfflineVoiceModelsCard } from './OfflineVoiceModelsCard';
+import { DependencyToolsManager } from '../setup/DependencyToolsManager';
+import { LogRetentionCard } from './LogRetentionCard';
 import {
   clearAllUserData,
   createBackup,
@@ -71,7 +74,7 @@ import {
   UnifiedDiagnosticsResponse,
 } from '../../types/system';
 
-type SettingsTab = 'general' | 'performance' | 'storage' | 'backups' | 'providers' | 'diagnostics';
+type SettingsTab = 'general' | 'performance' | 'storage' | 'backups' | 'providers' | 'tools' | 'diagnostics';
 
 export interface SettingsManagerProps {
   initialTab?: SettingsTab;
@@ -448,7 +451,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
   };
 
   const handleRestoreBackup = async (filename: string) => {
-    if (!window.confirm(`Are you sure you want to restore '${filename}'? An automatic safety snapshot will be created before restoring.`)) {
+    const confirmed = await confirmDialog({
+      title: 'Restore Backup',
+      message: `Are you sure you want to restore '${filename}'? An automatic safety snapshot will be created before restoring.`,
+      confirmLabel: 'Restore',
+      destructive: true,
+    });
+    if (!confirmed) {
       return;
     }
     setRestoringFilename(filename);
@@ -516,6 +525,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
         {[
           { id: 'general', label: 'General', icon: Sun },
           { id: 'providers', label: 'AI Providers', icon: Server },
+          { id: 'tools', label: 'Tools & Dependencies', icon: Download },
           { id: 'performance', label: 'Processing & Performance', icon: Cpu },
           { id: 'storage', label: 'Storage Management', icon: HardDrive },
           { id: 'backups', label: 'Backups & Recovery', icon: Archive },
@@ -1522,6 +1532,9 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
             )}
           </Card>
 
+          {/* ZE-29.8: System Logs Retention, Cleanup & Diagnostic Bundle */}
+          <LogRetentionCard />
+
           {/* Section: Cleanup Audit History */}
           <Card className="space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-2.5">
@@ -1951,6 +1964,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({ initialTab = '
         <div className="space-y-6">
           <AIProviderManager />
           <OfflineVoiceModelsCard />
+        </div>
+      )}
+
+      {/* TAB CONTENT: TOOLS & DEPENDENCIES (ZE-29.2) */}
+      {activeTab === 'tools' && (
+        <div className="space-y-6">
+          <DependencyToolsManager />
         </div>
       )}
 

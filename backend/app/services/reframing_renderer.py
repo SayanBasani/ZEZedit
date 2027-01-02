@@ -13,11 +13,8 @@ from app.models.reframing import CropKeyframe
 logger = logging.getLogger("zezedit.reframing.renderer")
 
 
-def _simplify_keyframes(keyframes: List[CropKeyframe], min_delta_x: float = 6.0, max_budget: int = 16) -> List[CropKeyframe]:
-    """Reduce keyframe count by pruning redundant collinear frames while keeping boundaries and scene cuts.
-    
-    Caps total keyframes to max_budget to prevent FFmpeg filtergraph expression parser stack overflow.
-    """
+def _simplify_keyframes(keyframes: List[CropKeyframe], min_delta_x: float = 6.0, max_budget: int = 32) -> List[CropKeyframe]:
+    """Reduce keyframe count by pruning redundant collinear frames while preserving zoom, boundaries & scene cuts."""
     if len(keyframes) <= 3:
         return keyframes
 
@@ -33,8 +30,13 @@ def _simplify_keyframes(keyframes: List[CropKeyframe], min_delta_x: float = 6.0,
             simplified.append(cur_k)
             continue
 
-        # Keep if significant movement occurs
-        if abs(cur_k.crop_x - prev_k.crop_x) >= min_delta_x or abs(cur_k.crop_y - prev_k.crop_y) >= min_delta_x:
+        # Keep if significant position OR manual zoom/dimension change occurs
+        if (
+            abs(cur_k.crop_x - prev_k.crop_x) >= min_delta_x
+            or abs(cur_k.crop_y - prev_k.crop_y) >= min_delta_x
+            or abs(cur_k.crop_w - prev_k.crop_w) >= 4
+            or abs(cur_k.crop_h - prev_k.crop_h) >= 4
+        ):
             simplified.append(cur_k)
 
     simplified.append(keyframes[-1])
@@ -52,6 +54,28 @@ def _simplify_keyframes(keyframes: List[CropKeyframe], min_delta_x: float = 6.0,
     return simplified
 
 
+def _build_piecewise_expr(points: List[Tuple[float, float, bool]]) -> str:
+    """Build nested FFmpeg piecewise-linear if(lt(t,...)) expression snapping cleanly across scene cuts."""
+    if not points:
+        return "0"
+    if len(points) == 1 or all(abs(p[1] - points[0][1]) < 1e-4 for p in points):
+        return f"{points[0][1]:.4f}".rstrip("0").rstrip(".") or "0"
+    expr = f"{points[-1][1]:.4f}".rstrip("0").rstrip(".") or "0"
+    for i in range(len(points) - 2, -1, -1):
+        t0, v0, _ = points[i]
+        t1, v1, is_cut = points[i + 1]
+        dt = max(0.001, t1 - t0)
+        s0 = f"{v0:.4f}".rstrip("0").rstrip(".") or "0"
+        if is_cut or abs(v1 - v0) < 1e-4:
+            seg = s0
+        else:
+            dv = v1 - v0
+            sdv = f"{dv:.4f}".rstrip("0").rstrip(".") or "0"
+            seg = f"({s0}+({sdv})*(t-{t0:.3f})/{dt:.3f})"
+        expr = f"if(lt(t,{t1:.3f}),{seg},{expr})"
+    return expr
+
+
 def build_crop_filter_expression(
     keyframes: List[CropKeyframe],
     start_time: float,
@@ -61,13 +85,12 @@ def build_crop_filter_expression(
     output_w: int = 1080,
     output_h: int = 1920,
 ) -> Tuple[str, int, int]:
-    """Generate dynamic FFmpeg filtergraph string using piecewise-linear interpolation.
+    """Generate dynamic FFmpeg filtergraph string preserving per-keyframe pan AND manual zoom dimensions.
 
-    Uses `t` (relative timestamp in clip) to evaluate smooth camera pan.
-    Optimizes static dimensions (e.g. constant Y or stationary X) into simple scalar constants.
+    When crop_w/crop_h vary (manual zoom keyframes), uses FFmpeg `scale=eval=frame` + fixed crop
+    window so zoom interpolates smoothly per frame instead of getting frozen at init time.
     """
     if not keyframes:
-        # Fallback centered portrait crop
         cw = int(source_h * (output_w / output_h) // 2) * 2
         ch = source_h
         cx = max(0, (source_w - cw) // 2)
@@ -75,58 +98,44 @@ def build_crop_filter_expression(
         return f"crop={cw}:{ch}:{cx}:{cy},scale={output_w}:{output_h}", cw, ch
 
     simplified = _simplify_keyframes(keyframes)
-
-    # Use first keyframe's dimensions as reference crop window
-    ref_cw = simplified[0].crop_w
-    ref_ch = simplified[0].crop_h
+    ref_cw = max(2, int(max(k.crop_w for k in simplified) // 2) * 2)
+    ref_ch = max(2, int(max(k.crop_h for k in simplified) // 2) * 2)
 
     if len(simplified) == 1:
-        # Stationary crop
         k = simplified[0]
-        return f"crop={ref_cw}:{ref_ch}:{k.crop_x}:{k.crop_y},scale={output_w}:{output_h}", ref_cw, ref_ch
+        return f"crop={k.crop_w}:{k.crop_h}:{k.crop_x}:{k.crop_y},scale={output_w}:{output_h}", k.crop_w, k.crop_h
 
-    # Work in relative timestamps inside the trimmed clip
-    rel_keyframes = [
-        (round(k.timestamp - start_time, 3), k.crop_x, k.crop_y, k.is_scene_boundary)
-        for k in simplified
-    ]
+    dims_vary = any(abs(k.crop_w - ref_cw) >= 2 or abs(k.crop_h - ref_ch) >= 2 for k in simplified)
+    if not dims_vary:
+        x_pts = [(round(k.timestamp - start_time, 3), float(k.crop_x), k.is_scene_boundary) for k in simplified]
+        y_pts = [(round(k.timestamp - start_time, 3), float(k.crop_y), k.is_scene_boundary) for k in simplified]
+        expr_x = _build_piecewise_expr(x_pts)
+        expr_y = _build_piecewise_expr(y_pts)
+        filter_graph = f"crop=w={ref_cw}:h={ref_ch}:x='{expr_x}':y='{expr_y}',scale={output_w}:{output_h}"
+        return filter_graph, ref_cw, ref_ch
 
-    all_x_same = all(k.crop_x == simplified[0].crop_x for k in simplified)
-    all_y_same = all(k.crop_y == simplified[0].crop_y for k in simplified)
+    # Dynamic zoom path: scale source up per frame by zoom_k = ref_cw / k.crop_w, then crop fixed (ref_cw, ref_ch)
+    z_pts: List[Tuple[float, float, bool]] = []
+    sx_pts: List[Tuple[float, float, bool]] = []
+    sy_pts: List[Tuple[float, float, bool]] = []
+    for k in simplified:
+        rt = round(k.timestamp - start_time, 3)
+        z_k = max(1.0, ref_cw / float(max(2, k.crop_w)))
+        z_pts.append((rt, round(z_k, 4), k.is_scene_boundary))
+        sx_pts.append((rt, round(k.crop_x * z_k, 2), k.is_scene_boundary))
+        sy_pts.append((rt, round(k.crop_y * z_k, 2), k.is_scene_boundary))
 
-    # Build X expression
-    if all_x_same:
-        curr_expr_x = f"{simplified[0].crop_x}"
-    else:
-        last_t, last_x, _, _ = rel_keyframes[-1]
-        curr_expr_x = f"{last_x}"
-        for i in range(len(rel_keyframes) - 2, -1, -1):
-            t0, x0, _, _ = rel_keyframes[i]
-            t1, x1, _, is_cut = rel_keyframes[i + 1]
-            dt = max(0.001, t1 - t0)
-            if is_cut or x0 == x1:
-                interp_x = f"{x0}"
-            else:
-                interp_x = f"({x0}+({x1}-{x0})*(t-{t0:.3f})/{dt:.3f})"
-            curr_expr_x = f"if(lt(t,{t1:.3f}),{interp_x},{curr_expr_x})"
-
-    # Build Y expression
-    if all_y_same:
-        curr_expr_y = f"{simplified[0].crop_y}"
-    else:
-        last_t, _, last_y, _ = rel_keyframes[-1]
-        curr_expr_y = f"{last_y}"
-        for i in range(len(rel_keyframes) - 2, -1, -1):
-            t0, _, y0, _ = rel_keyframes[i]
-            t1, _, y1, is_cut = rel_keyframes[i + 1]
-            dt = max(0.001, t1 - t0)
-            if is_cut or y0 == y1:
-                interp_y = f"{y0}"
-            else:
-                interp_y = f"({y0}+({y1}-{y0})*(t-{t0:.3f})/{dt:.3f})"
-            curr_expr_y = f"if(lt(t,{t1:.3f}),{interp_y},{curr_expr_y})"
-
-    filter_graph = f"crop=w={ref_cw}:h={ref_ch}:x='{curr_expr_x}':y='{curr_expr_y}',scale={output_w}:{output_h}"
+    expr_z = _build_piecewise_expr(z_pts)
+    expr_sx = _build_piecewise_expr(sx_pts)
+    expr_sy = _build_piecewise_expr(sy_pts)
+    filter_graph = (
+        f"scale=w='max({ref_cw},trunc({source_w}*({expr_z})/2)*2)':"
+        f"h='max({ref_ch},trunc({source_h}*({expr_z})/2)*2)':eval=frame,"
+        f"crop=w={ref_cw}:h={ref_ch}:"
+        f"x='max(0,min(iw-ow,{expr_sx}))':"
+        f"y='max(0,min(ih-oh,{expr_sy}))',"
+        f"scale={output_w}:{output_h}"
+    )
     return filter_graph, ref_cw, ref_ch
 
 

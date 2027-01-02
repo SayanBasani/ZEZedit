@@ -25,6 +25,8 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { sharedPollingCoordinator } from '../../services/pollingCoordinator';
 import {
   AspectMiniFrame,
   StylePreviewThumb,
@@ -367,24 +369,31 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
     }
   }, [storageScope, activeResponse]);
 
-  // Poll active render job with clean recovery if interrupted/failed
+  // Poll active render job via sharedPollingCoordinator (pauses while tab is hidden)
+  const activeRenderJobId =
+    renderJob && (renderJob.status === 'queued' || renderJob.status === 'running') ? renderJob.id : null;
   useEffect(() => {
-    if (!renderJob || (renderJob.status !== 'queued' && renderJob.status !== 'running')) return;
-    const jobId = renderJob.id;
-    const timer = window.setInterval(async () => {
-      try {
-        const updated = await fetchJob(jobId);
-        setRenderJob(updated);
-        if (updated.status === 'completed') {
-          const expId = (updated as any)?.result_metadata?.export_id;
-          onRenderCompleteRef.current?.(expId ? String(expId) : '', updated);
-        }
-      } catch {
-        // retry on next tick
-      }
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [renderJob?.id, renderJob?.status]);
+    if (!activeRenderJobId) return;
+    const unsub = sharedPollingCoordinator.subscribe(
+      `creative-studio-render:${activeRenderJobId}`,
+      {
+        intervalMs: 2500,
+        maxBackoffMs: 30000,
+        pauseWhenHidden: true,
+        shouldPoll: () => Boolean(activeRenderJobId),
+        fetcher: () => fetchJob(activeRenderJobId),
+        onData: (updated) => {
+          setRenderJob(updated);
+          if (updated.status === 'completed') {
+            const expId = (updated as any)?.result_metadata?.export_id;
+            onRenderCompleteRef.current?.(expId ? String(expId) : '', updated);
+          }
+        },
+      },
+      false,
+    );
+    return () => unsub();
+  }, [activeRenderJobId]);
 
   const currentStyleSpec = useMemo(
     () => stylesCatalog.find((s) => s.id === selectedStyleId) || null,
@@ -397,9 +406,10 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
     return stylesCatalog.filter((s) => s.can_be_modifier && compat.has(s.id));
   }, [stylesCatalog, currentStyleSpec]);
 
+  const debouncedStyleQuery = useDebouncedValue(styleQuery, 180);
   const filteredStyles = useMemo(() => {
-    return stylesCatalog.filter((s) => matchesStyleFilterAndQuery(s, categoryFilter, styleQuery));
-  }, [stylesCatalog, categoryFilter, styleQuery]);
+    return stylesCatalog.filter((s) => matchesStyleFilterAndQuery(s, categoryFilter, debouncedStyleQuery));
+  }, [stylesCatalog, categoryFilter, debouncedStyleQuery]);
 
   const activePlan = activeResponse?.plan || null;
   const activeSegments: EditingPlanSegment[] = activePlan?.segments || [];
@@ -585,7 +595,14 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
         avatar_enabled: currentStyleSpec?.requires_avatar ? avatarEnabled : undefined,
         presenter_id: presenterId,
         presenter_layout: presenterLayout,
-        music_track_id: selectedMusicId || undefined,
+        music_mode:
+          selectedMusicId === '__auto__'
+            ? 'auto'
+            : selectedMusicId
+            ? 'specific'
+            : 'none',
+        music_track_id:
+          selectedMusicId && selectedMusicId !== '__auto__' ? selectedMusicId : undefined,
         prompt_text: effectiveStyleId === 'custom_prompt_edit' ? promptText.trim() : undefined,
         target_duration_sec: targetDurationSec,
         canvas_width: canvas.w,
@@ -663,7 +680,14 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
       const res = await applyCreativePreset(preset.id, {
         project_id: activeProjectId,
         media_asset_ids: selectedMediaIds,
-        music_track_id: selectedMusicId || undefined,
+        music_mode:
+          selectedMusicId === '__auto__'
+            ? 'auto'
+            : selectedMusicId
+            ? 'specific'
+            : 'none',
+        music_track_id:
+          selectedMusicId && selectedMusicId !== '__auto__' ? selectedMusicId : undefined,
         target_duration_sec: targetDurationSec,
         canvas_width: canvas.w,
         canvas_height: canvas.h,
@@ -1068,12 +1092,18 @@ export const CreativeStudioView: React.FC<CreativeStudioViewProps> = ({
                 <select
                   value={selectedMusicId}
                   onChange={(e) => {
-                    setSelectedMusicId(e.target.value);
-                    void handleAnalyzeMusic(e.target.value);
+                    const val = e.target.value;
+                    setSelectedMusicId(val);
+                    if (val && val !== '__auto__') {
+                      void handleAnalyzeMusic(val);
+                    } else {
+                      setMusicAnalysis(null);
+                    }
                   }}
                   className="w-full h-8 rounded-lg bg-canvas border border-border px-2.5 text-xs text-text-primary focus:border-border-focus focus:outline-none"
                 >
                   <option value="">None (use video audio / optional)</option>
+                  <option value="__auto__">Auto (Auto-Attach Best Song)</option>
                   {musicTracks.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.title} ({fmtTime(t.duration_seconds)})

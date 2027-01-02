@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MediaLibraryView } from '../features/media/MediaLibraryView';
+import { MediaLibraryView } from '../legacy_archive/media/MediaLibraryView';
 import { MediaAssetItem, MediaStorageStats, ProjectItem } from '../types/projects';
 import * as apiClient from '../services/apiClient';
 

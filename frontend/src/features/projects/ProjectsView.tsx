@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { confirmDialog } from '../../components/system/FeedbackDialog';
 import {
   AlertTriangle,
   Archive,
@@ -119,7 +120,13 @@ export const ProjectsView: React.FC = () => {
   };
 
   const handleDelete = async (projectId: string) => {
-    if (!window.confirm('Delete this project permanently? This cannot be undone.')) return;
+    const confirmed = await confirmDialog({
+      title: 'Delete Project',
+      message: 'Delete this project permanently? This cannot be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) return;
     try {
       await deleteProject(projectId);
       setSelectedIds((prev) => {

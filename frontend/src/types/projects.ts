@@ -233,7 +233,7 @@ export interface JobItem {
   id: string;
   project_id: string | null;
   job_type: string;
-  status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'interrupted';
+  status: 'queued' | 'running' | 'paused' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'interrupted';
   priority: number;
   progress_pct: number;
   current_stage: string | null;

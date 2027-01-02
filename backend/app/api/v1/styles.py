@@ -271,6 +271,62 @@ def get_creative_batch_status(
     return batches.get_batch_status(batch_job_id)
 
 
+@router.post("/batches/{batch_job_id}/pause", response_model=CreativeBatchStatusResponse)
+def pause_creative_batch(
+    batch_job_id: str,
+    request: Request,
+    batches: CreativeBatchService = Depends(_get_batch_service),
+) -> CreativeBatchStatusResponse:
+    """Pause an active Creative Style batch and suspend its active FFmpeg render."""
+    from app.services.jobs import JobOrchestrator
+
+    orch = JobOrchestrator(settings=request.app.state.settings, db_path=batches.db_path)
+    orch.pause_job(batch_job_id)
+    return batches.get_batch_status(batch_job_id)
+
+
+@router.post("/batches/{batch_job_id}/resume", response_model=CreativeBatchStatusResponse)
+def resume_creative_batch(
+    batch_job_id: str,
+    request: Request,
+    batches: CreativeBatchService = Depends(_get_batch_service),
+) -> CreativeBatchStatusResponse:
+    """Resume a paused Creative Style batch and any suspended child FFmpeg render."""
+    from app.services.jobs import JobOrchestrator
+
+    orch = JobOrchestrator(settings=request.app.state.settings, db_path=batches.db_path)
+    orch.resume_job(batch_job_id)
+    return batches.get_batch_status(batch_job_id)
+
+
+@router.post("/batches/{batch_job_id}/cancel", response_model=CreativeBatchStatusResponse)
+def cancel_creative_batch(
+    batch_job_id: str,
+    request: Request,
+    batches: CreativeBatchService = Depends(_get_batch_service),
+) -> CreativeBatchStatusResponse:
+    """Cancel an active or paused Creative Style batch and kill child renders cleanly."""
+    from app.services.jobs import JobOrchestrator
+
+    orch = JobOrchestrator(settings=request.app.state.settings, db_path=batches.db_path)
+    orch.request_cancellation(batch_job_id)
+    return batches.get_batch_status(batch_job_id)
+
+
+@router.post("/batches/{batch_job_id}/restart", response_model=CreativeBatchStatusResponse)
+def restart_creative_batch(
+    batch_job_id: str,
+    request: Request,
+    batches: CreativeBatchService = Depends(_get_batch_service),
+) -> CreativeBatchStatusResponse:
+    """Cancel any existing batch attempt and launch a fresh batch from 0%."""
+    from app.services.jobs import JobOrchestrator
+
+    orch = JobOrchestrator(settings=request.app.state.settings, db_path=batches.db_path)
+    restarted = orch.restart_job(batch_job_id)
+    return batches.get_batch_status(restarted.id)
+
+
 @router.post("/resolve", response_model=ResolvedStyleConfig)
 def resolve_style_config(
     request: StyleResolutionRequest,
@@ -365,6 +421,102 @@ def override_media_entity(
 ) -> List[EntityTimelineItem]:
     """Manually rename, merge, exclude, or restore a character/entity cluster."""
     return index.apply_entity_override(media_asset_id, request)
+
+
+@router.post("/media/{media_asset_id}/match-face")
+async def match_target_face_in_media(
+    media_asset_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+) -> Dict[str, Any]:
+    """ZE-26.4: Upload a reference face photo and match it against this video's characters."""
+    import json
+    import sqlite3
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+    from app.core.errors import ValidationError
+    from app.db.connection import sqlite_session
+    from app.services.character_reid import _cosine_similarity
+    from app.services.neural_person_detector import (
+        detect_faces_neural,
+        extract_neural_person_descriptor,
+    )
+
+    raw = await file.read()
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        raise ValidationError("Reference face image must be non-empty and under 8 MB.")
+
+    arr = np.frombuffer(raw, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None or img.size == 0:
+        raise ValidationError("Uploaded file could not be decoded as a valid image.")
+
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    layout = StorageLayout.from_root(settings.storage_root)
+    faces = detect_faces_neural(img, allow_structural_fallback=True, storage_root=layout.root)
+    if not faces:
+        return {
+            "face_detected": False,
+            "detector_kind": None,
+            "matched_character_key": None,
+            "matched_display_name": None,
+            "similarity": 0.0,
+            "candidates": [],
+            "message": "No face detected in uploaded photo. Try a clearer front or 3/4 portrait.",
+        }
+
+    primary_face = max(faces, key=lambda f: f.confidence * f.bbox[2] * f.bbox[3])
+    ref_vec = extract_neural_person_descriptor(
+        img, primary_face.bbox, face_det=primary_face, storage_root=layout.root
+    )
+
+    scored: List[Dict[str, Any]] = []
+    with sqlite_session(layout.db_file) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT character_key, dominant_speaker, appearance_count, descriptor_json
+            FROM narrative_characters
+            WHERE media_asset_id = ?
+            """,
+            (media_asset_id,),
+        ).fetchall()
+        for r in rows:
+            try:
+                desc_obj = json.loads(r["descriptor_json"] or "{}")
+            except Exception:
+                desc_obj = {}
+            if isinstance(desc_obj, dict) and desc_obj.get("excluded"):
+                continue
+            display = (
+                str(desc_obj.get("display_name")).strip()
+                if isinstance(desc_obj, dict) and desc_obj.get("display_name")
+                else (str(r["dominant_speaker"]).strip() if r["dominant_speaker"] else str(r["character_key"]))
+            )
+            c_vec = desc_obj.get("centroid") if isinstance(desc_obj, dict) else (desc_obj if isinstance(desc_obj, list) else [])
+            if isinstance(c_vec, list) and len(c_vec) == len(ref_vec):
+                sim = round(float(_cosine_similarity(ref_vec, [float(x) for x in c_vec])), 4)
+            else:
+                sim = 0.0
+            scored.append(
+                {
+                    "character_key": str(r["character_key"]),
+                    "display_name": display,
+                    "appearance_count": int(r["appearance_count"] or 0),
+                    "similarity": sim,
+                }
+            )
+
+    scored.sort(key=lambda c: c["similarity"], reverse=True)
+    top = scored[0] if scored and scored[0]["similarity"] >= 0.45 else None
+    return {
+        "face_detected": True,
+        "detector_kind": primary_face.detector_kind,
+        "matched_character_key": top["character_key"] if top else None,
+        "matched_display_name": top["display_name"] if top else None,
+        "similarity": top["similarity"] if top else (scored[0]["similarity"] if scored else 0.0),
+        "candidates": scored[:6],
+    }
 
 
 @router.post("/prompt/preview", response_model=ParsedPromptPlan)

@@ -17,6 +17,12 @@ from app.services.hardware_capabilities import (
     ResourceProfileUpdateRequest,
 )
 from app.services.setup_service import SetupService
+from app.services.tool_manager_service import (
+    ManagedToolItem,
+    ToolActionRequest,
+    ToolJobStatusResponse,
+    ToolManagerService,
+)
 
 router = APIRouter(prefix="/setup", tags=["setup-and-diagnostics"])
 
@@ -66,3 +72,27 @@ def get_hardware_capabilities(
 def update_resource_profile(req: ResourceProfileUpdateRequest) -> AdaptiveResourceLimits:
     """Select or customize the adaptive resource profile (auto, lite, balanced, performance, custom)."""
     return HardwareCapabilitiesService().update_resource_profile(req)
+
+
+@router.get("/tools", response_model=List[ManagedToolItem])
+def list_managed_tools() -> List[ManagedToolItem]:
+    """List all allowlisted Python packages, external CLIs, and model weights with status and disk size."""
+    return ToolManagerService().list_tools()
+
+
+@router.post("/tools/{tool_id}/action", response_model=ToolJobStatusResponse, status_code=202)
+def trigger_managed_tool_action(tool_id: str, req: ToolActionRequest) -> ToolJobStatusResponse:
+    """Start an allowlisted install, upgrade, reinstall, or delete job for a managed tool."""
+    return ToolManagerService().start_action_job(tool_id, req.action)
+
+
+@router.get("/tools/jobs/{job_id}", response_model=ToolJobStatusResponse)
+def get_managed_tool_job(job_id: str) -> ToolJobStatusResponse:
+    """Fetch live progress, MB downloaded, speed/ETA, and logs for a tool manager job."""
+    return ToolManagerService().get_tool_job(job_id)
+
+
+@router.post("/tools/jobs/{job_id}/cancel", response_model=ToolJobStatusResponse)
+def cancel_managed_tool_job(job_id: str) -> ToolJobStatusResponse:
+    """Cancel an active tool manager job."""
+    return ToolManagerService().cancel_tool_job(job_id)

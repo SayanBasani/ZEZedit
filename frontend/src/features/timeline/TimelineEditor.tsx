@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { confirmDialog, promptDialog } from '../../components/system/FeedbackDialog';
 import {
   Play,
   Pause,
@@ -653,7 +654,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setValidationResult(res);
       setShowValidationModal(true);
     } catch (err: any) {
-      alert(`Validation error: ${err.message || 'Failed to validate timeline'}`);
+      toast.error(`Validation error: ${err.message || 'Failed to validate timeline'}`);
     } finally {
       setIsValidating(false);
     }
@@ -696,7 +697,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       await refreshHistory(timeline.id);
       toast.success(`Added "${cand.suggested_title || cand.title || 'Highlight'}" to sequence!`);
     } catch (err: any) {
-      alert(`Failed to add candidate: ${err.message || 'Unknown error'}`);
+      toast.error(`Failed to add candidate: ${err.message || 'Unknown error'}`);
     }
   };
 
@@ -715,7 +716,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       await refreshHistory(timeline.id);
       toast.success(`Added ${cids.length} highlights to timeline sequence!`);
     } catch (err: any) {
-      alert(`Failed to batch add candidates: ${err.message || 'Unknown error'}`);
+      toast.error(`Failed to batch add candidates: ${err.message || 'Unknown error'}`);
     }
   };
 
@@ -754,7 +755,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       await refreshHistory(timeline.id);
       toast.success(`Moved "${selectedClip.name}" ${direction === 'left' ? 'earlier' : 'later'} in sequence`);
     } catch (err: any) {
-      alert(`Failed to reorder clips: ${err.message || 'Unknown error'}`);
+      toast.error(`Failed to reorder clips: ${err.message || 'Unknown error'}`);
     }
   };
 
@@ -769,7 +770,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setTimeline(updated);
       await refreshHistory(timeline.id);
     } catch (err: any) {
-      alert(err?.message || 'Undo failed');
+      toast.error(err?.message || 'Undo failed');
     }
   };
 
@@ -780,7 +781,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setTimeline(updated);
       await refreshHistory(timeline.id);
     } catch (err: any) {
-      alert(err?.message || 'Redo failed');
+      toast.error(err?.message || 'Redo failed');
     }
   };
 
@@ -788,11 +789,11 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
     if (!currentProject || !timeline) return;
     const targetClip = selectedClip || findClipAtPlayhead();
     if (!targetClip) {
-      alert('Please select a clip or move playhead over a clip to split.');
+      toast.warning('Please select a clip or move playhead over a clip to split.');
       return;
     }
     if (playheadTime <= targetClip.timeline_start + 0.05 || playheadTime >= targetClip.timeline_end - 0.05) {
-      alert('Playhead must be strictly within clip duration to split.');
+      toast.warning('Playhead must be strictly within clip duration to split.');
       return;
     }
 
@@ -805,7 +806,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setTimeline(reloaded);
       await refreshHistory(timeline.id);
     } catch (err: any) {
-      alert(err?.message || 'Split failed');
+      toast.error(err?.message || 'Split failed');
     }
   };
 
@@ -826,7 +827,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setTimeline(reloaded);
       await refreshHistory(timeline.id);
     } catch (err: any) {
-      alert(err?.message || 'Delete clip failed');
+      toast.error(err?.message || 'Delete clip failed');
     }
   };
 
@@ -843,7 +844,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       await refreshHistory(timeline.id);
       toast.success('Ripple deleted clip (subsequent clips shifted left)');
     } catch (err: any) {
-      alert(err?.message || 'Ripple delete failed');
+      toast.error(err?.message || 'Ripple delete failed');
     }
   };
 
@@ -858,7 +859,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       await refreshHistory(timeline.id);
       toast.success('Clip unlinked successfully');
     } catch (err: any) {
-      alert(err?.message || 'Unlink failed');
+      toast.error(err?.message || 'Unlink failed');
     }
   };
 
@@ -867,11 +868,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
     const allClips = timeline.tracks.flatMap((t) => t.clips);
     const available = allClips.filter((c) => c.id !== selectedClipId && !c.linked_clip_id);
     if (available.length === 0) {
-      alert('No unlinked clips available to pair with.');
+      toast.warning('No unlinked clips available to pair with.');
       return;
     }
     const choices = available.map((c) => `${c.id} - ${c.name} (${c.timeline_start.toFixed(1)}s)`).join('\n');
-    const input = prompt(`Enter Clip ID to pair with:\n\nAvailable:\n${choices}`, available[0].id);
+    const input = await promptDialog({
+      title: 'Link Clips',
+      message: `Enter Clip ID to pair with:\n\nAvailable:\n${choices}`,
+      defaultValue: available[0].id,
+      confirmLabel: 'Link',
+    });
     if (!input) return;
     const targetId = input.trim().split(' ')[0];
     try {
@@ -884,7 +890,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       await refreshHistory(timeline.id);
       toast.success('Clips linked successfully');
     } catch (err: any) {
-      alert(err?.message || 'Link failed');
+      toast.error(err?.message || 'Link failed');
     }
   };
 
@@ -904,7 +910,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
           : null
       );
     } catch (err: any) {
-      alert(err?.message || 'Toggle track solo failed');
+      toast.error(err?.message || 'Toggle track solo failed');
     }
   };
 
@@ -968,7 +974,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       );
       toast.success(nextDucking ? 'Sidechain ducking enabled on track' : 'Ducking disabled');
     } catch (err: any) {
-      alert(err?.message || 'Toggle ducking failed');
+      toast.error(err?.message || 'Toggle ducking failed');
     }
   };
 
@@ -996,7 +1002,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       await refreshHistory(timeline.id);
       toast.success(`Closed all gaps on track "${tr.name}"`);
     } catch (err: any) {
-      alert(err?.message || 'Close gaps failed');
+      toast.error(err?.message || 'Close gaps failed');
     }
   };
 
@@ -1009,13 +1015,18 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setTimeline(reloaded);
       await refreshHistory(timeline.id);
     } catch (err: any) {
-      alert(err?.message || 'Duplicate clip failed');
+      toast.error(err?.message || 'Duplicate clip failed');
     }
   };
 
   const handleAddTextOverlay = async () => {
     if (!currentProject || !timeline) return;
-    const text = prompt('Enter text for overlay:', 'Highlight Moment');
+    const text = await promptDialog({
+      title: 'Add Text Overlay',
+      message: 'Enter text for overlay:',
+      defaultValue: 'Highlight Moment',
+      confirmLabel: 'Add Overlay',
+    });
     if (!text) return;
     try {
       const cl = await addTimelineTextOverlay(currentProject.id, timeline.id, {
@@ -1028,13 +1039,18 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setTimeline(reloaded);
       await refreshHistory(timeline.id);
     } catch (err: any) {
-      alert(err?.message || 'Failed to add text overlay');
+      toast.error(err?.message || 'Failed to add text overlay');
     }
   };
 
   const handleAddTrack = async (type: TrackType) => {
     if (!currentProject || !timeline) return;
-    const name = prompt(`Enter ${type} track name:`, `${type.toUpperCase()} Track`);
+    const name = await promptDialog({
+      title: `Add ${type.toUpperCase()} Track`,
+      message: `Enter ${type} track name:`,
+      defaultValue: `${type.toUpperCase()} Track`,
+      confirmLabel: 'Add Track',
+    });
     if (!name) return;
     try {
       await addTimelineTrack(currentProject.id, timeline.id, {
@@ -1044,7 +1060,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       const reloaded = await fetchTimeline(currentProject.id);
       setTimeline(reloaded);
     } catch (err: any) {
-      alert(err?.message || 'Add track failed');
+      toast.error(err?.message || 'Add track failed');
     }
   };
 
@@ -1057,7 +1073,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       const reloaded = await fetchTimeline(currentProject.id);
       setTimeline(reloaded);
     } catch (err: any) {
-      alert(err?.message || 'Update track failed');
+      toast.error(err?.message || 'Update track failed');
     }
   };
 
@@ -1070,7 +1086,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       const reloaded = await fetchTimeline(currentProject.id);
       setTimeline(reloaded);
     } catch (err: any) {
-      alert(err?.message || 'Update track failed');
+      toast.error(err?.message || 'Update track failed');
     }
   };
 
@@ -1083,19 +1099,25 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       const reloaded = await fetchTimeline(currentProject.id);
       setTimeline(reloaded);
     } catch (err: any) {
-      alert(err?.message || 'Update track failed');
+      toast.error(err?.message || 'Update track failed');
     }
   };
 
   const handleDeleteTrack = async (trackId: string) => {
     if (!currentProject || !timeline) return;
-    if (!confirm('Are you sure you want to delete this track and all its clips?')) return;
+    const confirmed = await confirmDialog({
+      title: 'Delete Track',
+      message: 'Are you sure you want to delete this track and all its clips?',
+      confirmLabel: 'Delete Track',
+      destructive: true,
+    });
+    if (!confirmed) return;
     try {
       await deleteTimelineTrack(currentProject.id, timeline.id, trackId);
       const reloaded = await fetchTimeline(currentProject.id);
       setTimeline(reloaded);
     } catch (err: any) {
-      alert(err?.message || 'Delete track failed');
+      toast.error(err?.message || 'Delete track failed');
     }
   };
 
@@ -1116,7 +1138,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
       setTimeline(reloaded);
       await refreshHistory(timeline.id);
     } catch (err: any) {
-      alert(err?.message || 'Failed to insert media clip');
+      toast.error(err?.message || 'Failed to insert media clip');
     }
   };
 
@@ -1214,8 +1236,16 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({ currentProject }
     if (!currentProject || !timeline) return;
     try {
       setRenderStatus('Rendering sequence...');
+      const aspectPresetMap: Record<string, string> = {
+        '9:16': 'shorts_reels_9_16',
+        '16:9': 'landscape_16_9',
+        '1:1': 'square_1_1',
+        '4:5': 'portrait_4_5',
+        '4:3': 'standard_4_3',
+        '3:4': 'tall_3_4',
+      };
       const res = await renderTimeline(currentProject.id, timeline.id, {
-        preset_id: aspectRatio === '9:16' ? 'shorts_reels_9_16' : 'landscape_16_9',
+        preset_id: aspectPresetMap[aspectRatio] || 'shorts_reels_9_16',
         title: `${timeline.name} Render`,
       });
       setRenderStatus(`Render job enqueued (${res.job_id}). Inspect in Exports tab.`);

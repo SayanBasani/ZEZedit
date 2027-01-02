@@ -32,6 +32,15 @@ class MediaStreamInfo:
     bit_rate: Optional[int] = None
     pix_fmt: Optional[str] = None
     duration: Optional[float] = None
+    avg_frame_rate: Optional[str] = None
+    r_frame_rate: Optional[str] = None
+    is_vfr: bool = False
+    color_space: Optional[str] = None
+    color_transfer: Optional[str] = None
+    color_primaries: Optional[str] = None
+    color_range: Optional[str] = None
+    is_hdr: bool = False
+    bit_depth: Optional[int] = None
     tags: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -56,6 +65,15 @@ class MediaProbeResult:
     creation_time: Optional[str]
     streams: List[Dict[str, Any]] = field(default_factory=list)
     raw_metadata: Dict[str, Any] = field(default_factory=dict)
+    is_vfr: bool = False
+    avg_frame_rate: Optional[str] = None
+    r_frame_rate: Optional[str] = None
+    color_space: Optional[str] = None
+    color_transfer: Optional[str] = None
+    color_primaries: Optional[str] = None
+    color_range: Optional[str] = None
+    is_hdr: bool = False
+    bit_depth: Optional[int] = None
 
     @property
     def video_stream_count(self) -> int:
@@ -83,6 +101,55 @@ def parse_fraction(val: Optional[str]) -> Optional[float]:
         return round(n / d, 3) if d != 0 else None
     except (ValueError, ZeroDivisionError):
         return None
+
+
+def detect_is_vfr(avg_frame_rate: Optional[str], r_frame_rate: Optional[str], rel_tol: float = 0.02) -> bool:
+    """Detect variable frame rate (VFR) when avg_frame_rate diverges from r_frame_rate."""
+    avg_fps = parse_fraction(avg_frame_rate)
+    r_fps = parse_fraction(r_frame_rate)
+    if not avg_fps or not r_fps or avg_fps <= 0 or r_fps <= 0:
+        return False
+    return (abs(avg_fps - r_fps) / max(avg_fps, r_fps)) > rel_tol
+
+
+def detect_is_hdr(
+    color_transfer: Optional[str],
+    color_primaries: Optional[str],
+    side_data_list: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    """Detect HDR video streams from transfer, primaries, or mastering/DoVi side data."""
+    trc = (color_transfer or "").strip().lower()
+    prim = (color_primaries or "").strip().lower()
+    if trc in {"smpte2084", "arib-std-b67", "smpte428"}:
+        return True
+    if prim == "bt2020":
+        return True
+    for side in side_data_list or []:
+        st = str(side.get("side_data_type") or "").lower()
+        if any(tok in st for tok in ("mastering display", "content light level", "dovi", "dolby vision")):
+            return True
+    return False
+
+
+def infer_bit_depth(pix_fmt: Optional[str], bits_per_raw_sample: Any = None) -> Optional[int]:
+    """Infer video luma bit depth from bits_per_raw_sample or pixel format token."""
+    if bits_per_raw_sample is not None:
+        try:
+            bd = int(bits_per_raw_sample)
+            if bd in (8, 10, 12, 14, 16):
+                return bd
+        except (ValueError, TypeError):
+            pass
+    pf = (pix_fmt or "").strip().lower()
+    if not pf:
+        return None
+    if any(tok in pf for tok in ("12le", "12be", "p012", "yuv420p12", "yuv422p12", "yuv444p12")):
+        return 12
+    if any(tok in pf for tok in ("10le", "10be", "p010", "yuv420p10", "yuv422p10", "yuv444p10")):
+        return 10
+    if any(tok in pf for tok in ("16le", "16be", "p016")):
+        return 16
+    return 8
 
 
 def calculate_aspect_ratio(width: Optional[int], height: Optional[int], dar: Optional[str] = None) -> Optional[str]:
@@ -242,16 +309,32 @@ def probe_media_file(file_path: Path, ffprobe_path: str = "") -> MediaProbeResul
     pix_fmt: Optional[str] = None
     rotation: Optional[int] = None
     aspect_ratio: Optional[str] = None
+    avg_frame_rate: Optional[str] = None
+    r_frame_rate: Optional[str] = None
+    is_vfr: bool = False
+    color_space: Optional[str] = None
+    color_transfer: Optional[str] = None
+    color_primaries: Optional[str] = None
+    color_range: Optional[str] = None
+    is_hdr: bool = False
+    bit_depth: Optional[int] = None
 
     if video_stream:
         width = video_stream.get("width")
         height = video_stream.get("height")
         video_codec = video_stream.get("codec_name")
         pix_fmt = video_stream.get("pix_fmt")
+        avg_frame_rate = video_stream.get("avg_frame_rate")
+        r_frame_rate = video_stream.get("r_frame_rate")
+        is_vfr = detect_is_vfr(avg_frame_rate, r_frame_rate)
+        color_space = video_stream.get("color_space")
+        color_transfer = video_stream.get("color_transfer")
+        color_primaries = video_stream.get("color_primaries")
+        color_range = video_stream.get("color_range")
+        is_hdr = detect_is_hdr(color_transfer, color_primaries, video_stream.get("side_data_list"))
+        bit_depth = infer_bit_depth(pix_fmt, video_stream.get("bits_per_raw_sample"))
 
-        fps_val = parse_fraction(video_stream.get("avg_frame_rate")) or parse_fraction(
-            video_stream.get("r_frame_rate")
-        )
+        fps_val = parse_fraction(avg_frame_rate) or parse_fraction(r_frame_rate)
         if fps_val and fps_val > 0:
             fps = fps_val
 
@@ -309,4 +392,13 @@ def probe_media_file(file_path: Path, ffprobe_path: str = "") -> MediaProbeResul
         creation_time=creation_time,
         streams=streams_raw,
         raw_metadata=data,
+        is_vfr=is_vfr,
+        avg_frame_rate=avg_frame_rate,
+        r_frame_rate=r_frame_rate,
+        color_space=color_space,
+        color_transfer=color_transfer,
+        color_primaries=color_primaries,
+        color_range=color_range,
+        is_hdr=is_hdr,
+        bit_depth=bit_depth,
     )

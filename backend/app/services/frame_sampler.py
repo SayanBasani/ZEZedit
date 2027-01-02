@@ -143,9 +143,18 @@ def build_scene_contact_strip(
         img = cv2.imread(str(raw_path))
         if img is None or img.size == 0:
             continue
-        resized = cv2.resize(img, (tile_width, target_h), interpolation=cv2.INTER_AREA)
+        # Preserve source aspect ratio with letterbox padding so 9:16/1:1/2.39:1 frames never distort
+        ih, iw = img.shape[:2]
+        scale = min(tile_width / max(1, iw), target_h / max(1, ih))
+        new_w = max(1, min(tile_width, int(round(iw * scale))))
+        new_h = max(1, min(target_h, int(round(ih * scale))))
+        resized = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        canvas = np.full((target_h, tile_width, 3), (18, 20, 24), dtype=np.uint8)
+        off_y = (target_h - new_h) // 2
+        off_x = (tile_width - new_w) // 2
+        canvas[off_y : off_y + new_h, off_x : off_x + new_w] = resized
         # Add dark header bar with frame order and timestamp
-        panel = cv2.copyMakeBorder(resized, banner_h, 0, 2, 2, cv2.BORDER_CONSTANT, value=(18, 20, 24))
+        panel = cv2.copyMakeBorder(canvas, banner_h, 0, 2, 2, cv2.BORDER_CONSTANT, value=(18, 20, 24))
         ts_val = timestamps[idx] if idx < len(timestamps) else 0.0
         label = f"F{idx + 1} {ts_val:.1f}s"
         cv2.putText(
@@ -256,11 +265,13 @@ def sample_analysis_frames(
 
 
 def _scene_strip_timestamps(scene: DetectedScene, duration_seconds: float) -> List[float]:
-    """Select chronological [start, mid, end] keyframes within one scene."""
+    """Select chronological keyframes (up to 4 for >=4.0s scenes) within one scene."""
     s0 = max(0.0, float(scene.start_time))
     s1 = min(max(duration_seconds, s0), float(scene.end_time))
     span = max(0.0, s1 - s0)
-    if span >= 2.0:
+    if span >= 4.0:
+        pts = [s0 + span * 0.12, s0 + span * 0.37, s0 + span * 0.63, s1 - span * 0.12]
+    elif span >= 2.0:
         pts = [s0 + span * 0.15, s0 + span * 0.5, s1 - span * 0.15]
     elif span >= 0.8:
         pts = [s0 + span * 0.25, s0 + span * 0.75]

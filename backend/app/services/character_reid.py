@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -15,7 +16,13 @@ except Exception:  # pragma: no cover
     cv2 = None
     np = None
 
+from app.core.config import get_settings
 from app.services.narrative_taxonomy import infer_interaction_mode
+from app.services.neural_person_detector import (
+    NeuralFaceDetection,
+    detect_faces_neural,
+    extract_neural_person_descriptor,
+)
 
 logger = logging.getLogger("zezedit.character_reid")
 
@@ -32,6 +39,9 @@ class CharacterDetection:
     descriptor: List[float] = field(default_factory=list)
     local_motion: float = 0.0
     assigned_char_id: Optional[str] = None
+    has_sface: bool = False
+    detector_kind: str = "unknown"
+    mouth_roi: Optional[Tuple[int, int, int, int]] = None
 
 
 @dataclass
@@ -79,70 +89,180 @@ def _normalize_vector(vals: Sequence[float]) -> List[float]:
     return [round(float(v) / norm, 6) for v in vals]
 
 
-def _normalize_crop_lighting(crop_bgr: Any) -> Any:
-    """Normalize local brightness via CLAHE on Lab L-channel while preserving hue/chroma."""
-    lab = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2Lab)
-    l_ch, a_ch, b_ch = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
-    l_eq = clahe.apply(l_ch)
-    merged = cv2.merge((l_eq, a_ch, b_ch))
-    return cv2.cvtColor(merged, cv2.COLOR_Lab2BGR)
+def extract_character_descriptor(
+    frame_bgr: Any,
+    bbox: Tuple[int, int, int, int],
+    *,
+    face_det: Optional[NeuralFaceDetection] = None,
+) -> List[float]:
+    """Build multi-cue Re-ID descriptor (SFace + Hair/Head + Outfit) via neural_person_detector."""
+    return extract_neural_person_descriptor(frame_bgr, bbox, face_det=face_det)
 
 
-def extract_character_descriptor(frame_bgr: Any, bbox: Tuple[int, int, int, int]) -> List[float]:
-    """Build a lighting-normalized L2 descriptor combining head Lab cues + upper-torso outfit histogram."""
-    if cv2 is None or np is None or frame_bgr is None or getattr(frame_bgr, "size", 0) == 0:
-        return []
+def _has_sface_signal(vec: Sequence[float]) -> bool:
+    if len(vec) < 128:
+        return False
+    return sum(v * v for v in vec[:128]) > 0.02
 
-    h_img, w_img = frame_bgr.shape[:2]
+
+def _pair_similarity_and_threshold(
+    vec_a: Sequence[float],
+    has_sface_a: bool,
+    vec_b: Sequence[float],
+    has_sface_b: bool,
+    default_appearance_thresh: float = 0.78,
+) -> Tuple[float, float]:
+    """Modality-aware cosine similarity & merge threshold:
+      - SFace+SFace human pair: biometric 0.60 threshold (robust to outfit & lighting changes)
+      - Anime / appearance-only pair: stricter 0.78 threshold on hair/head/torso [128:192]
+    """
+    if has_sface_a and has_sface_b and len(vec_a) >= 128 and len(vec_b) >= 128:
+        sim_face = _cosine_similarity(vec_a[:128], vec_b[:128])
+        sim_app = _cosine_similarity(vec_a[128:], vec_b[128:]) if len(vec_a) > 128 and len(vec_b) > 128 else sim_face
+        return (0.78 * sim_face + 0.22 * sim_app), 0.60
+    if len(vec_a) > 128 and len(vec_b) > 128:
+        return _cosine_similarity(vec_a[128:], vec_b[128:]), max(0.76, float(default_appearance_thresh))
+    return _cosine_similarity(vec_a, vec_b), max(0.74, float(default_appearance_thresh))
+
+
+def _compute_lip_region_motion(
+    cur_gray: "np.ndarray",
+    next_gray: "np.ndarray",
+    bbox: Tuple[int, int, int, int],
+    landmarks: Optional[List[Tuple[float, float]]] = None,
+) -> float:
+    """Measure mouth/lip articulation energy minus forehead baseline to reject silent head turns."""
+    h_img, w_img = cur_gray.shape[:2]
     bx, by, bw, bh = bbox
-    x1 = max(0, bx)
-    y1 = max(0, by)
-    x2 = min(w_img, bx + max(1, bw))
-    y2 = min(h_img, by + max(1, bh))
-    head_crop = frame_bgr[y1:y2, x1:x2]
-    if head_crop.size == 0:
-        return []
-
-    # 1. Head Lab histogram after CLAHE luminance normalization (skin + hair chroma weighted above L)
-    head_norm = _normalize_crop_lighting(cv2.resize(head_crop, (48, 48), interpolation=cv2.INTER_AREA))
-    head_lab = cv2.cvtColor(head_norm, cv2.COLOR_BGR2Lab)
-    hist_l = cv2.calcHist([head_lab], [0], None, [8], [0, 256]).flatten() * 0.45
-    hist_a = cv2.calcHist([head_lab], [1], None, [8], [0, 256]).flatten() * 1.15
-    hist_b = cv2.calcHist([head_lab], [2], None, [8], [0, 256]).flatten() * 1.15
-    head_hist = np.concatenate([hist_l, hist_a, hist_b]).astype(np.float32)
-    if head_hist.sum() > 0:
-        head_hist /= head_hist.sum()
-
-    # 2. Upper-torso / outfit region directly below head box (strongest cross-scene cue)
-    tx1 = max(0, int(bx - bw * 0.35))
-    tx2 = min(w_img, int(bx + bw * 1.35))
-    ty1 = min(h_img - 1, y2)
-    ty2 = min(h_img, int(y2 + max(bh * 1.4, h_img * 0.25)))
-    if ty2 - ty1 >= 8 and tx2 - tx1 >= 8:
-        torso_crop = frame_bgr[ty1:ty2, tx1:tx2]
+    if landmarks and len(landmarks) >= 5:
+        mx1, my1 = landmarks[3]
+        mx2, my2 = landmarks[4]
+        mcx = (mx1 + mx2) * 0.5
+        mcy = (my1 + my2) * 0.5
+        m_span = max(8.0, abs(mx2 - mx1) * 1.6)
+        lx1 = max(0, int(round(mcx - m_span * 0.6)))
+        lx2 = min(w_img, int(round(mcx + m_span * 0.6)))
+        ly1 = max(0, int(round(mcy - m_span * 0.45)))
+        ly2 = min(h_img, int(round(mcy + m_span * 0.45)))
     else:
-        torso_crop = head_crop
+        lx1 = max(0, int(round(bx + bw * 0.22)))
+        lx2 = min(w_img, int(round(bx + bw * 0.78)))
+        ly1 = max(0, int(round(by + bh * 0.56)))
+        ly2 = min(h_img, int(round(by + bh * 0.90)))
 
-    torso_norm = _normalize_crop_lighting(cv2.resize(torso_crop, (48, 48), interpolation=cv2.INTER_AREA))
-    torso_hsv = cv2.cvtColor(torso_norm, cv2.COLOR_BGR2HSV)
-    hist_h = cv2.calcHist([torso_hsv], [0], None, [12], [0, 180]).flatten() * 1.35
-    hist_s = cv2.calcHist([torso_hsv], [1], None, [8], [0, 256]).flatten() * 1.0
-    hist_v = cv2.calcHist([torso_hsv], [2], None, [8], [0, 256]).flatten() * 0.35
-    torso_hist = np.concatenate([hist_h, hist_s, hist_v]).astype(np.float32)
-    if torso_hist.sum() > 0:
-        torso_hist /= torso_hist.sum()
+    fx1 = max(0, int(round(bx + bw * 0.25)))
+    fx2 = min(w_img, int(round(bx + bw * 0.75)))
+    fy1 = max(0, int(round(by + bh * 0.08)))
+    fy2 = min(h_img, int(round(by + bh * 0.34)))
 
-    # 3. Low-res spatial luminance signature of normalized torso (weighted gently)
-    gray_patch = cv2.cvtColor(cv2.resize(torso_norm, (6, 6), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY).flatten().astype(np.float32)
-    if gray_patch.std() > 1e-4:
-        gray_patch = (gray_patch - gray_patch.mean()) / (gray_patch.std() * 6.0)
-    else:
-        gray_patch = np.zeros_like(gray_patch)
+    mouth_a = cur_gray[ly1:ly2, lx1:lx2]
+    mouth_b = next_gray[ly1:ly2, lx1:lx2]
+    if mouth_a.size == 0 or mouth_a.shape != mouth_b.shape:
+        return 0.0
+    lip_diff = float(np.mean(cv2.absdiff(mouth_a, mouth_b)))
 
-    # Weight outfit (torso hue/sat) strongly, then head chroma, then coarse layout
-    combined = np.concatenate([head_hist * 0.85, torso_hist * 1.45, gray_patch * 0.25])
-    return _normalize_vector(combined.tolist())
+    fore_a = cur_gray[fy1:fy2, fx1:fx2]
+    fore_b = next_gray[fy1:fy2, fx1:fx2]
+    fore_diff = (
+        float(np.mean(cv2.absdiff(fore_a, fore_b)))
+        if (fore_a.size > 0 and fore_a.shape == fore_b.shape)
+        else 0.0
+    )
+    # Subtract 65% of forehead rigid-head motion so talking lips beat silent head nods/sways
+    net_lip = max(0.0, lip_diff - fore_diff * 0.65)
+    # Retain a small fallback fraction of raw head motion only when lip signal is tiny (e.g. coarse synthetic shifts)
+    eff = max(net_lip, lip_diff * 0.25)
+    return round(min(1.0, eff / 24.0), 4)
+
+
+def measure_burst_lip_motion_for_turn(
+    video_path: Path,
+    turn_start: float,
+    turn_end: float,
+    detections: Sequence[CharacterDetection],
+    *,
+    sample_fps: float = 6.0,
+    max_window_sec: float = 2.5,
+) -> Dict[str, float]:
+    """Decode a short grayscale burst over a dialogue turn to measure lip-ROI articulation per char_id."""
+    if cv2 is None or np is None or not video_path.exists() or not detections:
+        return {}
+    dur = min(max_window_sec, max(0.35, float(turn_end) - float(turn_start)))
+    settings = get_settings()
+    ffmpeg_bin = settings.ffmpeg_path or "ffmpeg"
+    # Probe source frame size once via first frame file if available
+    ref_shape: Optional[Tuple[int, int]] = None
+    for d in detections:
+        fp = Path(d.frame_path)
+        if fp.exists():
+            im = cv2.imread(str(fp), cv2.IMREAD_GRAYSCALE)
+            if im is not None:
+                ref_shape = im.shape[:2]
+                break
+    if ref_shape is None:
+        return {}
+    rh, rw = ref_shape
+    # Decode downscaled burst keeping exact aspect ratio for fast CPU execution
+    scale = min(1.0, 320.0 / max(1, rw))
+    w = max(64, int(round(rw * scale / 2.0)) * 2)
+    h = max(36, int(round(rh * scale / 2.0)) * 2)
+    sx = w / float(max(1, rw))
+    sy = h / float(max(1, rh))
+    frame_bytes = w * h
+
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel", "error",
+        "-ss", f"{max(0.0, turn_start):.3f}",
+        "-t", f"{dur:.3f}",
+        "-i", str(video_path),
+        "-vf", f"fps={sample_fps:.2f},scale={w}:{h}:flags=area",
+        "-f", "rawvideo",
+        "-pix_fmt", "gray",
+        "-",
+    ]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes * 4)
+    except Exception:
+        return {}
+
+    prev_gray = None
+    scores_by_cid: Dict[str, List[float]] = {}
+    try:
+        assert proc.stdout is not None
+        while True:
+            raw = proc.stdout.read(frame_bytes)
+            if len(raw) < frame_bytes:
+                break
+            gray = np.frombuffer(raw, dtype=np.uint8).reshape((h, w))
+            if prev_gray is not None:
+                for d in detections:
+                    if not d.assigned_char_id:
+                        continue
+                    bx, by, bw, bh = d.bbox
+                    sbox = (
+                        int(round(bx * sx)),
+                        int(round(by * sy)),
+                        max(4, int(round(bw * sx))),
+                        max(4, int(round(bh * sy))),
+                    )
+                    m_val = _compute_lip_region_motion(prev_gray, gray, sbox)
+                    scores_by_cid.setdefault(d.assigned_char_id, []).append(m_val)
+            prev_gray = gray
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
+        try:
+            proc.wait(timeout=8.0)
+        except Exception:
+            proc.kill()
+
+    return {
+        cid: round(sum(vals) / len(vals), 4)
+        for cid, vals in scores_by_cid.items()
+        if vals
+    }
 
 
 def detect_character_candidates_in_frame(
@@ -151,7 +271,7 @@ def detect_character_candidates_in_frame(
     timestamp: float,
     next_frame_path: Optional[Path] = None,
 ) -> List[CharacterDetection]:
-    """Detect non-scenery person/face regions in a frame and compute Re-ID descriptors."""
+    """Detect person/face regions via cached YuNet + Anime ONNX and extract lip-region motion + Re-ID descriptors."""
     if cv2 is None or np is None or not frame_path.exists():
         return []
 
@@ -166,36 +286,12 @@ def detect_character_candidates_in_frame(
             next_gray = n_img
     cur_gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
-    h, w = img.shape[:2]
-    frame_area = float(max(1, h * w))
-    ycrcb = cv2.cvtColor(img, cv2.COLOR_BGR2YCrCb)
-    skin_mask = cv2.inRange(ycrcb, (20, 133, 77), (250, 173, 127))
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    skin_mask = cv2.morphologyEx(skin_mask, cv2.MORPH_OPEN, kernel)
-    skin_mask = cv2.morphologyEx(skin_mask, cv2.MORPH_CLOSE, kernel)
-
-    contours, _ = cv2.findContours(skin_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    face_dets = detect_faces_neural(img, allow_structural_fallback=True)
     detections: List[CharacterDetection] = []
     boxes_seen: List[Tuple[int, int, int, int]] = []
 
-    for cnt in contours:
-        area = cv2.contourArea(cnt)
-        # Strict area bounds: avoid tiny speck noise and giant walls/floors
-        if area < frame_area * 0.0035 or area > frame_area * 0.45:
-            continue
-        bx, by, bw, bh = cv2.boundingRect(cnt)
-        if bw < 18 or bh < 18:
-            continue
-        aspect = bh / float(max(1, bw))
-        if not (0.55 <= aspect <= 2.4):
-            continue
-
-        # Reject flat untextured blobs (walls/curtains) unless sufficient edge energy
-        roi_gray = cur_gray[by:by + bh, bx:bx + bw]
-        if roi_gray.size == 0 or float(np.std(roi_gray)) < 6.0:
-            continue
-
-        # Skip near-duplicate overlapping boxes
+    for fdet in face_dets:
+        bx, by, bw, bh = fdet.bbox
         if any(
             abs(bx - ox) < max(bw, ow) * 0.4 and abs(by - oy) < max(bh, oh) * 0.4
             for ox, oy, ow, oh in boxes_seen
@@ -203,27 +299,25 @@ def detect_character_candidates_in_frame(
             continue
 
         boxes_seen.append((bx, by, bw, bh))
-        desc = extract_character_descriptor(img, (bx, by, bw, bh))
+        desc = extract_character_descriptor(img, (bx, by, bw, bh), face_det=fdet)
         if not desc:
             continue
 
         local_motion = 0.0
         if next_gray is not None:
-            patch_a = cur_gray[by:by + bh, bx:bx + bw]
-            patch_b = next_gray[by:by + bh, bx:bx + bw]
-            if patch_a.size > 0 and patch_a.shape == patch_b.shape:
-                local_motion = round(min(1.0, float(np.mean(cv2.absdiff(patch_a, patch_b))) / 32.0), 4)
+            local_motion = _compute_lip_region_motion(cur_gray, next_gray, (bx, by, bw, bh), fdet.landmarks)
 
-        conf = round(min(0.95, 0.65 + min(0.25, (area / frame_area) * 4.0)), 3)
         detections.append(
             CharacterDetection(
                 scene_index=scene_index,
                 timestamp=timestamp,
                 frame_path=str(frame_path),
                 bbox=(bx, by, bw, bh),
-                confidence=conf,
+                confidence=fdet.confidence,
                 descriptor=desc,
                 local_motion=local_motion,
+                has_sface=_has_sface_signal(desc),
+                detector_kind=fdet.detector_kind,
             )
         )
 
@@ -232,18 +326,74 @@ def detect_character_candidates_in_frame(
 
 
 class CharacterReIDEngine:
-    """Clusters character detections across non-contiguous scenes and links speakers to characters."""
+    """Two-pass Re-ID engine (modality-aware + agglomerative merge with cannot-link) & acoustic speaker linking."""
 
-    def __init__(self, similarity_threshold: float = 0.74) -> None:
+    def __init__(self, similarity_threshold: float = 0.78) -> None:
         self.similarity_threshold = similarity_threshold
+
+    def _agglomerative_merge_clusters(
+        self,
+        raw_clusters: List[Dict[str, Any]],
+        detections: List[CharacterDetection],
+    ) -> List[Dict[str, Any]]:
+        """Pass-2 average-linkage agglomerative clustering respecting strict same-frame cannot-link constraints."""
+        if len(raw_clusters) <= 1:
+            return raw_clusters
+
+        merged_any = True
+        while merged_any and len(raw_clusters) > 1:
+            merged_any = False
+            best_pair: Optional[Tuple[int, int]] = None
+            best_score = -1.0
+
+            for i in range(len(raw_clusters)):
+                ci = raw_clusters[i]
+                for j in range(i + 1, len(raw_clusters)):
+                    cj = raw_clusters[j]
+                    # Cannot-link: two detections visible in the exact same frame can NEVER merge
+                    if not ci["frame_keys"].isdisjoint(cj["frame_keys"]):
+                        continue
+                    # Average-linkage similarity over up to 8 representative samples per cluster
+                    m_i = ci["members"][:8]
+                    m_j = cj["members"][:8]
+                    sims: List[float] = []
+                    threshes: List[float] = []
+                    for di in m_i:
+                        for dj in m_j:
+                            sim, th = _pair_similarity_and_threshold(
+                                di.descriptor,
+                                di.has_sface or _has_sface_signal(di.descriptor),
+                                dj.descriptor,
+                                dj.has_sface or _has_sface_signal(dj.descriptor),
+                                default_appearance_thresh=self.similarity_threshold,
+                            )
+                            sims.append(sim)
+                            threshes.append(th)
+                    if not sims:
+                        continue
+                    avg_sim = sum(sims) / len(sims)
+                    avg_th = sum(threshes) / len(threshes)
+                    if avg_sim >= avg_th and avg_sim > best_score:
+                        best_score = avg_sim
+                        best_pair = (i, j)
+
+            if best_pair is not None:
+                i, j = best_pair
+                raw_clusters[i]["members"].extend(raw_clusters[j]["members"])
+                raw_clusters[i]["frame_keys"].update(raw_clusters[j]["frame_keys"])
+                raw_clusters.pop(j)
+                merged_any = True
+
+        return raw_clusters
 
     def cluster_and_link(
         self,
         detections: List[CharacterDetection],
         turns: Optional[Sequence[Any]] = None,
         scene_windows: Optional[Dict[int, Tuple[float, float]]] = None,
+        video_path: Optional[Path] = None,
     ) -> Tuple[List[PersistentCharacter], Dict[int, Dict[str, Any]]]:
-        """Cluster detections across scenes into persistent char_XX entities and link speech speakers."""
+        """Two-pass cross-scene clustering into persistent char_XX entities + lip-motion speaker linking."""
         if not detections:
             return [], {}
 
@@ -252,56 +402,81 @@ class CharacterReIDEngine:
         for det in detections:
             by_frame.setdefault((det.scene_index, round(det.timestamp, 3)), []).append(det)
 
-        clusters: List[PersistentCharacter] = []
-
+        # Pass 1: Frame-constrained initial seeding (high-precision threshold avoids false centroid drift)
+        raw_clusters: List[Dict[str, Any]] = []
         for frame_key in sorted(by_frame.keys()):
             frame_dets = by_frame[frame_key]
-            used_clusters_in_frame: set[str] = set()
-
-            # Greedy best-match within same frame so two people in one shot never collapse into 1 char_id
+            used_idx_in_frame: set[int] = set()
             for det in frame_dets:
-                best_cluster: Optional[PersistentCharacter] = None
+                det_has_sf = det.has_sface or _has_sface_signal(det.descriptor)
+                best_ci: Optional[int] = None
                 best_sim = -1.0
-                for cl in clusters:
-                    if cl.character_key in used_clusters_in_frame:
+                for ci, cl_data in enumerate(raw_clusters):
+                    if ci in used_idx_in_frame:
                         continue
-                    sim = _cosine_similarity(det.descriptor, cl.centroid_descriptor)
-                    if sim >= self.similarity_threshold and sim > best_sim:
-                        best_sim = sim
-                        best_cluster = cl
-
-                if best_cluster is not None:
-                    det.assigned_char_id = best_cluster.character_key
-                    used_clusters_in_frame.add(best_cluster.character_key)
-                    best_cluster.appearance_count += 1
-                    if det.scene_index not in best_cluster.scene_indices:
-                        best_cluster.scene_indices.append(det.scene_index)
-                    best_cluster.first_seen_time = min(best_cluster.first_seen_time, det.timestamp)
-                    best_cluster.last_seen_time = max(best_cluster.last_seen_time, det.timestamp)
-                    # Running centroid update (normalized)
-                    n = float(best_cluster.appearance_count)
-                    updated = [
-                        ((c * (n - 1.0)) + d) / n
-                        for c, d in zip(best_cluster.centroid_descriptor, det.descriptor)
-                    ]
-                    best_cluster.centroid_descriptor = _normalize_vector(updated)
-                else:
-                    new_key = f"char_{len(clusters) + 1:02d}"
-                    det.assigned_char_id = new_key
-                    used_clusters_in_frame.add(new_key)
-                    clusters.append(
-                        PersistentCharacter(
-                            character_key=new_key,
-                            appearance_count=1,
-                            scene_indices=[det.scene_index],
-                            centroid_descriptor=list(det.descriptor),
-                            thumbnail_path=det.frame_path,
-                            first_seen_time=det.timestamp,
-                            last_seen_time=det.timestamp,
-                        )
+                    rep_det = cl_data["members"][0]
+                    sim, thresh = _pair_similarity_and_threshold(
+                        det.descriptor,
+                        det_has_sf,
+                        cl_data["centroid"],
+                        cl_data["has_sface"],
+                        default_appearance_thresh=self.similarity_threshold,
                     )
+                    # Stricter Pass-1 threshold (+0.03) avoids poisoning centroids; Pass-2 cleanly merges exact cast
+                    if sim >= min(0.95, thresh + 0.03) and sim > best_sim:
+                        best_sim = sim
+                        best_ci = ci
 
-        # Build per-scene character & motion summary
+                if best_ci is not None:
+                    cl_data = raw_clusters[best_ci]
+                    cl_data["members"].append(det)
+                    cl_data["frame_keys"].add(frame_key)
+                    cl_data["has_sface"] = cl_data["has_sface"] or det_has_sf
+                    used_idx_in_frame.add(best_ci)
+                    dim = len(det.descriptor)
+                    cl_data["centroid"] = _normalize_vector([
+                        sum(m.descriptor[k] for m in cl_data["members"]) / len(cl_data["members"])
+                        for k in range(dim)
+                    ])
+                else:
+                    raw_clusters.append({
+                        "members": [det],
+                        "frame_keys": {frame_key},
+                        "centroid": list(det.descriptor),
+                        "has_sface": det_has_sf,
+                    })
+                    used_idx_in_frame.add(len(raw_clusters) - 1)
+
+        # Pass 2: Average-linkage agglomerative clustering with strict same-frame cannot-link
+        raw_clusters = self._agglomerative_merge_clusters(raw_clusters, detections)
+
+        # Finalize canonical char_XX records deterministically sorted by first appearance
+        raw_clusters.sort(key=lambda c: min(m.timestamp for m in c["members"]))
+        clusters: List[PersistentCharacter] = []
+        for idx, cl_data in enumerate(raw_clusters, start=1):
+            new_key = f"char_{idx:02d}"
+            members: List[CharacterDetection] = cl_data["members"]
+            dim = len(members[0].descriptor)
+            centroid = _normalize_vector([
+                sum(m.descriptor[k] for m in members) / len(members)
+                for k in range(dim)
+            ])
+            scene_indices = sorted({m.scene_index for m in members})
+            for m in members:
+                m.assigned_char_id = new_key
+            clusters.append(
+                PersistentCharacter(
+                    character_key=new_key,
+                    appearance_count=len(members),
+                    scene_indices=scene_indices,
+                    centroid_descriptor=centroid,
+                    thumbnail_path=members[0].frame_path,
+                    first_seen_time=min(m.timestamp for m in members),
+                    last_seen_time=max(m.timestamp for m in members),
+                )
+            )
+
+        # Build per-scene character & lip-motion summary
         scene_char_summary: Dict[int, Dict[str, Any]] = {}
         dets_by_scene: Dict[int, List[CharacterDetection]] = {}
         for det in detections:
@@ -332,7 +507,7 @@ class CharacterReIDEngine:
                 "speaker_bindings": {},
             }
 
-        # Bind Whisper dialogue turns to visible characters (if turns provided)
+        # Bind Whisper dialogue turns to visible characters using burst lip motion in duo/group shots
         cluster_map = {c.character_key: c for c in clusters}
         if turns:
             for turn in turns:
@@ -340,11 +515,11 @@ class CharacterReIDEngine:
                 t_end = float(getattr(turn, "end_time", turn.get("end_time", 0.0) if isinstance(turn, dict) else 0.0))
                 spk = str(getattr(turn, "speaker_label", turn.get("speaker_label", "Speaker 1") if isinstance(turn, dict) else "Speaker 1"))
 
-                # Find overlapping scene detections (or via scene_windows)
                 matching_scenes: List[int] = []
                 if scene_windows:
                     for sc_idx, (w0, w1) in scene_windows.items():
-                        if w1 >= t_start and w0 <= t_end and sc_idx in scene_char_summary:
+                        # Require real overlap (>=0.15s) to stop boundary speaker bleed
+                        if (min(w1, t_end) - max(w0, t_start)) >= 0.15 and sc_idx in scene_char_summary:
                             matching_scenes.append(sc_idx)
                 if not matching_scenes:
                     for d in detections:
@@ -360,10 +535,19 @@ class CharacterReIDEngine:
                         target_cid = cids[0]
                         vote = 1.0
                     else:
-                        # In duo/group scenes, favor visible character with highest head/face motion
-                        m_map = sc_info["motion_by_char"]
+                        # Prefer short burst lip-region motion from video pipe when available
+                        m_map = dict(sc_info["motion_by_char"])
+                        if video_path is not None and video_path.exists():
+                            sc_dets = dets_by_scene.get(sc_idx, [])
+                            burst_scores = measure_burst_lip_motion_for_turn(
+                                video_path, t_start, t_end, sc_dets
+                            )
+                            for cid, b_sc in burst_scores.items():
+                                if b_sc > 0.0:
+                                    m_map[cid] = b_sc
+                                    sc_info["motion_by_char"][cid] = max(sc_info["motion_by_char"].get(cid, 0.0), b_sc)
                         target_cid = max(cids, key=lambda cid: m_map.get(cid, 0.0))
-                        vote = 0.65 if m_map.get(target_cid, 0.0) > 0.05 else 0.35
+                        vote = 0.72 if m_map.get(target_cid, 0.0) > 0.05 else 0.35
                     cluster_map[target_cid].speaker_votes[spk] = cluster_map[target_cid].speaker_votes.get(spk, 0.0) + vote
                     sc_info["speaker_bindings"][spk] = target_cid
 
@@ -378,8 +562,9 @@ class CharacterReIDEngine:
         self,
         scene_strips: Sequence[Any],
         turns: Optional[Sequence[Any]] = None,
+        video_path: Optional[Path] = None,
     ) -> Tuple[List[PersistentCharacter], Dict[int, Dict[str, Any]]]:
-        """Run cross-scene character detection, Re-ID clustering, and speaker linking across sampled strips."""
+        """Run cross-scene character detection, 2-pass Re-ID clustering, and lip-motion speaker linking."""
         all_detections: List[CharacterDetection] = []
         scene_windows: Dict[int, Tuple[float, float]] = {}
 
@@ -403,4 +588,5 @@ class CharacterReIDEngine:
             detections=all_detections,
             turns=turns,
             scene_windows=scene_windows,
+            video_path=video_path,
         )

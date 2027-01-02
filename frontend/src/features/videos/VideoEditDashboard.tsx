@@ -1,5 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatBytes, formatClockPadded as formatSeconds } from '../../utils/formatters';
+import { confirmDialog, notifyToast } from '../../components/system/FeedbackDialog';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { sharedPollingCoordinator } from '../../services/pollingCoordinator';
+import { AnalysisLogsPanel } from './AnalysisLogsPanel';
 import {
   Activity,
   AlertCircle,
@@ -43,11 +47,28 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { FilterBar } from '../../components/ui/FilterBar';
 import { EmptyState, Skeleton } from '../../components/ui/States';
-import { GenerateModalMode, GenerateShortModal, GenerateShortsModalConfig } from './GenerateShortModal';
+import { Tooltip } from '../../components/ui/Tooltip';
+import type { GenerateModalMode, GenerateShortsModalConfig } from './GenerateShortModal';
 import { CANVAS_PRESETS } from '../../constants/creativeStyles';
-import { BulkArchivePublishModal, SocialPublishModal } from '../social';
-import { TimelineEditor } from '../timeline/TimelineEditor';
-import { CreativeStudioView } from '../creativeStudio/CreativeStudioView';
+
+const GenerateShortModal = lazy(() =>
+  import('./GenerateShortModal').then((m) => ({ default: m.GenerateShortModal })),
+);
+const SocialPublishModal = lazy(() =>
+  import('../social/SocialPublishModal').then((m) => ({ default: m.SocialPublishModal })),
+);
+const BulkArchivePublishModal = lazy(() =>
+  import('../social/BulkArchivePublishModal').then((m) => ({ default: m.BulkArchivePublishModal })),
+);
+const TimelineEditor = lazy(() =>
+  import('../timeline/TimelineEditor').then((m) => ({ default: m.TimelineEditor })),
+);
+const CreativeStudioView = lazy(() =>
+  import('../creativeStudio/CreativeStudioView').then((m) => ({ default: m.CreativeStudioView })),
+);
+const CharacterStudio = lazy(() =>
+  import('../characters/CharacterStudio').then((m) => ({ default: m.CharacterStudio })),
+);
 import {
   addCandidateToTimeline,
   addCandidatesBatchToTimeline,
@@ -82,9 +103,12 @@ import {
   getGlobalThumbnailUrl,
   getSceneThumbnailUrl,
   getStreamMediaUrl,
+  pauseJob,
   previewBulkDeleteExports,
   reconcileMissingMedia,
   renderTimeline,
+  restartJob,
+  resumeJob,
   retryJob,
   startMediaAnalysis,
   submitBatchExport,
@@ -112,7 +136,6 @@ import {
 import { JobItem, MediaAssetItem, ProjectItem } from '../../types/projects';
 import { CandidateClipEditorModal } from '../studio/CandidateClipEditorModal';
 import { MediaRelinkModal } from '../media/MediaRelinkModal';
-import { CharacterStudio } from '../characters/CharacterStudio';
 import { ExportInspectionDrawer } from '../exports/ExportInspectionDrawer';
 import { MultiTargetExportModal } from '../exports/MultiTargetExportModal';
 import { SwapSongDrawer } from '../exports/SwapSongDrawer';
@@ -234,7 +257,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
   // Scalable Video Library Filter, Search & Pagination State
   const [videoSearch, setVideoSearch] = useState<string>('');
-  const [videoAspectRatioFilter, setVideoAspectRatioFilter] = useState<'all' | '9:16' | '1:1' | '16:9'>('all');
+  const debouncedVideoSearch = useDebouncedValue(videoSearch, 180);
+  const [videoAspectRatioFilter, setVideoAspectRatioFilter] = useState<'all' | '9:16' | '1:1' | '16:9' | '4:5' | '4:3' | '3:4'>('all');
 
   const timelineProject = useMemo<ProjectItem>(() => ({
     id: asset?.project_id || projectId || 'default',
@@ -395,23 +419,27 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
       const runningJob = items.find((j: JobItem) => j.status === 'running' && j.media_asset_id === assetId);
       const queuedJob = items.find((j: JobItem) => j.status === 'queued' && j.media_asset_id === assetId);
+      const pausedJob = items.find((j: JobItem) => j.status === 'paused' && j.media_asset_id === assetId);
       const activeRun = (runsRes || []).find((r: any) => r.status === 'running' || r.status === 'pending');
+      const pausedRun = (runsRes || []).find((r: any) => r.status === 'paused');
       const activeExport = (exportsRes?.items || []).find(
         (e: any) => e.status === 'queued' || e.status === 'rendering'
       );
+      const pausedExport = (exportsRes?.items || []).find((e: any) => e.status === 'paused');
       const hasActiveJob = Boolean(runningJob || queuedJob || activeRun || activeExport);
-      setActiveJob(runningJob || queuedJob || null);
+      const hasVisibleWork = Boolean(hasActiveJob || pausedJob || pausedRun || pausedExport);
+      setActiveJob(runningJob || queuedJob || pausedJob || null);
       setHasActiveVideoWork(hasActiveJob);
 
       // Terminal state detection: trigger immediate reload upon job completion/failure
-      if (hadActiveJobRef.current && !hasActiveJob) {
+      if (hadActiveJobRef.current && !hasVisibleWork) {
         void loadIntelligenceData();
         setExportSuccessToast('Background render/analysis finished — list updated automatically.');
         setTimeout(() => setExportSuccessToast(null), 5000);
       } else if (includeDetails && (runningJob || activeExport || (runsRes && runsRes[0] && runsRes[0].status === 'running'))) {
         void loadIntelligenceData();
       }
-      hadActiveJobRef.current = hasActiveJob;
+      hadActiveJobRef.current = hasVisibleWork;
     } catch (err) {
       // silent
     }
@@ -423,15 +451,26 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assetId]);
 
-  // Poll only while active work exists and browser tab is visible
+  // Poll only while active work exists and browser tab is visible via sharedPollingCoordinator
   useEffect(() => {
     if (!hasActiveVideoWork) return;
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void pollJobs(true);
-    }, 2500);
-    return () => clearInterval(timer);
-  }, [hasActiveVideoWork, pollJobs]);
+    const unsub = sharedPollingCoordinator.subscribe(
+      `video-dashboard-jobs:${assetId}`,
+      {
+        intervalMs: 2500,
+        maxBackoffMs: 30000,
+        pauseWhenHidden: true,
+        shouldPoll: () => hasActiveVideoWork,
+        fetcher: async () => {
+          await pollJobs(true);
+          return true;
+        },
+        onData: () => {},
+      },
+      false,
+    );
+    return () => unsub();
+  }, [hasActiveVideoWork, pollJobs, assetId]);
 
   useEffect(() => {
     void loadAssetDetails();
@@ -452,8 +491,8 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   // Calculate Progress Percent and Truthful Details
   const progressDetails = useMemo(() => {
     const latestRun = analysisRuns[0];
-    const isRunActive = latestRun && (latestRun.status === 'running' || latestRun.status === 'pending');
-    const isJobActive = activeJob && (activeJob.status === 'running' || activeJob.status === 'queued');
+    const isRunActive = latestRun && (latestRun.status === 'running' || latestRun.status === 'pending' || latestRun.status === 'paused');
+    const isJobActive = activeJob && (activeJob.status === 'running' || activeJob.status === 'queued' || activeJob.status === 'paused');
 
     // Case 1: Active Source Video Analysis Run
     if (isRunActive) {
@@ -572,7 +611,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const handleStartAnalysis = async (forceReanalysis = false) => {
     if (!asset) return;
     if (asset.availability_status === 'missing') {
-      alert('Cannot start analysis: source video file is missing. Please relink the file first.');
+      notifyToast('Cannot start analysis: source video file is missing. Please relink the file first.', 'warning', 'Missing Media');
       return;
     }
     setAnalysisLoading(true);
@@ -585,7 +624,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       await loadIntelligenceData();
       void pollJobs(true);
     } catch (err: any) {
-      alert(`Failed to start analysis: ${err.message || 'Unknown error'}`);
+      notifyToast(`Failed to start analysis: ${err.message || 'Unknown error'}`, 'error', 'Analysis Error');
     } finally {
       setAnalysisLoading(false);
     }
@@ -595,7 +634,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const handleGenerateFromModal = async (config: GenerateShortsModalConfig) => {
     if (!asset) return;
     if (asset.availability_status === 'missing') {
-      alert('Cannot generate shorts: source video file is missing. Please relink the file first.');
+      notifyToast('Cannot generate shorts: source video file is missing. Please relink the file first.', 'warning', 'Missing Media');
       return;
     }
     // Dismiss modal immediately so user can navigate dashboard tabs while work runs in background
@@ -687,11 +726,15 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
               overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
               theme: config.theme || undefined,
               highlight_category: config.highlightCategory || undefined,
+              character_key: config.characterKeys?.[0] || undefined,
+              character_keys: config.characterKeys || undefined,
+              focus_person_crop: config.focusPersonCrop,
               mood_preset: config.moodPreset || undefined,
               layout_mode: config.layoutMode,
               cut_density: config.cutDensity,
               script_text: config.scriptText || undefined,
               delivery_style: config.deliveryStyle,
+              language: config.voiceLanguage,
               voice_provider_id: config.ttsProviderId || undefined,
               voice_id: config.ttsVoiceId || undefined,
               avatar_enabled: config.avatarEnabled,
@@ -766,11 +809,15 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                   overrides: { subtitles_enabled: Boolean(config.subtitlesEnabled) },
                   theme: config.theme || undefined,
                   highlight_category: config.highlightCategory || undefined,
+                  character_key: config.characterKeys?.[0] || undefined,
+                  character_keys: config.characterKeys || undefined,
+                  focus_person_crop: config.focusPersonCrop,
                   mood_preset: config.moodPreset || undefined,
                   layout_mode: config.layoutMode,
                   cut_density: config.cutDensity,
                   script_text: config.scriptText || undefined,
                   delivery_style: config.deliveryStyle,
+                  language: config.voiceLanguage,
                   voice_provider_id: config.ttsProviderId || undefined,
                   voice_id: config.ttsVoiceId || undefined,
                   avatar_enabled: config.avatarEnabled,
@@ -923,7 +970,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
       setActiveTab('rendered_videos');
     } catch (err: any) {
-      alert(`Failed to generate shorts: ${err.message || 'Unknown error'}`);
+      notifyToast(`Failed to generate shorts: ${err.message || 'Unknown error'}`, 'error', 'Generation Failed');
     } finally {
       setGeneratingShorts(false);
       setGenerationStage(null);
@@ -944,7 +991,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       await loadIntelligenceData();
       setEditingScript(null);
     } catch (err: any) {
-      alert(`Failed to save script: ${err?.message || 'Unknown error'}`);
+      notifyToast(`Failed to save script: ${err?.message || 'Unknown error'}`, 'error', 'Save Failed');
     } finally {
       setSavingScript(false);
     }
@@ -953,11 +1000,11 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   // Retry a Failed Export Render
   const handleRetryRender = async (video: ExportItem) => {
     if (!asset || !video.candidate_id) {
-      alert('Cannot re-render: candidate clip record is missing.');
+      notifyToast('Cannot re-render: candidate clip record is missing.', 'warning', 'Cannot Re-render');
       return;
     }
     if (asset.availability_status === 'missing') {
-      alert('Cannot render video: source video file is missing. Please relink the file first.');
+      notifyToast('Cannot render video: source video file is missing. Please relink the file first.', 'warning', 'Missing Media');
       return;
     }
     setExportingCandidateId(video.candidate_id);
@@ -971,7 +1018,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setTimeout(() => setExportSuccessToast(null), 5000);
       await loadIntelligenceData();
     } catch (err: any) {
-      alert(`Retry render error: ${err.message || 'Failed to submit render'}`);
+      notifyToast(`Retry render error: ${err.message || 'Failed to submit render'}`, 'error', 'Render Error');
     } finally {
       setExportingCandidateId(null);
     }
@@ -991,7 +1038,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setTimeout(() => setExportSuccessToast(null), 5000);
       await loadIntelligenceData();
     } catch (err: any) {
-      alert(`Export error: ${err.message || 'Failed to submit render'}`);
+      notifyToast(`Export error: ${err.message || 'Failed to submit render'}`, 'error', 'Export Error');
     } finally {
       setExportingCandidateId(null);
     }
@@ -1013,7 +1060,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       await loadIntelligenceData();
       setActiveTab('rendered_videos');
     } catch (err: any) {
-      alert(`Batch export error: ${err.message || 'Failed to submit batch export'}`);
+      notifyToast(`Batch export error: ${err.message || 'Failed to submit batch export'}`, 'error', 'Batch Export Error');
     } finally {
       setBatchExporting(false);
     }
@@ -1031,7 +1078,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       await loadIntelligenceData();
       setActiveTab('rendered_videos');
     } catch (err: any) {
-      alert(`Multi-target export error: ${err.message || 'Failed to submit batch'}`);
+      notifyToast(`Multi-target export error: ${err.message || 'Failed to submit batch'}`, 'error', 'Batch Error');
     }
   };
 
@@ -1047,7 +1094,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setExportSuccessToast(`Added "${cand.suggested_title || cand.title || 'Highlight'}" to Timeline sequence!`);
       setTimeout(() => setExportSuccessToast(null), 5000);
     } catch (err: any) {
-      alert(`Failed to add clip to timeline: ${err.message || 'Unknown error'}`);
+      notifyToast(`Failed to add clip to timeline: ${err.message || 'Unknown error'}`, 'error', 'Timeline Error');
     } finally {
       setAddingToTimeline(false);
     }
@@ -1066,7 +1113,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setSelectedCandidateIds(new Set());
       setActiveTab('timeline');
     } catch (err: any) {
-      alert(`Failed to batch add clips to timeline: ${err.message || 'Unknown error'}`);
+      notifyToast(`Failed to batch add clips to timeline: ${err.message || 'Unknown error'}`, 'error', 'Timeline Error');
     } finally {
       setAddingToTimeline(false);
     }
@@ -1120,7 +1167,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const handleBatchRenderMissingVideos = async () => {
     if (!asset || candidatesEligibleForBatchRender.length === 0) return;
     if (asset.availability_status === 'missing') {
-      alert('Cannot render videos: source video file is missing. Please relink the file first.');
+      notifyToast('Cannot render videos: source video file is missing. Please relink the file first.', 'warning', 'Missing Media');
       return;
     }
     setIsBatchRenderingMissing(true);
@@ -1136,7 +1183,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setTimeout(() => setExportSuccessToast(null), 6000);
       await loadIntelligenceData();
     } catch (err: any) {
-      alert(`Batch render missing videos failed: ${err?.message || 'Unknown error'}`);
+      notifyToast(`Batch render missing videos failed: ${err?.message || 'Unknown error'}`, 'error', 'Batch Render Failed');
     } finally {
       setIsBatchRenderingMissing(false);
     }
@@ -1149,7 +1196,13 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
   // Delete Rendered Video
   const handleDeleteRenderedVideo = async (exportId: string) => {
-    if (!window.confirm('Delete this rendered MP4 video file from disk? Source video and candidate discovery data will remain preserved.')) {
+    const confirmed = await confirmDialog({
+      title: 'Delete Rendered Video',
+      message: 'Delete this rendered MP4 video file from disk? Source video and candidate discovery data will remain preserved.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) {
       return;
     }
     const effPid = asset?.project_id || projectId || 'default';
@@ -1162,7 +1215,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       }
       await loadIntelligenceData();
     } catch (err: any) {
-      alert(`Delete error: ${err.message || 'Failed to delete export'}`);
+      notifyToast(`Delete error: ${err.message || 'Failed to delete export'}`, 'error', 'Delete Failed');
     }
   };
 
@@ -1225,7 +1278,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setExportDeletionPreview(null);
       await loadIntelligenceData();
     } catch (err: any) {
-      alert(`Bulk delete error: ${err.message || 'Failed to delete videos'}`);
+      notifyToast(`Bulk delete error: ${err.message || 'Failed to delete videos'}`, 'error', 'Bulk Delete Failed');
     } finally {
       setIsBulkDeletingVideos(false);
     }
@@ -1242,8 +1295,10 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         ? await getCrossProjectBulkDownloadInfo(Array.from(selectedVideoIds))
         : await getBulkDownloadInfo(effPid, Array.from(selectedVideoIds));
       if (!info.can_download || info.ready_count === 0) {
-        alert(
-          `None of the ${info.total_requested} selected video(s) are completed and available on disk for download.`
+        notifyToast(
+          `None of the ${info.total_requested} selected video(s) are completed and available on disk for download.`,
+          'warning',
+          'Download Unavailable'
         );
         return;
       }
@@ -1259,7 +1314,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         await downloadExportsZip(effPid, Array.from(selectedVideoIds));
       }
     } catch (err: any) {
-      alert(`Download ZIP error: ${err.message || 'Failed to generate ZIP archive'}`);
+      notifyToast(`Download ZIP error: ${err.message || 'Failed to generate ZIP archive'}`, 'error', 'Download Error');
     } finally {
       setIsDownloadingZip(false);
     }
@@ -1267,7 +1322,13 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
 
   // Delete Candidate Script (preserves rendered export and novelty ledger)
   const handleDeleteScript = async (candidateId: string) => {
-    if (!window.confirm('Delete this script recipe? Source video, rendered videos, and novelty protection will remain preserved.')) {
+    const confirmed = await confirmDialog({
+      title: 'Delete Script Recipe',
+      message: 'Delete this script recipe? Source video, rendered videos, and novelty protection will remain preserved.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) {
       return;
     }
     const effPid = asset?.project_id || projectId || 'default';
@@ -1277,7 +1338,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       setTimeout(() => setExportSuccessToast(null), 4000);
       await loadIntelligenceData();
     } catch (err: any) {
-      alert(`Delete error: ${err.message || 'Failed to delete script'}`);
+      notifyToast(`Delete error: ${err.message || 'Failed to delete script'}`, 'error', 'Delete Failed');
     }
   };
 
@@ -1328,9 +1389,9 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
   const filteredAndSortedRenderedVideos = useMemo(() => {
     let list = [...renderedVideos];
 
-    // 1. Search Query
-    if (videoSearch.trim()) {
-      const q = videoSearch.toLowerCase();
+    // 1. Search Query (debounced)
+    if (debouncedVideoSearch.trim()) {
+      const q = debouncedVideoSearch.toLowerCase();
       list = list.filter(
         (v) =>
           (v.title || '').toLowerCase().includes(q) ||
@@ -1382,7 +1443,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
     });
 
     return list;
-  }, [renderedVideos, videoSearch, videoAspectRatioFilter, videoStatusFilter, videoSourceFilter, videoSortBy]);
+  }, [renderedVideos, debouncedVideoSearch, videoAspectRatioFilter, videoStatusFilter, videoSourceFilter, videoSortBy]);
 
   const totalVideoPages = Math.max(1, Math.ceil(filteredAndSortedRenderedVideos.length / VIDEOS_PER_PAGE));
   const paginatedRenderedVideos = useMemo(() => {
@@ -1472,30 +1533,122 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
           </div>
         </div>
 
-        {/* Real-time Loading & Progress Bar (Quiet Graphite Neutrals + Emerald Indicator) */}
-        {progressDetails.isActive && (
-          <div className="p-2.5 rounded-lg bg-surface-hover border border-border space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2 text-text-primary font-medium">
-                <Loader2 className="w-3.5 h-3.5 text-text-muted animate-spin" />
-                <span>Working on video: {progressDetails.stage}</span>
+        {/* Real-time Loading & Progress Bar (Quiet Graphite Neutrals + Pause/Resume/Restart/Cancel) */}
+        {progressDetails.isActive && (() => {
+          const latestRun = analysisRuns[0];
+          const controlJob =
+            activeJob ||
+            videoJobs.find(
+              (j) =>
+                (j.status === 'running' || j.status === 'queued' || j.status === 'paused') &&
+                j.media_asset_id === assetId
+            ) ||
+            (latestRun && (latestRun as any).job_id
+              ? ({
+                  id: String((latestRun as any).job_id),
+                  status: latestRun.status === 'paused' ? 'paused' : 'running',
+                } as JobItem)
+              : null);
+          const isBannerPaused = Boolean(
+            controlJob?.status === 'paused' || latestRun?.status === 'paused'
+          );
+          const runJobAction = async (fn: (id: string) => Promise<any>, label: string) => {
+            if (!controlJob?.id) return;
+            try {
+              await fn(controlJob.id);
+              await pollJobs(true);
+            } catch (err) {
+              setAssetError(err instanceof Error ? err.message : `${label} failed`);
+            }
+          };
+
+          return (
+            <div className="p-2.5 rounded-lg bg-surface-hover border border-border space-y-1.5">
+              <div className="flex items-center justify-between text-xs gap-2">
+                <div className="flex items-center gap-2 text-text-primary font-medium min-w-0">
+                  {isBannerPaused ? (
+                    <Pause className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  ) : (
+                    <Loader2 className="w-3.5 h-3.5 text-text-muted animate-spin shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {isBannerPaused ? `Paused: ${progressDetails.stage}` : `Working on video: ${progressDetails.stage}`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-mono font-semibold text-text-primary mr-1 tabular-nums">
+                    {Math.round(progressDetails.percent)}% complete
+                  </span>
+                  {controlJob && (
+                    <>
+                      {isBannerPaused ? (
+                        <Tooltip content="Play / Resume">
+                          <button
+                            type="button"
+                            onClick={() => void runJobAction(resumeJob, 'Resume')}
+                            aria-label="Resume Process"
+                            className="p-1 rounded-md border border-border bg-surface text-emerald-500 hover:text-emerald-400 hover:border-emerald-500/40 transition-colors"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                          </button>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip content="Pause Process">
+                          <button
+                            type="button"
+                            onClick={() => void runJobAction(pauseJob, 'Pause')}
+                            aria-label="Pause Process"
+                            className="p-1 rounded-md border border-border bg-surface text-amber-500 hover:text-amber-400 hover:border-amber-500/40 transition-colors"
+                          >
+                            <Pause className="w-3.5 h-3.5" />
+                          </button>
+                        </Tooltip>
+                      )}
+                      <Tooltip content="Restart Fresh (0%)">
+                        <button
+                          type="button"
+                          onClick={() => void runJobAction(restartJob, 'Restart')}
+                          aria-label="Restart Process"
+                          className="p-1 rounded-md border border-border bg-surface text-text-secondary hover:text-text-primary hover:border-border-focus transition-colors"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content="Cancel Process">
+                        <button
+                          type="button"
+                          onClick={() => void runJobAction(cancelJob, 'Cancel')}
+                          aria-label="Cancel Process"
+                          className="p-1 rounded-md border border-border bg-surface text-red-500 hover:text-red-400 hover:border-red-500/40 transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </Tooltip>
+                    </>
+                  )}
+                </div>
               </div>
-              <span className="font-mono font-semibold text-text-primary">
-                {Math.round(progressDetails.percent)}% complete
-              </span>
-            </div>
-            <div className="w-full h-1.5 bg-canvas rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-400 rounded-full transition-all duration-300"
-                style={{ width: `${Math.max(5, progressDetails.percent)}%` }}
+              <div className="w-full h-1.5 bg-canvas rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    isBannerPaused ? 'bg-amber-400' : 'bg-emerald-400'
+                  }`}
+                  style={{ width: `${Math.max(5, progressDetails.percent)}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-text-muted">
+                <span>{progressDetails.etaText}</span>
+                <span>{isBannerPaused ? 'Paused safely — click Play to resume' : 'Local CPU execution (Neural & CV)'}</span>
+              </div>
+              <AnalysisLogsPanel
+                latestRun={latestRun}
+                telemetryInfo={telemetryInfo}
+                videoJobs={videoJobs}
+                compact
               />
             </div>
-            <div className="flex items-center justify-between text-[11px] text-text-muted">
-              <span>{progressDetails.etaText}</span>
-              <span>Local CPU execution (Neural & CV)</span>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Success Toast Banner */}
         {exportSuccessToast && (
@@ -1978,54 +2131,81 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
         {/* TAB: EMBEDDED CREATIVE STUDIO & PRE-RENDER STAGE (ZE-12.3) */}
         {activeTab === 'creative_studio' && (
           <div className="rounded-2xl overflow-hidden border border-border bg-surface">
-            <CreativeStudioView
-              projects={[timelineProject]}
-              selectedProjectId={timelineProject.id}
-              initialAssetId={asset.id}
-              embedded
-              fallbackMediaAssets={[asset]}
-              isVideoAnalyzed={isVideoAnalyzed}
-              onAnalyzeVideo={() => handleStartAnalysis(false)}
-              onSelectProject={() => {}}
-              onOpenTimeline={() => setActiveTab('timeline')}
-              onOpenFullStudio={
-                onOpenCreativeStudio
-                  ? () => onOpenCreativeStudio(asset.id, asset.project_id)
-                  : undefined
+            <Suspense
+              fallback={
+                <div className="p-12 flex items-center justify-center gap-2 text-xs text-text-muted">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                  <span>Loading Creative Studio…</span>
+                </div>
               }
-              onOpenGeneratedVideos={() => setActiveTab('rendered_videos')}
-              onRenderQueued={() => {
-                setHasActiveVideoWork(true);
-                hadActiveJobRef.current = true;
-                void loadIntelligenceData();
-                void pollJobs(true);
-              }}
-              onRenderComplete={() => {
-                void loadIntelligenceData();
-                setExportSuccessToast('Creative Studio MP4 render completed and saved to Generated Videos.');
-                setTimeout(() => setExportSuccessToast(null), 6000);
-              }}
-            />
+            >
+              <CreativeStudioView
+                projects={[timelineProject]}
+                selectedProjectId={timelineProject.id}
+                initialAssetId={asset.id}
+                embedded
+                fallbackMediaAssets={[asset]}
+                isVideoAnalyzed={isVideoAnalyzed}
+                onAnalyzeVideo={() => handleStartAnalysis(false)}
+                onSelectProject={() => {}}
+                onOpenTimeline={() => setActiveTab('timeline')}
+                onOpenFullStudio={
+                  onOpenCreativeStudio
+                    ? () => onOpenCreativeStudio(asset.id, asset.project_id)
+                    : undefined
+                }
+                onOpenGeneratedVideos={() => setActiveTab('rendered_videos')}
+                onRenderQueued={() => {
+                  setHasActiveVideoWork(true);
+                  hadActiveJobRef.current = true;
+                  void loadIntelligenceData();
+                  void pollJobs(true);
+                }}
+                onRenderComplete={() => {
+                  void loadIntelligenceData();
+                  setExportSuccessToast('Creative Studio MP4 render completed and saved to Generated Videos.');
+                  setTimeout(() => setExportSuccessToast(null), 6000);
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* TAB: INTERACTIVE TIMELINE & CLIP SEQUENCING EDITOR (P2.4) */}
         {activeTab === 'timeline' && (
           <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
-            <TimelineEditor
-              currentProject={timelineProject}
-            />
+            <Suspense
+              fallback={
+                <div className="p-12 flex items-center justify-center gap-2 text-xs text-text-muted">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                  <span>Loading Timeline Editor…</span>
+                </div>
+              }
+            >
+              <TimelineEditor
+                currentProject={timelineProject}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* TAB: CHARACTER EXTRACTION STUDIO & LIBRARY (P2.6 / Module H) */}
         {activeTab === 'characters' && (
           <div className="h-[calc(100vh-140px)] flex flex-col rounded-2xl overflow-hidden border border-border bg-surface">
-            <CharacterStudio
-              projectId={projectId}
-              mediaAssetId={assetId}
-              mediaAssets={asset ? [asset] : []}
-            />
+            <Suspense
+              fallback={
+                <div className="p-12 flex items-center justify-center gap-2 text-xs text-text-muted">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                  <span>Loading Character Studio…</span>
+                </div>
+              }
+            >
+              <CharacterStudio
+                projectId={projectId}
+                mediaAssetId={assetId}
+                mediaAssets={asset ? [asset] : []}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -2475,6 +2655,9 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                         { value: '9:16', label: '9:16' },
                         { value: '1:1', label: '1:1' },
                         { value: '16:9', label: '16:9' },
+                        { value: '4:5', label: '4:5' },
+                        { value: '4:3', label: '4:3' },
+                        { value: '3:4', label: '3:4' },
                       ],
                     },
                     {
@@ -2616,23 +2799,44 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 {(() => {
                   const activeRenderJobs = videoJobs.filter(
                     (j) =>
-                      (j.status === 'running' || j.status === 'queued') &&
+                      (j.status === 'running' || j.status === 'queued' || j.status === 'paused') &&
                       (j.job_type === 'timeline_render' || j.job_type === 'style_batch_generate')
                   );
                   if (activeRenderJobs.length === 0) return null;
+                  const handleCardJobControl = async (jobId: string, fn: (id: string) => Promise<any>, label: string) => {
+                    try {
+                      await fn(jobId);
+                      await pollJobs(true);
+                    } catch (err) {
+                      setAssetError(err instanceof Error ? err.message : `${label} failed`);
+                    }
+                  };
                   return (
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" data-testid="active-render-job-cards">
                       {activeRenderJobs.map((job) => {
                         const pct = Math.max(0, Math.min(100, Math.round(Number(job.progress_pct ?? 0))));
                         const isBatch = job.job_type === 'style_batch_generate';
-                        const stageLabel = job.current_stage || (job.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
+                        const isPaused = job.status === 'paused';
+                        const stageLabel =
+                          job.current_stage ||
+                          (isPaused ? 'Paused' : job.status === 'queued' ? 'Queued...' : 'Rendering MP4...');
                         return (
                           <Card
                             key={job.id}
-                            className="min-w-0 overflow-hidden rounded-2xl border border-indigo-500/45 bg-surface flex flex-col justify-between"
+                            className={`min-w-0 overflow-hidden rounded-2xl border bg-surface flex flex-col justify-between ${
+                              isPaused ? 'border-amber-500/45' : 'border-indigo-500/45'
+                            }`}
                           >
-                            <div className="relative aspect-video bg-black/90 flex flex-col items-center justify-center gap-3 px-6 text-indigo-400">
-                              <Loader2 className="w-7 h-7 animate-spin" />
+                            <div
+                              className={`relative aspect-video bg-black/90 flex flex-col items-center justify-center gap-3 px-6 ${
+                                isPaused ? 'text-amber-400' : 'text-indigo-400'
+                              }`}
+                            >
+                              {isPaused ? (
+                                <Pause className="w-7 h-7" />
+                              ) : (
+                                <Loader2 className="w-7 h-7 animate-spin" />
+                              )}
                               <div className="w-full max-w-[240px] space-y-1.5">
                                 <div className="flex items-center justify-between text-xs font-mono text-white gap-2">
                                   <span className="truncate">{stageLabel}</span>
@@ -2640,22 +2844,73 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                                 </div>
                                 <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
                                   <div
-                                    className="h-full bg-indigo-500 rounded-full transition-[width] duration-300"
+                                    className={`h-full rounded-full transition-[width] duration-300 ${
+                                      isPaused ? 'bg-amber-500' : 'bg-indigo-500'
+                                    }`}
                                     style={{ width: `${pct}%` }}
                                   />
                                 </div>
                               </div>
                             </div>
-                            <div className="p-3.5 space-y-1">
+                            <div className="p-3.5 space-y-2">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-semibold text-text-primary truncate">
                                   {isBatch ? 'Creative Style Batch' : 'Rendering Short Video'}
                                 </span>
-                                <Badge variant="info" className="font-mono tabular-nums text-[10px] shrink-0">
-                                  {pct}%
-                                </Badge>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <Badge variant={isPaused ? 'warning' : 'info'} className="font-mono tabular-nums text-[10px]">
+                                    {isPaused ? 'PAUSED' : `${pct}%`}
+                                  </Badge>
+                                </div>
                               </div>
-                              <p className="text-[11px] font-mono text-text-muted truncate">{job.id}</p>
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-[11px] font-mono text-text-muted truncate">{job.id}</p>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {isPaused ? (
+                                    <Tooltip content="Play / Resume">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCardJobControl(job.id, resumeJob, 'Resume')}
+                                        aria-label="Resume Render"
+                                        className="p-1 rounded-md border border-border bg-surface-hover text-emerald-500 hover:text-emerald-400 hover:border-emerald-500/40 transition-colors"
+                                      >
+                                        <Play className="w-3.5 h-3.5" />
+                                      </button>
+                                    </Tooltip>
+                                  ) : (
+                                    <Tooltip content="Pause Render">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCardJobControl(job.id, pauseJob, 'Pause')}
+                                        aria-label="Pause Render"
+                                        className="p-1 rounded-md border border-border bg-surface-hover text-amber-500 hover:text-amber-400 hover:border-amber-500/40 transition-colors"
+                                      >
+                                        <Pause className="w-3.5 h-3.5" />
+                                      </button>
+                                    </Tooltip>
+                                  )}
+                                  <Tooltip content="Restart Fresh (0%)">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCardJobControl(job.id, restartJob, 'Restart')}
+                                      aria-label="Restart Render"
+                                      className="p-1 rounded-md border border-border bg-surface-hover text-text-secondary hover:text-text-primary hover:border-border-focus transition-colors"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                    </button>
+                                  </Tooltip>
+                                  <Tooltip content="Cancel Render">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCardJobControl(job.id, cancelJob, 'Cancel')}
+                                      aria-label="Cancel Render"
+                                      className="p-1 rounded-md border border-border bg-surface-hover text-red-500 hover:text-red-400 hover:border-red-500/40 transition-colors"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </Tooltip>
+                                </div>
+                              </div>
                             </div>
                           </Card>
                         );
@@ -3292,7 +3547,7 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                                   if (candMatch) {
                                     void handleExportCandidate(candMatch);
                                   } else {
-                                    alert('No candidate moment linked for this segment.');
+                                    notifyToast('No candidate moment linked for this segment.', 'info', 'No Linked Moment');
                                   }
                                 }}
                                 leftIcon={
@@ -3591,6 +3846,12 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
                 Technical inspection of analysis pipeline execution, stage timings, and cache metrics.
               </p>
             </div>
+
+            <AnalysisLogsPanel
+              latestRun={analysisRuns[0] || null}
+              telemetryInfo={telemetryInfo}
+              videoJobs={videoJobs}
+            />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Card className="p-4 space-y-3">
@@ -3994,18 +4255,29 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       )}
 
       {/* ==================== UNIFIED GENERATE SHORT MODAL ==================== */}
-      <GenerateShortModal
-        isOpen={isGenerateModalOpen}
-        onClose={() => setIsGenerateModalOpen(false)}
-        onGenerate={handleGenerateFromModal}
-        isGenerating={generatingShorts}
-        generationStage={generationStage}
-        isGenerateMore={isGenerateMoreModal}
-        projectId={asset?.project_id || (projectId && projectId !== 'all' ? projectId : undefined)}
-        assetId={asset?.id}
-        isVideoAnalyzed={isVideoAnalyzed}
-        initialMode={generateModalInitialMode}
-      />
+      {isGenerateModalOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 text-xs text-white gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Loading generator…</span>
+            </div>
+          }
+        >
+          <GenerateShortModal
+            isOpen={isGenerateModalOpen}
+            onClose={() => setIsGenerateModalOpen(false)}
+            onGenerate={handleGenerateFromModal}
+            isGenerating={generatingShorts}
+            generationStage={generationStage}
+            isGenerateMore={isGenerateMoreModal}
+            projectId={asset?.project_id || (projectId && projectId !== 'all' ? projectId : undefined)}
+            assetId={asset?.id}
+            isVideoAnalyzed={isVideoAnalyzed}
+            initialMode={generateModalInitialMode}
+          />
+        </Suspense>
+      )}
 
       {/* ==================== EXPANDED PREVIEW MODAL ==================== */}
       {activePreviewVideo && (
@@ -4251,25 +4523,33 @@ export const VideoEditDashboard: React.FC<VideoEditDashboardProps> = ({
       {/* Social Publishing Modal (gated by ZEZEDIT_SOCIAL_PUBLISHING_ENABLED) */}
       {socialPublishingEnabled && (
         <>
-          <SocialPublishModal
-            isOpen={!!activePublishVideo}
-            onClose={() => setActivePublishVideo(null)}
-            projectId={asset?.project_id || projectId || 'default'}
-            video={activePublishVideo}
-          />
-          <BulkArchivePublishModal
-            isOpen={isBulkPublishModalOpen}
-            onClose={() => setIsBulkPublishModalOpen(false)}
-            videos={renderedVideos
-              .filter((v) => selectedVideoIds.has(v.id) && v.status === 'completed')
-              .map((v) => ({
-                id: v.id,
-                project_id: v.project_id || asset?.project_id || projectId || 'default',
-                title: v.title,
-                duration_seconds: v.duration_seconds,
-                aspect_ratio: v.target_aspect_ratio,
-              }))}
-          />
+          {activePublishVideo && (
+            <Suspense fallback={null}>
+              <SocialPublishModal
+                isOpen={!!activePublishVideo}
+                onClose={() => setActivePublishVideo(null)}
+                projectId={asset?.project_id || projectId || 'default'}
+                video={activePublishVideo}
+              />
+            </Suspense>
+          )}
+          {isBulkPublishModalOpen && (
+            <Suspense fallback={null}>
+              <BulkArchivePublishModal
+                isOpen={isBulkPublishModalOpen}
+                onClose={() => setIsBulkPublishModalOpen(false)}
+                videos={renderedVideos
+                  .filter((v) => selectedVideoIds.has(v.id) && v.status === 'completed')
+                  .map((v) => ({
+                    id: v.id,
+                    project_id: v.project_id || asset?.project_id || projectId || 'default',
+                    title: v.title,
+                    duration_seconds: v.duration_seconds,
+                    aspect_ratio: v.target_aspect_ratio,
+                  }))}
+              />
+            </Suspense>
+          )}
         </>
       )}
     </div>

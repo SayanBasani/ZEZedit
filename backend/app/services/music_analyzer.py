@@ -26,6 +26,11 @@ from app.core.config import Settings, get_settings
 from app.core.errors import NotFoundError, ProcessingError
 from app.core.storage import StorageLayout
 from app.db.connection import sqlite_session
+from app.services.audio_stem_separator import (
+    extract_instrumental_stem_wav,
+    load_cached_stem_meta,
+    resolve_stem_cache_path,
+)
 
 logger = logging.getLogger("zezedit.music_analyzer")
 
@@ -110,6 +115,8 @@ class MusicTrackAnalysis(BaseModel):
     audio_profile: Optional[AudioTextureProfile] = None
     mood_scores: Dict[str, float] = Field(default_factory=dict)
     hooks: List[DetectedHookWindow] = Field(default_factory=list)
+    stem_separation_used: Optional[str] = None
+    stem_audio_path: Optional[str] = None
     is_cached: bool = False
 
 
@@ -598,11 +605,12 @@ def analyze_pcm_signal(
                     if abs(nearest - t_raw) <= 0.35:
                         snapped = nearest
                 # Avoid duplicate drop markers within 4.0s
+                norm_jump = round(min(1.0, jump / 0.65), 3)
                 if drops and (snapped - drops[-1].timestamp) < 4.0:
-                    if jump > drops[-1].strength:
+                    if norm_jump > drops[-1].strength:
                         drops[-1] = BeatDropEvent(
                             timestamp=round(snapped, 3),
-                            strength=round(min(1.0, jump / 0.65), 3),
+                            strength=norm_jump,
                             pre_drop_energy=round(pre_e, 3),
                             post_drop_energy=round(post_e, 3),
                         )
@@ -610,7 +618,7 @@ def analyze_pcm_signal(
                     drops.append(
                         BeatDropEvent(
                             timestamp=round(snapped, 3),
-                            strength=round(min(1.0, jump / 0.65), 3),
+                            strength=norm_jump,
                             pre_drop_energy=round(pre_e, 3),
                             post_drop_energy=round(post_e, 3),
                         )
@@ -673,6 +681,7 @@ def analyze_pcm_signal(
         "energy_curve": [round(float(x), 4) for x in energy_norm.tolist()],
         "sections": [s.model_dump() for s in sections],
         "audio_profile": audio_profile.model_dump(),
+        "major_minor_balance": round(float(maj_min), 4),
         "mood_scores": mood_scores,
         "hooks": [h.model_dump() for h in hooks],
     }
@@ -911,6 +920,7 @@ class MusicAnalyzerService:
 
             stat = file_path.stat()
             sig = f"{stat.st_size}_{int(stat.st_mtime)}"
+            source_type = str(tr["source_type"] or "") if "source_type" in set(tr.keys()) else ""
 
             track_mood_hints: List[str] = []
             if "mood_tags_json" in set(tr.keys()) and tr["mood_tags_json"]:
@@ -955,6 +965,14 @@ class MusicAnalyzerService:
                         secs_parsed,
                         window_duration=window_duration,
                     )
+                    stem_used: Optional[str] = None
+                    stem_p_str: Optional[str] = None
+                    if source_type == "video_extract":
+                        s_cand = resolve_stem_cache_path(file_path)
+                        s_meta = load_cached_stem_meta(s_cand, sig)
+                        if s_meta:
+                            stem_used = str(s_meta.get("method") or "") or None
+                            stem_p_str = str(s_cand)
                     return MusicTrackAnalysis(
                         id=str(cached["id"]),
                         music_track_id=music_track_id,
@@ -970,11 +988,40 @@ class MusicAnalyzerService:
                         audio_profile=persisted_prof,
                         mood_scores=persisted_moods,
                         hooks=persisted_hooks,
+                        stem_separation_used=stem_used,
+                        stem_audio_path=stem_p_str,
                         is_cached=True,
                     )
 
+        # ZE-28.4: Isolate instrumental+percussion stem on video_extract tracks before DSP analysis
+        decode_target = file_path
+        stem_separation_used: Optional[str] = None
+        stem_audio_path: Optional[str] = None
+        if source_type == "video_extract":
+            stem_cand = resolve_stem_cache_path(file_path)
+            stem_meta = load_cached_stem_meta(stem_cand, sig)
+            if stem_meta is None:
+                try:
+                    stem_meta = extract_instrumental_stem_wav(
+                        file_path,
+                        stem_cand,
+                        ffmpeg_path=str(self.ffmpeg_path),
+                        sample_rate=_SR,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Stem separation failed for video_extract track %s (%s); analyzing raw mix",
+                        music_track_id,
+                        exc,
+                    )
+                    stem_meta = None
+            if stem_meta and stem_cand.is_file():
+                decode_target = stem_cand
+                stem_separation_used = str(stem_meta.get("method") or "") or None
+                stem_audio_path = str(stem_cand)
+
         # Decode and analyze outside DB lock
-        samples = self._decode_pcm_float32(file_path)
+        samples = self._decode_pcm_float32(decode_target)
         res = analyze_pcm_signal(samples, sample_rate=_SR)
         dur = float(res["duration_seconds"])
         drops_objs = [BeatDropEvent(**d) for d in res["drops"]]
@@ -994,6 +1041,7 @@ class MusicAnalyzerService:
                 spectral_flatness=audio_prof_obj.spectral_flatness,
                 dynamic_range=audio_prof_obj.dynamic_range,
                 drop_count=len(drops_objs),
+                major_minor_balance=float(res.get("major_minor_balance", 0.0)),
                 metadata_mood_hints=track_mood_hints,
             )
         hooks_objs = detect_bar_quality_hooks(
@@ -1107,5 +1155,7 @@ class MusicAnalyzerService:
             audio_profile=audio_prof_obj,
             mood_scores=mood_scores_map,
             hooks=hooks_objs,
+            stem_separation_used=stem_separation_used,
+            stem_audio_path=stem_audio_path,
             is_cached=False,
         )

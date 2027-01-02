@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
+import { DependencyToolsManager } from './DependencyToolsManager';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { formatBytesDetailed as formatBytes } from '../../utils/formatters';
 import { Button } from '../../components/ui/Button';
@@ -688,6 +689,9 @@ export const SetupDiagnosticsView: React.FC = () => {
       </div>
         </div>
       )}
+
+      {/* Dependency & External Tool Manager (ZE-29.2) */}
+      <DependencyToolsManager />
     </div>
   );
 };

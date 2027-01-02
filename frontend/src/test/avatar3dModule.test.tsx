@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AVATAR_3D_PRESETS, Avatar3DPickerCard } from '../features/avatar3d';
 
 describe('ZE-21.1 Modular 3D Avatar Engine UI', () => {
-  it('renders 3D character picker, mood selector, silent observer toggle, and safe WebGL fallback preview', () => {
+  it('renders 3D character picker, mood selector, silent observer toggle, and safe WebGL fallback preview', async () => {
     const onSelectPreset = vi.fn();
     const onChangeMood = vi.fn();
     const onToggleSilent = vi.fn();
@@ -35,8 +35,8 @@ describe('ZE-21.1 Modular 3D Avatar Engine UI', () => {
     fireEvent.click(screen.getByTestId('avatar-3d-silent-observer-toggle'));
     expect(onToggleSilent).toHaveBeenCalledWith(true);
 
-    // Toggling Live 3D Preview in headless jsdom cleanly displays the WebGL fallback (zero crash)
+    // Toggling Live 3D Preview in headless jsdom lazy-loads Avatar3DPreviewStage and displays the WebGL fallback (zero crash)
     fireEvent.click(screen.getByRole('button', { name: /Live 3D Preview/i }));
-    expect(screen.getByTestId('avatar-3d-fallback')).toBeInTheDocument();
+    expect(await screen.findByTestId('avatar-3d-fallback')).toBeInTheDocument();
   });
 });

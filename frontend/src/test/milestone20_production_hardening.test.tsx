@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 import { SettingsManager } from '../features/settings/SettingsManager';
-import { MediaLibraryView } from '../features/media/MediaLibraryView';
+import { MediaLibraryView } from '../legacy_archive/media/MediaLibraryView';
 import * as apiClient from '../services/apiClient';
 import { MediaAssetItem, ProjectItem } from '../types/projects';
 import {
@@ -129,7 +129,7 @@ describe('Milestone 20: Production Hardening, Storage Management & Recovery', ()
       render(<SettingsManager />);
 
       await waitFor(() => {
-        expect(screen.getByText('Studio Settings & Operations')).toBeInTheDocument();
+        expect(screen.getByText('Studio Settings')).toBeInTheDocument();
         expect(screen.getByText('Appearance & Theme')).toBeInTheDocument();
       });
 
@@ -158,7 +158,7 @@ describe('Milestone 20: Production Hardening, Storage Management & Recovery', ()
       render(<SettingsManager />);
 
       await waitFor(() => {
-        expect(screen.getByText('Studio Settings & Operations')).toBeInTheDocument();
+        expect(screen.getByText('Studio Settings')).toBeInTheDocument();
       });
 
       // Switch to Storage tab
@@ -183,7 +183,7 @@ describe('Milestone 20: Production Hardening, Storage Management & Recovery', ()
       render(<SettingsManager />);
 
       await waitFor(() => {
-        expect(screen.getByText('Studio Settings & Operations')).toBeInTheDocument();
+        expect(screen.getByText('Studio Settings')).toBeInTheDocument();
       });
 
       // Switch to Backups tab
@@ -201,7 +201,7 @@ describe('Milestone 20: Production Hardening, Storage Management & Recovery', ()
       render(<SettingsManager />);
 
       await waitFor(() => {
-        expect(screen.getByText('Studio Settings & Operations')).toBeInTheDocument();
+        expect(screen.getByText('Studio Settings')).toBeInTheDocument();
       });
 
       // Switch to Diagnostics tab
